@@ -550,6 +550,12 @@ unless it stays anyway. If the worktree was put away already, the
 paragraph is there only when its branch stays, and there is no "Keep worktree". Deleting a chat with subagents says that they stay, as
 chats of their own.
 
+Before a merge the confirmation asks "Merge #42 into main?" and names the commit. What
+would be left behind follows, a line each: "1 comment is still open." Then the methods the
+repository allows in a segmented control, GitHub's usual one chosen; if there is only one, it
+is a line of `muted` text. With a merge queue it asks "Put #42 in the merge queue?", offers
+no method, and its button is "Put in the queue".
+
 **Polar scene** (`ui::polar_scene`). The one picture in the app, along the
 bottom of the home screen: a low sun or a crescent moon, a far range, three
 icebergs and still water. It tells the idea above: under the waterline the
@@ -622,7 +628,8 @@ row opens that chat in the panel. The box goes when the reports arrive.
 yours, so it has no bubble. It is one line in `muted`, a disclosure like a step's,
 closed until clicked: "“Parser with Opus 5.6” reported back", or "2 chats
 reported back". Open, it shows what the agent was told, as markdown, with each
-chat's title as a link to it. The turn it starts is drawn like any other.
+chat's title as a link to it. The turn it starts is drawn like any other. What
+"Fix checks" and its like send is drawn the same way: "#42: 2 checks failed".
 
 **Attachment** (`ui::attachment_chip`). A `background` box with a border and
 radius 10: a 38 px square of the image, cropped to fill it, or `Icon::File`
@@ -825,13 +832,15 @@ snoozed chat's has "Wake" first and no "Snooze…"; a completed chat's has
 "Reopen", "Copy link" and "Delete". The keyboard on a row, or on a button in it, shows the
 same buttons as the pointer does. A chat that does nothing itself while its
 subagents do says so on its status line: "2 subagents working", or "A subagent
-needs your answer" in `accent`.
+needs your answer" in `accent`. A line that would be empty says how the chat's pull
+request stands, "#42 2 checks failed", in the colors of [the tab](#components).
 
 **Subagent's row** (`workspace/families.rs`). A chat that another one started
 stands under it, 28 high, on one line: its logo, its title in 13 px and, at the
 right, the working mark, one word about it, or its age. The line starts 24 in, and 12 more for each
 generation after the first. The words are the shortest that will do, because the title
-needs the room: "Asks", "Starting…", "Failed". Under the pointer they give way to
+needs the room: "Asks", "Starting…", "Failed", or how its pull request stands without the
+number. Under the pointer they give way to
 "Complete"; the menu is the one of any row. A subagent is there while it works, asks or has something you
 have not seen, and all that are not completed are there while a chat of their
 family is open. Otherwise the sidebar lists only the chat you started. If that one is
@@ -875,9 +884,11 @@ fields and "Add" stand below the cards.
 
 **Chat header.** The title in Medium, then the chat's machine if it is another
 one, the chat's repo if it has one, the
-branch of its worktree if it has one, and
+branch of its worktree if it has one, how its pull request stands if it has one, and
 the harness's logo and what the chat runs on, all in 13 px `muted`, over a
-hairline. The repo and the branch are each cut short at 200. In a chat that
+hairline. The repo, the branch and the pull request are each cut short at 200. The
+pull request alone has a color, the one of its phrase, takes `hover` under the pointer
+and opens its tab. In a chat that
 another one started, that one's title comes first, in `muted` and cut short at
 200 too, then a 14 px chevron. It turns `text` under the pointer, and a click goes back
 to that chat. The transcript scrolls
@@ -897,7 +908,9 @@ chat": a row with the thing's icon, its name, a 12 px detail in `muted`
 (in mono for the folder a terminal starts in) and its key at the right.
 Background work is offered only for a harness that reports it, with how much
 runs and how much has finished. Subagents are offered only in a chat that has
-some, with how they stand: "1 working, 1 done".
+some, with how they stand: "1 working, 1 done". A pull request is offered in a chat
+that has one, with how it stands, and in one that works in a repo or a worktree, as are
+the changes.
 Under "Changed in this chat" come the files the agent changed last, at most
 five: the name, then its folder in 12 px mono `muted`. The whole list is
 centered and scrolls when it does not fit.
@@ -967,6 +980,57 @@ when it ends; one that had ended before the tab was opened is closed. Work with
 nothing to open has no chevron. The tab never opens by itself. Opened from a chat
 in the panel, it shows that chat's work and is named after it: "Background of
 Parser with Opus 5.6".
+
+**Changes** (`changes_view.rs`). What the chat's branch changes. A 40 px toolbar has a
+segmented control, "Branch" and "Not committed", then "since main" in 12 px `muted`, the
+lines added and removed in all, and "Look again". Without a branch to compare with there is
+no control. Under it one list, in 13 px, 16 in from the edges:
+
+- A file is 28 high: a chevron, its path cut in the middle, "new", "renamed" or "deleted" in
+  `muted`, its lines in 12 px mono, "+12" in `success` and "−31" in `danger`, and a button that
+  opens it as a file. All are closed at first.
+- An open file shows its diff from edge to edge, 12 px mono on 16 px lines, in the colors of
+  a step's diff: the number of the line, its sign, its text. Long lines wrap. A hairline
+  stands where lines are left out. What has no lines says why in a `muted` sentence.
+- Chosen lines have a 2 px `accent` bar at the left edge, and `selected` under them where the
+  diff gives them no color. A click chooses one, a drag or Shift more, within one file; Up and
+  Down move the choice and Escape ends it. Then "Add to chat" (Cmd+L) is there.
+
+It keeps its place when something changes. Lines stay chosen until their own file changes.
+Nothing to show and what cannot be read are one centered `muted` sentence. If something was
+read before, that stays, with the reason in `danger` above it.
+
+**Pull request** (`pull_view.rs`). The chat's pull request, on a tab named by its
+number, or "Pull request" while there is none. A 40 px toolbar has the number and the
+title in 13 px, cut in the middle, then "Look again" (`Icon::Reload`) and "Open on GitHub".
+Under it, 16 in from the edges and all in 13 px but for the first line:
+
+- How it stands, in one phrase, 15 px Medium: `success` when it is ready or merged,
+  `danger` for conflicts and failed checks, `accent` when somebody waits for an answer, else
+  `muted`. If the agent can do something about it, one button at the right says what: "Fix
+  checks", "Resolve conflicts" or "Address comments". Once pressed it gives way to "The agent
+  was asked" in `muted` until the chat is at rest. What GitHub can do is a button in the same
+  place: "Mark as ready", "Update branch" or "Merge". While it does, the button gives way to
+  "Merging…", "Updating…" or "Asking GitHub…". If only comments are open, "Merge" stands
+  before "Address comments". Below, in 12 px `muted`, the branches and when it was read.
+- "Merge when ready", a switch, only where GitHub offers it and something is still in the
+  way. Beside it in 12 px `muted` the method it will use, and once it is on "GitHub merges it
+  by itself".
+- **Checks.** Failed ones, then running ones, 28 high, with the word at the right as in
+  a step and a 24 px button that opens the check's page. "optional" in `muted` stands before
+  the word where the repository does not require the check. A failed one opens to a
+  `surface` card with the end of its log, 12 px `muted` mono, at most 240 high. All
+  others are one line, "14 passed, 2 skipped", which opens to the list.
+- **Comments.** Each open thread is a `surface` card: its file and line in 12 px mono
+  `accent`, which opens the file, "outdated" if the code has changed since, and "Add to chat";
+  then under a hairline what was said, each with its author in Medium and its age. Other
+  comments are a line with the author and how they begin, closed, and open from the start if
+  the reviewer asks for changes.
+- The commits and the description, closed.
+
+What people wrote on GitHub is drawn as markdown that loads no image and looks up no
+file. If the request cannot be read, the reason is in `danger` over what was read last,
+with the command that helps in a mono card and "Try again".
 
 **Subagents in the panel** (`family::subagents_list`). Every chat this one
 started, and under each, 20 further in, the ones it started, in the order they
@@ -1187,7 +1251,7 @@ message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
 - Use the ellipsis character, not three full stops. No emoji.
 - Paths, commands and code are shown exactly as they are, in mono.
 - What the panel offers is named for what it is: "Terminal", "Browser",
-  "File", "Background work" ("Background" on its tab).
+  "File", "Background work" ("Background" on its tab), "Changes", "Pull request".
   The panel itself is named only by its button, "Show panel" or "Hide panel",
   and by the menu bar, "Toggle Panel"; the empty panel says "Open beside this
   chat". The address field says "Search or enter an address".

@@ -214,7 +214,7 @@ impl Workspace {
                 .flex_none()
                 .text_size(px(theme::SMALL_SIZE))
                 .text_color(status.color)
-                .child(status.brief.map_or(status.label, Into::into))
+                .child(status.brief.unwrap_or(status.label))
                 .into_any_element(),
             None => div()
                 .flex_none()

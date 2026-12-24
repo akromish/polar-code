@@ -1,0 +1,66 @@
+query Read($owner: String!, $name: String!, $number: Int!) {
+  rateLimit { limit remaining resetAt }
+  repository(owner: $owner, name: $name) {
+    viewerPermission
+    viewerDefaultMergeMethod
+    mergeCommitAllowed
+    squashMergeAllowed
+    rebaseMergeAllowed
+    pullRequest(number: $number) {
+      id
+      number
+      title
+      body
+      state
+      isDraft
+      isInMergeQueue
+      isMergeQueueEnabled
+      autoMergeRequest { enabledAt }
+      viewerCanEnableAutoMerge
+      viewerCanUpdateBranch
+      viewerCanUpdate
+      headRefName
+      baseRefName
+      headRefOid
+      mergeable
+      mergeStateStatus
+      reviewDecision
+      commits(last: 50) {
+        nodes { commit { oid messageHeadline } }
+      }
+      latest: commits(last: 1) {
+        nodes {
+          commit {
+            checkSuites(last: 50) {
+              nodes { conclusion workflowRun { databaseId } }
+            }
+          }
+        }
+      }
+      statusCheckRollup {
+        contexts(first: 100) {
+          pageInfo { hasNextPage endCursor }
+          nodes { ...OneCheck }
+        }
+      }
+      reviewThreads(last: 100) {
+        nodes {
+          id
+          isResolved
+          isOutdated
+          path
+          line
+          comments(first: 30) {
+            nodes { author { login } body createdAt }
+          }
+        }
+      }
+      reviews(last: 50) {
+        nodes { id author { login } body state submittedAt isMinimized }
+      }
+      comments(last: 30) {
+        nodes { id author { login } body createdAt isMinimized }
+      }
+    }
+  }
+}

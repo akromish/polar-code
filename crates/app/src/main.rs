@@ -1,5 +1,6 @@
 mod background_view;
 mod browser_view;
+mod changes_view;
 mod chat_menu;
 mod composer;
 mod dictation;
@@ -14,6 +15,7 @@ mod message_input;
 mod model_menu;
 mod panel;
 mod plan_card;
+mod pull_view;
 mod quran_fonts;
 mod quran_keys;
 mod quran_view;
@@ -40,6 +42,7 @@ use gpui::{
 use gpui_platform::application;
 use polar_core::{Drafts, Harness, Settings, ThreadStore, former_name, paths};
 use polar_engine::AppTools;
+use polar_forge::GitHub;
 use polar_quran::Library;
 use polar_releases::Releases;
 use polar_remote::installed_harnesses;
@@ -169,6 +172,7 @@ fn start(cx: &mut App) -> Result<()> {
                         follow_up: settings.follow_up,
                         title_model: settings.title_model,
                         completed_worktrees: settings.completed_worktrees,
+                        merged_chats: settings.merged_chats,
                         update_checks: settings.update_checks,
                         sidebar_width: settings.sidebar_width,
                         sidebar_hidden: settings.sidebar_hidden,
@@ -185,6 +189,7 @@ fn start(cx: &mut App) -> Result<()> {
                         machines_dir,
                         connect: over_ssh(),
                         find_offer,
+                        forge: Arc::new(GitHub::default()),
                         settings_file,
                         startup_problem,
                     },
@@ -250,6 +255,9 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("f", panel::ChooseFile, Some(panel::PICKER_CONTEXT)),
         KeyBinding::new("w", panel::OpenBackground, Some(panel::PICKER_CONTEXT)),
         KeyBinding::new("s", panel::OpenSubagents, Some(panel::PICKER_CONTEXT)),
+        KeyBinding::new("p", panel::OpenPull, Some(panel::PICKER_CONTEXT)),
+        KeyBinding::new("c", panel::OpenChanges, Some(panel::PICKER_CONTEXT)),
+        KeyBinding::new("cmd-l", panel::AddToChat, Some(changes_view::CONTEXT)),
         KeyBinding::new("cmd-l", panel::AddToChat, Some(file_view::CONTEXT)),
         KeyBinding::new(
             "cmd-l",

@@ -34,6 +34,7 @@ pub struct ChatRef {
 pub enum Origin {
     Chat { chat: ChatRef },
     Reports { chats: Vec<ChatRef> },
+    PullRequest { number: u64, about: String },
 }
 
 impl ChatRef {
@@ -74,6 +75,7 @@ pub(crate) fn sender(origin: Option<&Origin>) -> String {
         None => "user".to_owned(),
         Some(Origin::Chat { chat }) => format!("agent of the chat {chat}"),
         Some(Origin::Reports { .. }) => "reports of other chats".to_owned(),
+        Some(Origin::PullRequest { number, .. }) => format!("news of pull request #{number}"),
     }
 }
 

@@ -1,4 +1,5 @@
 pub mod background;
+pub mod changes;
 pub mod chats;
 pub mod delegation;
 pub mod draft;
@@ -16,6 +17,8 @@ pub mod model;
 pub mod moment;
 pub mod paths;
 pub mod plan;
+pub mod program;
+pub mod pulls;
 pub mod runtime;
 pub mod search;
 pub mod settings;
@@ -42,7 +45,6 @@ pub use event::{
 pub use files::FileLink;
 pub use fold::{Answer, Group, Headline, Layout, Now, Place, Turn, duration_label};
 pub use follow_up::{FollowUp, Queued};
-pub use git::Cancel;
 pub use handoff::{Handoff, Parked};
 pub use harness::{
     APP_TOOL_SERVER, Capabilities, Harness, HarnessId, HarnessRegistry, Session, SessionHandle,
@@ -53,11 +55,13 @@ pub use mirror::{Applied, ItemPatch, Patch, Publisher, Snapshot, Standing};
 pub use model::{Effort, Model, ModelChoice, ModelPick, Prompt, RunSettings, Toggle};
 pub use moment::Moment;
 pub use plan::{MOST_PLAN_STEPS, PLAN_FLAG, PLAN_TOOL, PlanStatus, PlanStep, plan_from_call};
+pub use program::Cancel;
+pub use pulls::{PullLink, PullReport, PullRequest, Repository};
 pub use runtime::{Prepared, Rewound, Sent, ThreadRuntime, Update};
 pub use search::{Excerpt, Matches, MessageSearch, Query};
 pub use settings::{
-    AgentCommand, CompletedWorktrees, Machine, PermissionChoice, Settings, ThemeChoice,
-    TitleChoice, UpdateChecks,
+    AgentCommand, CompletedWorktrees, Machine, MergedChats, PermissionChoice, Settings,
+    ThemeChoice, TitleChoice, UpdateChecks,
 };
 pub use snooze::{Snooze, SnoozeChoice, snooze_choices};
 pub use state::{ChatState, Preparing};

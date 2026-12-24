@@ -711,6 +711,157 @@ fn the_panel_and_what_it_shows() {
 }
 
 #[test]
+fn the_pull_request_of_a_chat() {
+    let work = tempfile::tempdir().unwrap();
+    let folder = work.path().join("app");
+    super::pulls::checkout(&folder);
+    let forge = Arc::new(polar_forge::FakeForge::default());
+    let request = super::pulls::with_failed_checks();
+    forge.put(request.clone());
+    let crew = super::chats::Crew::default();
+    let mut app = open_after(
+        vec![Arc::new(crew.clone())],
+        |store| super::pulls::chat_with_a_request(store, &folder, &request),
+        |options| options.forge = forge.clone(),
+    );
+    app.open_first_chat();
+    app.check("chat with a pull request", &[]);
+    app.press("cmd-j");
+    app.check("panel of a chat with a pull request, nothing open", &[]);
+    app.press("p");
+    assert_eq!(app.focused(), "Pull request");
+    let panel = app
+        .workspace
+        .read_with(&app.cx, |workspace, _| workspace.active_panel().unwrap().0);
+    let view = app
+        .cx
+        .update(|_, cx| panel.read(cx).pull_shown().cloned())
+        .unwrap();
+    app.wait_until("the request is read", |cx| {
+        super::pulls::says(cx, &view, "1 check failed")
+    });
+    app.check("panel, a pull request", &[]);
+
+    app.tab_to("CI / test (linux)");
+    app.press("enter");
+    app.wait_until("the log is read", |cx| view.read(cx).log(4).is_some());
+    app.tab_to("2 passed, 1 skipped");
+    app.press("enter");
+    app.tab_to("Comment by size-bot");
+    app.press("enter");
+    app.tab_to("2 commits");
+    app.press("enter");
+    app.tab_to("Description");
+    app.press("enter");
+    app.check("panel, a pull request with everything open", &[]);
+
+    app.tab_to("src/tiles/cache.rs:118");
+    app.press("enter");
+    app.cx.update(|_, cx| {
+        let file = panel.read(cx).file().expect("the file is in front");
+        assert!(file.read(cx).path().ends_with("app/src/tiles/cache.rs"));
+    });
+    panel.update(&mut app.cx, |panel, cx| panel.open_pull(cx));
+    app.tab_to("Fix checks");
+    app.press("enter");
+    app.wait_until("the agent is asked", |_| {
+        let members = crew.0.lock().unwrap();
+        members.iter().any(|member| !member.sent.is_empty())
+    });
+    assert!(!app.names("Button").contains(&"Fix checks".to_owned()));
+    app.check(
+        "panel, a pull request the agent works on",
+        &["Edit message"],
+    );
+}
+
+#[test]
+fn the_changes_of_a_chat() {
+    let work = tempfile::tempdir().unwrap();
+    let folder = work.path().join("app");
+    super::changes::checkout_with_changes(&folder);
+    let mut app = open_after(
+        vec![Arc::new(super::chats::Crew::default())],
+        |store| super::changes::chat_about(store, &folder),
+        |_| {},
+    );
+    app.open_first_chat();
+    app.press("cmd-j c");
+    assert_eq!(app.focused(), "Changes");
+    let panel = app
+        .workspace
+        .read_with(&app.cx, |workspace, _| workspace.active_panel().unwrap().0);
+    let view = app
+        .cx
+        .update(|_, cx| panel.read(cx).changes_shown().cloned())
+        .unwrap();
+    app.wait_until("the changes are read", |cx| {
+        super::changes::paths(cx, &view).len() == 4
+    });
+    app.check("panel, the changes of a chat", &[]);
+    app.tab_to("docs/tiles.md");
+    app.press("enter");
+    app.wait_until("the file is open", |cx| {
+        super::changes::has_lines(cx, &view, "docs/tiles.md")
+    });
+    app.press("down shift-down");
+    let lines = app.names("ListItem");
+    assert!(
+        lines.contains(&"Line 1, added: # Tiles".to_owned()),
+        "{lines:?}"
+    );
+    app.check("panel, changes with lines chosen", &[]);
+}
+
+#[test]
+fn merging_the_pull_request_of_a_chat() {
+    let work = tempfile::tempdir().unwrap();
+    let folder = work.path().join("app");
+    super::pulls::checkout(&folder);
+    let forge = Arc::new(polar_forge::FakeForge::default());
+    let request = polar_forge::FakeForge::request();
+    let behind = polar_core::PullRequest {
+        gate: polar_core::pulls::Gate::Behind,
+        ..request.clone()
+    };
+    forge.put(behind.clone());
+    let mut app = open_after(
+        vec![Arc::new(super::chats::Crew::default())],
+        |store| super::pulls::chat_with_a_request(store, &folder, &behind),
+        |options| options.forge = forge.clone(),
+    );
+    app.open_first_chat();
+    app.press("cmd-j p");
+    let panel = app
+        .workspace
+        .read_with(&app.cx, |workspace, _| workspace.active_panel().unwrap().0);
+    let view = app
+        .cx
+        .update(|_, cx| panel.read(cx).pull_shown().cloned())
+        .unwrap();
+    app.wait_until("it is behind", |cx| {
+        super::pulls::says(cx, &view, "Behind main")
+    });
+    app.check("panel, a pull request that can wait to be merged", &[]);
+    app.tab_to("Merge when ready");
+    app.press("enter");
+    app.wait_until("it waits", |_| forge.changes().len() == 1);
+
+    forge.put(request);
+    view.update(&mut app.cx, |view, cx| view.look(true, cx));
+    app.wait_until("it is ready", |cx| {
+        super::pulls::says(cx, &view, "Ready to merge")
+    });
+    app.tab_to("Merge");
+    app.press("enter");
+    app.check("the question before a merge", &[]);
+    app.tab_to("Merge");
+    app.press("enter");
+    app.wait_until("it is merged", |cx| super::pulls::says(cx, &view, "Merged"));
+    app.check("panel, a merged pull request", &[]);
+}
+
+#[test]
 fn the_quran_and_its_keys() {
     let mut app = open(two_harnesses(), |_| {});
     app.act(|workspace, window, cx| workspace.toggle_quran(window, cx));

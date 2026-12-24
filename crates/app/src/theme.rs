@@ -479,7 +479,7 @@ mod tests {
                 (
                     "success",
                     palette.success,
-                    &[surface, added, sidebar, hover],
+                    &[background, surface, added, sidebar, hover],
                 ),
                 (
                     "danger",

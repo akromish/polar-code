@@ -16,9 +16,9 @@ use gpui::{
 use polar_core::{
     Attachment, BackgroundOutcome, BackgroundTask, Cancel, Capabilities, ChatRef, Choice,
     CompletedWorktrees, Decision, Drafts, Effort, Fate, FollowUp, Harness, HarnessEvent, HarnessId,
-    HarnessRegistry, Item, ItemKind, Message, Model, Origin, PermissionChoice, PermissionMode,
-    PlanStatus, PlanStep, Request, RequestKind, Response, RunSettings, Section, Session,
-    SessionHandle, SessionOptions, Snooze, ThemeChoice, ThreadId, ThreadMeta, ThreadStore,
+    HarnessRegistry, Item, ItemKind, MergedChats, Message, Model, Origin, PermissionChoice,
+    PermissionMode, PlanStatus, PlanStep, Request, RequestKind, Response, RunSettings, Section,
+    Session, SessionHandle, SessionOptions, Snooze, ThemeChoice, ThreadId, ThreadMeta, ThreadStore,
     TitleChoice, Toggle, ToolStatus, TurnOutcome, Unseen, UpdateChecks, UsageLimit, now_millis,
     snooze_choices,
 };
@@ -28,9 +28,11 @@ use polar_quran::{
 };
 
 mod accessibility;
+mod changes;
 mod chats;
 mod drafts;
 mod machines;
+mod pulls;
 mod updates;
 
 use crate::home_view::{HomeMenu, HomeView};
@@ -206,6 +208,7 @@ fn stand_in_options(
         follow_up: FollowUp::default(),
         title_model: TitleChoice::HarnessDefault,
         completed_worktrees: CompletedWorktrees::default(),
+        merged_chats: MergedChats::default(),
         update_checks: UpdateChecks::default(),
         sidebar_width: None,
         sidebar_hidden: false,
@@ -222,6 +225,7 @@ fn stand_in_options(
         machines_dir: data.join("machines"),
         connect: crate::workspace::over_ssh(),
         find_offer: Arc::new(|_| Ok(None)),
+        forge: Arc::new(polar_forge::FakeForge::default()),
         settings_file: data.join("settings.json"),
         startup_problem: None,
     }
@@ -785,7 +789,7 @@ fn another_chat(title: &str) -> ChatRef {
 
 #[test]
 fn gallery_of_every_transcript_state() {
-    const SIZE: (f32, f32) = (1100., 2750.);
+    const SIZE: (f32, f32) = (1100., 2800.);
     let harness = ReplayHarness::from_jsonl(GALLERY_SCRIPT, Duration::ZERO).unwrap();
     let mut app = open_workspace(harness, SIZE, |store| {
         let id = ThreadId::generate();
@@ -866,6 +870,16 @@ fn gallery_of_every_transcript_state() {
                 steered: false,
                 origin: Some(Origin::Reports {
                     chats: vec![another_chat("Coast"), another_chat("Glacier")],
+                }),
+            },
+            ItemKind::UserMessage {
+                text: "Pull request #42 of this chat.\n\nFind out why the checks failed.".into(),
+                attachments: Vec::new(),
+                sent_from: None,
+                steered: false,
+                origin: Some(Origin::PullRequest {
+                    number: 42,
+                    about: "2 checks failed".into(),
                 }),
             },
             ItemKind::Error {
@@ -2311,6 +2325,7 @@ fn settings_apply_at_once_and_are_saved() {
             settings.choose_default_harness(Some(HarnessId::new(ReplayHarness::ID)), cx);
             settings.choose_follow_up(FollowUp::Queue, cx);
             settings.choose_completed_worktrees(CompletedWorktrees::Keep, cx);
+            settings.choose_merged_chats(MergedChats::Keep, cx);
             settings.choose_update_checks(UpdateChecks::Off, cx);
         });
     });
@@ -2334,6 +2349,7 @@ fn settings_apply_at_once_and_are_saved() {
             "default_harness": "replay",
             "follow_up": "queue",
             "completed_worktrees": "keep",
+            "merged_chats": "keep",
             "update_checks": "off",
         })
     );

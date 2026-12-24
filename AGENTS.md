@@ -33,6 +33,8 @@
   playing a word's recording. No GPUI.
 - `crates/releases`: asks each harness's release feed for its newest version. The
   only part of updating that uses the network itself. No GPUI.
+- `crates/forge`: reads pull requests from GitHub with the user's own `gh`. It knows
+  nothing about chats. No GPUI, and nothing that uses the network itself.
 - `crates/app`: the GPUI window, and the only crate that depends on GPUI.
 
 Put logic in `core`, where it is tested without a window. In `app`,
@@ -298,7 +300,10 @@ turns and validates what it emits.
     the original's, commits on no branch, work in a submodule or a lock, and
     also if any of that cannot be checked. Never add `--force` to get past it.
   - Its branch goes only if its commits are on another branch, a remote branch
-    of another name or a tag. A squash-merged branch looks unmerged and stays.
+    of another name or a tag. A squash-merged branch looks unmerged, so `Worktree::merged`
+    keeps the commit GitHub merged, and the branch goes if all its commits are in that one.
+    While the worktree is only put away, its tip stays under `refs/polar-code/merged/<branch>`,
+    so that the next message can bring it back. Deleting the chat drops that ref.
   - The folder is renamed aside before it is deleted, so it goes whole or not
     at all. `finish_removals` deletes what a quit left half done. Never run
     `git worktree prune`: it forgets worktrees on a disk that is not mounted.
@@ -838,6 +843,34 @@ choices on the home screen, which a draft keeps as its `Choices`.
   `cursor_surrounding_lines` while doing so. `ui::SourceView` therefore selects
   the line in one frame and moves it up in the next.
 
+## Changes in the panel
+
+`core`'s `changes` module asks git and holds the rules, tested on real repositories.
+`changes_view.rs` draws them; `snapshot/changes.rs` tests it.
+
+- "Branch" is everything since the branch left its base, with what is not committed, so that
+  the numbers are those of the files as they are now. "Not committed" is what differs from
+  the last commit.
+- The base is `git merge-base HEAD` with all that the base is known as: the local branch, its
+  upstream, the one on `origin` and the commit the worktree started at. git then answers with
+  the newest point they share, so a merge from main does not show up as the chat's work,
+  whichever of them it came from.
+- `Worktree::from` names the branch a worktree started from. Older ones have none and use the
+  default branch. So does a chat without a worktree; on the default branch itself it is
+  compared with `origin`'s. Without any of these there is only "Not committed".
+- Nothing is written, not even git's index. Files git does not track are read by the app and
+  shown as added, so one that was moved without `git mv` is a deleted and a new file.
+- git runs with `PLAINLY`, which takes away what the user's or a repository's settings could
+  change about a diff. `--no-ext-diff` and `--no-textconv` also keep a diff from starting a
+  program. Keep them.
+- The list and the diffs of the open files are one question, `Wanted`, and one answer, so they
+  never disagree. `Seen::print` is a hash of the answer: the view sends the last one along
+  and gets nothing back if nothing changed. On another machine it is `Ask::Changes`.
+- The tab looks every 5 seconds while the chat works, soon after it stops, and every 30
+  seconds else, only while it is on screen.
+- 500 files, 3,000 lines of a file and 1,000 characters of a line are shown, and what is left
+  out is said. Files are text from anywhere: draw them as plain text.
+
 ## Background work in the panel
 
 - A panel has one tab for its own chat's work and one for each chat in it whose
@@ -1053,6 +1086,68 @@ host program, and `snapshot/machines.rs` drives the app against a host.
   Rust's own linker, so a Mac needs no other toolchain. Keep C code out of the
   crates the host uses, or that ends.
 
+## Pull requests
+
+`docs/pull-requests.md` is the plan; its first three steps are built. `core`'s `pulls`
+module holds the rules, `crates/forge` asks GitHub, `engine`'s `pulls.rs` decides when to
+look and carries a step out, and `pull_view.rs` draws the tab.
+`engine/tests/pulls.rs` and `snapshot/pulls.rs` test them.
+
+- Everything goes through `gh api`, on the machine the chat runs on. The app holds no
+  token and the host needs no TLS. `gh` is looked for again each time, so installing it
+  or signing in needs no restart.
+- A chat's own request is found by its branch only in a worktree of its own. In a shared
+  folder the branch proves nothing, so there only a `gh pr create` in the chat's own steps
+  counts. Either way the repository must be one of the checkout's remotes, or what a model
+  printed could link any request.
+- `PullRequest::verdict` alone decides the phrase, its color and the one step
+  offered. The first thing in the way wins. GitHub's answer is the only one on what can be
+  merged; the app works out no conflicts itself.
+- The phrase and its tone are saved in the chat's `PullLink`, so the header and the sidebar
+  ask nobody. The address is not saved: it is made from the repository and the number,
+  and so always leads to that host.
+- `look_at_what_is_due` runs every 5 seconds and starts at most two looks at once: ten
+  minutes after the last one, when a turn ends and once more ten seconds later, and when
+  the window comes to the front. The tab on screen looks every minute, every 30 seconds
+  while checks run. Under a tenth of GitHub's hourly limit only the tab still looks. The
+  host looks by itself only while an app is connected.
+- A step reads the request again before it sends anything, and sends nothing if the
+  request has changed. It only writes to the chat, like a message of the user's, and is
+  marked with `Origin::PullRequest`.
+- `Verdict::next` is the one step offered: `Ask` sends the agent a message, the others are
+  a `PullChange` on GitHub. `PullRequest::can_be_merged` looks past open comments, so "Merge"
+  can stand beside "Address comments". Which steps there are comes from what GitHub allows the
+  user (`Merging`), never from the host's name.
+- `change_request` alone changes something on GitHub, for the button, for an app on another
+  machine and for the agent. It reads the request, asks `PullReport::allows`, sends the
+  change and reads again. A change names the commit it is about, and GitHub is told that commit
+  too. If the answer is lost, the second reading decides whether it was done
+  (`PullChange::is_done_in`); it is never sent twice.
+- Looks are numbered (`Pulls::begin`), so one that began before a change cannot put the old
+  state back.
+- A merge asks first (`Question::Merge`), with a `Proposal` that `core` words. With a merge
+  queue there is no method: `gh` too always turns on auto-merge there, and GitHub puts the
+  request in the queue.
+- A merged request completes its chat once the chat is at rest, read and without work that
+  is only here. That happens at most once, not if the user has written since, and is not
+  remembered over a restart. `merged_chats` on `keep` turns it off; the app tells each
+  machine with `Ask::AfterAMerge`.
+- `pull_request_read` and `pull_request_merge` are `core`'s rules again, for the agent of the
+  chat only. They are always listed, because a chat has no request yet when its session
+  starts. The merge goes through the permission mode, and is refused if the checkout has work
+  that is not in the request, where the button only warns.
+- After "Update branch" the checkout here is behind GitHub. The app does not pull.
+- What GitHub says is untrusted, also in what goes to the agent: `request_for` puts it
+  in a tag it cannot close. The tab draws it with `Folders::Elsewhere(Vec::new())`, so
+  drawing a comment never looks at the disk. A thread's file opens only if its path stays
+  inside the chat's folder, and a check's page only if it is http.
+- The queries and mutations are in `crates/forge/src/*.graphql`. The fixtures were made up from
+  GitHub's published schema, because nobody was signed in where they were written. They
+  are not recordings. `crates/forge/tools/record.py` records real answers and replaces
+  what people wrote; use those as soon as there are any.
+- `POLAR_CODE_PULL_REQUEST=<address> cargo test -p polar-forge -- --ignored live` reads one
+  real request with the user's `gh`. It changes nothing.
+
 ## The agent's tools for the panel
 
 - The app offers each chat an MCP server named `polar`
@@ -1164,7 +1259,10 @@ host program, and `snapshot/machines.rs` drives the app against a host.
   chats that wait for its report. Both are left out when empty. Either may name a
   chat that has been deleted.
 - A user message in the log has an `origin` if the user did not write it: another
-  chat, or the reports of several.
+  chat, the reports of several, or a button about the chat's pull request.
+- `pull_requests` in `meta.json` names the requests of a chat: the repository as
+  `host/owner/name`, the number, the branch, and how each stood when it was last read. It is
+  left out when empty. Comments, checks and logs are never saved.
 - `machines` in `settings.json` lists the other machines, each with a `name`, its
   `ssh` name and a `folder`. The name is what the app calls it and is also the
   folder of its images. `last_machine` is where the last new chat was started.
@@ -1204,6 +1302,8 @@ host program, and `snapshot/machines.rs` drives the app against a host.
   repository it came from, its branch and the commit it started at. The chat's
   `working_dir` is inside it, and `repo` still names the original. `left_at` in it
   is where it stood when it was put away, and is cleared when a session starts.
+  `merged` in it is the commit of its branch that GitHub merged. `from` is the branch it
+  started from, and is missing in files from before the Changes tab.
   It alone does not mean that the folder is gone: ask `Worktree::is_there`.
 - Deleting removes the chat's folder (`ThreadStore::delete`, which refuses
   an id that is not a single folder name). An open chat is deleted through

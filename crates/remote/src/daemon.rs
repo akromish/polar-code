@@ -6,13 +6,14 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail};
 use polar_core::{Settings, ThreadStore, paths};
 use polar_engine::AppTools;
+use polar_forge::GitHub;
 use rustix::fs::{FlockOperation, flock};
 
 use crate::harnesses::installed_harnesses;
@@ -171,6 +172,7 @@ impl Place {
                 installed_harnesses(&settings)
             }),
             tools: Some(AppTools::start_at(self.folder.join("tools.sock"), program)?),
+            forge: Arc::new(GitHub::default()),
             home: paths::expand_home("~".as_ref()),
         })?;
         let listener = UnixListener::bind(&socket)

@@ -9,12 +9,13 @@ use polar_core::delegation::{
 };
 use polar_core::{
     Activity, ChatRef, ChatState, DEFAULT_TITLE, Harness, HarnessId, HarnessRegistry, Message,
-    MessageSearch, Model, Origin, Query, RequestKind, RunSettings, Snooze, Source, ThreadId,
-    ThreadMeta, ThreadStore, TitleChoice, Transcript, now_millis, title,
+    MessageSearch, Model, Origin, PullLink, Query, RequestKind, RunSettings, Snooze, Source,
+    ThreadId, ThreadMeta, ThreadStore, TitleChoice, Transcript, now_millis, title,
 };
 use polar_mcp::{Call, ChatState as WantedState, ChatTool, StartChat, ToolOutput};
 
 use crate::chat::Chat;
+use crate::pulls::Pulls;
 
 const HOUR_MILLIS: f64 = 3_600_000.;
 const LONGEST_QUESTION: usize = 400;
@@ -53,6 +54,8 @@ pub trait Office {
     fn in_background(&mut self, work: Work);
 
     fn report(&mut self, problem: String);
+
+    fn pulls(&mut self) -> &mut Pulls;
 }
 
 fn output(answer: Result<String>) -> ToolOutput {
@@ -139,7 +142,7 @@ impl dyn Office + '_ {
             .collect()
     }
 
-    fn meta_of(&self, id: &ThreadId) -> Result<&ThreadMeta> {
+    pub(crate) fn meta_of(&self, id: &ThreadId) -> Result<&ThreadMeta> {
         let meta = self.chats().iter().find(|meta| meta.id == *id);
         meta.context("This chat has been deleted.")
     }
@@ -311,6 +314,8 @@ pub enum Change {
     Renamed(String),
     ForgetReportTo(ThreadId),
     ReportedTo(ThreadId),
+    PullRequests(Vec<PullLink>),
+    Merged { branch: String, commit: String },
 }
 
 impl Change {
@@ -322,6 +327,8 @@ impl Change {
             Self::Renamed(title) => chat.rename(title),
             Self::ForgetReportTo(receiver) => chat.forget_report_to(receiver),
             Self::ReportedTo(receiver) => chat.reported_to(receiver),
+            Self::PullRequests(links) => chat.set_pull_requests(links),
+            Self::Merged { branch, commit } => chat.set_merged(branch, commit),
         }
     }
 
@@ -333,6 +340,8 @@ impl Change {
             Self::Renamed(title) => meta.rename(title),
             Self::ForgetReportTo(receiver) => meta.forget_report_to(receiver),
             Self::ReportedTo(receiver) => meta.reported_to(receiver),
+            Self::PullRequests(links) => meta.set_pull_requests(links),
+            Self::Merged { branch, commit } => meta.set_merged(branch, commit),
         }
     }
 }

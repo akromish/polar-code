@@ -489,6 +489,61 @@ fn a_merged_worktree_comes_back_as_it_was_after_its_branch_is_gone() {
     assert_eq!(worktree.fate(), NOTHING_LOST);
 }
 
+fn squash_merged(desk: &Desk) -> Worktree {
+    let worktree = desk.worktree();
+    commit(&worktree.path, &[("a", "")]);
+    git(&desk.app(), &["merge", "-q", "--squash", &worktree.branch]);
+    git(&desk.app(), &["commit", "-q", "-m", "Fix it (#42)"]);
+    Worktree {
+        merged: Some(head(&worktree.path).1),
+        ..worktree
+    }
+}
+
+fn kept_refs(desk: &Desk) -> String {
+    git(&desk.app(), &["for-each-ref", MERGED])
+}
+
+#[test]
+fn a_squash_merged_branch_goes_and_its_commit_is_kept_for_the_chat() {
+    let desk = Desk::new();
+    let worktree = squash_merged(&desk);
+    let before = head(&worktree.path);
+    let gone = put_away(&worktree);
+    desk.assert_untouched();
+    git(&desk.app(), &["reflog", "expire", "--expire=now", "--all"]);
+    git(&desk.app(), &["gc", "-q", "--prune=now"]);
+
+    bring_back(&gone);
+    assert_eq!(head(&worktree.path), before);
+    assert_eq!(kept_refs(&desk), "");
+
+    let gone = put_away(&worktree);
+    assert_ne!(kept_refs(&desk), "");
+    assert_eq!(gone.remove().unwrap(), NOTHING_LOST);
+    assert_eq!(kept_refs(&desk), "");
+}
+
+#[test]
+fn a_squash_merged_branch_stays_once_it_has_commits_that_were_not_merged() {
+    let desk = Desk::new();
+    let worktree = squash_merged(&desk);
+    commit(&worktree.path, &[("b", "")]);
+    let fate = Fate::Goes {
+        unmerged_commits: 1,
+    };
+    assert_eq!(worktree.remove().unwrap(), fate);
+    assert_eq!(desk.branches(), ["main", "polar/fix-it"]);
+
+    let desk = Desk::new();
+    let elsewhere = Worktree {
+        merged: Some("f".repeat(40)),
+        ..squash_merged(&desk)
+    };
+    assert_eq!(elsewhere.remove().unwrap(), fate);
+    assert_eq!(desk.branches(), ["main", "polar/fix-it"]);
+}
+
 #[test]
 fn a_worktree_comes_back_on_its_branch_with_what_was_added_since() {
     let desk = Desk::new();

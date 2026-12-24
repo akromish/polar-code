@@ -1,9 +1,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const PART_OF_THE_HOST: [&str; 9] = [
+const PART_OF_THE_HOST: [&str; 10] = [
     "core",
     "engine",
+    "forge",
     "harness-acp",
     "harness-claude",
     "harness-codex",

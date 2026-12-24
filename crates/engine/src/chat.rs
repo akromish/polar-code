@@ -2,7 +2,7 @@ use anyhow::{Error, Result};
 use polar_core::runtime::{Sent, SessionEvents};
 use polar_core::{
     ChatState, Created, FollowUp, HarnessEvent, HarnessId, LeftAt, Message, Order, PermissionMode,
-    Response, RunSettings, Snooze, ThreadId, ThreadRuntime, Update, Worktree,
+    PullLink, Response, RunSettings, Snooze, ThreadId, ThreadRuntime, Update, Worktree,
 };
 use serde::{Deserialize, Serialize};
 
@@ -149,6 +149,15 @@ impl Chat {
         self.sent(sent)
     }
 
+    pub fn hand_over(&mut self, message: Message) -> bool {
+        if !self.runtime.transcript().is_turn_active() {
+            return self.send(message);
+        }
+        self.problem = None;
+        let update = self.runtime.follow_up(message, FollowUp::Queue);
+        self.updated(update)
+    }
+
     pub fn send_queued(&mut self, id: &str) {
         self.problem = None;
         let sent = self.runtime.send_queued(id);
@@ -288,6 +297,16 @@ impl Chat {
 
     pub fn reported_to(&mut self, receiver: &ThreadId) {
         let update = self.runtime.reported_to(receiver);
+        self.publish_if_changed(update);
+    }
+
+    pub fn set_pull_requests(&mut self, links: &[PullLink]) {
+        let update = self.runtime.set_pull_requests(links);
+        self.publish_if_changed(update);
+    }
+
+    pub fn set_merged(&mut self, branch: &str, commit: &str) {
+        let update = self.runtime.set_merged(branch, commit);
         self.publish_if_changed(update);
     }
 

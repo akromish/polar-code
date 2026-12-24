@@ -5,7 +5,7 @@ use gpui::{
 use std::sync::Arc;
 
 use polar_core::{
-    CompletedWorktrees, FollowUp, Harness, HarnessId, HarnessRegistry, Machine, Model,
+    CompletedWorktrees, FollowUp, Harness, HarnessId, HarnessRegistry, Machine, MergedChats, Model,
     PermissionChoice, PermissionMode, ThemeChoice, TitleChoice, UpdateChecks, title,
 };
 
@@ -24,6 +24,7 @@ pub enum SettingsEvent {
     FollowUpChosen(FollowUp),
     TitleModelChosen(TitleChoice),
     CompletedWorktreesChosen(CompletedWorktrees),
+    MergedChatsChosen(MergedChats),
     UpdateChecksChosen(UpdateChecks),
     DictationWordsChosen(Vec<String>),
     MachineAdded { ssh: String, folder: String },
@@ -46,6 +47,7 @@ pub struct SavedChoices {
     pub follow_up: FollowUp,
     pub title_choice: TitleChoice,
     pub completed_worktrees: CompletedWorktrees,
+    pub merged_chats: MergedChats,
     pub update_checks: UpdateChecks,
     pub dictation_words: Vec<String>,
 }
@@ -64,6 +66,7 @@ pub struct SettingsView {
     title_models: Vec<Model>,
     title_menu_open: bool,
     completed_worktrees: CompletedWorktrees,
+    merged_chats: MergedChats,
     update_checks: UpdateChecks,
     words: Entity<TextInput>,
     chosen_words: Vec<String>,
@@ -92,6 +95,7 @@ impl SettingsView {
             follow_up,
             title_choice,
             completed_worktrees,
+            merged_chats,
             update_checks,
             dictation_words,
         } = saved;
@@ -149,6 +153,7 @@ impl SettingsView {
             title_models: Vec::new(),
             title_menu_open: false,
             completed_worktrees,
+            merged_chats,
             update_checks,
             words,
             chosen_words: dictation_words,
@@ -418,6 +423,14 @@ impl SettingsView {
         cx.notify();
     }
 
+    pub(crate) fn choose_merged_chats(&mut self, choice: MergedChats, cx: &mut Context<Self>) {
+        if self.merged_chats != choice {
+            self.merged_chats = choice;
+            cx.emit(SettingsEvent::MergedChatsChosen(choice));
+        }
+        cx.notify();
+    }
+
     pub(crate) fn choose_update_checks(&mut self, choice: UpdateChecks, cx: &mut Context<Self>) {
         if self.update_checks != choice {
             self.update_checks = choice;
@@ -599,6 +612,21 @@ impl SettingsView {
             move |choice, _, cx| {
                 this.update(cx, |this, cx| this.choose_completed_worktrees(choice, cx))
             },
+        )
+    }
+
+    fn render_merged_chats(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let options = [
+            (MergedChats::Complete, "Complete the chat"),
+            (MergedChats::Keep, "Keep it open"),
+        ];
+        let this = cx.entity();
+        segments(
+            "merged-chats",
+            "When a pull request is merged",
+            &options,
+            self.merged_chats,
+            move |choice, _, cx| this.update(cx, |this, cx| this.choose_merged_chats(choice, cx)),
         )
     }
 
@@ -833,6 +861,11 @@ impl Render for SettingsView {
                 "Worktrees of completed chats",
                 "Put away removes one after a day, if nothing in it would be lost. The chat\u{2019}s next message makes it again.",
                 self.render_completed_worktrees(cx),
+            ))
+            .child(row(
+                "When a pull request is merged",
+                "Complete its chat, once its reply is read and all its work is committed and pushed.",
+                self.render_merged_chats(cx),
             ))
             .child(row(
                 "Look for harness updates",

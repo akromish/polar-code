@@ -32,6 +32,14 @@ pub enum CompletedWorktrees {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum MergedChats {
+    #[default]
+    Complete,
+    Keep,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum UpdateChecks {
     #[default]
     On,
@@ -115,6 +123,7 @@ pub struct Settings {
     pub follow_up: FollowUp,
     pub title_model: TitleChoice,
     pub completed_worktrees: CompletedWorktrees,
+    pub merged_chats: MergedChats,
     pub update_checks: UpdateChecks,
     pub sidebar_width: Option<f32>,
     pub sidebar_hidden: bool,
@@ -314,6 +323,17 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_is_completed_when_its_request_is_merged_unless_the_file_says_keep() {
+        let read = |json: &str| serde_json::from_str::<Settings>(json).unwrap().merged_chats;
+        assert_eq!(read("{}"), MergedChats::Complete);
+        assert_eq!(
+            read(r#"{"merged_chats": "complete"}"#),
+            MergedChats::Complete
+        );
+        assert_eq!(read(r#"{"merged_chats": "keep"}"#), MergedChats::Keep);
+    }
+
+    #[test]
     fn updates_are_looked_for_unless_the_file_says_off() {
         let read = |json: &str| {
             serde_json::from_str::<Settings>(json)
@@ -400,6 +420,7 @@ mod tests {
             follow_up: FollowUp::Queue,
             title_model: TitleChoice::Model("haiku".into()),
             completed_worktrees: CompletedWorktrees::Keep,
+            merged_chats: MergedChats::Keep,
             update_checks: UpdateChecks::Off,
             sidebar_width: Some(320.),
             sidebar_hidden: true,

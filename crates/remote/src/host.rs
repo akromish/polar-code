@@ -12,10 +12,12 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, Result};
 use polar_core::delegation::Outline;
 use polar_core::{
-    Fate, FileLink, HarnessId, HarnessRegistry, MessageSearch, Query, Source, ThreadId,
-    ThreadStore, Transcript, Version, files, paths, worktree,
+    Fate, FileLink, HarnessId, HarnessRegistry, MessageSearch, PullReport, Query, Source, ThreadId,
+    ThreadStore, Transcript, Version, changes, files, paths, worktree,
 };
+use polar_engine::pulls::{self, Told};
 use polar_engine::{AppTools, Engine, EngineOptions, Input, Notice, Office};
+use polar_forge::Forge;
 use polar_mcp::{AppTool, Call, ToolOutput};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -30,6 +32,7 @@ const SILENCE_MEANS_GONE: Duration = Duration::from_secs(45);
 const CLIENT_IS_FORGOTTEN_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 const MODELS_ARE_FRESH_FOR: Duration = Duration::from_secs(10 * 60);
 const LAST_WORDS_TAKE: Duration = Duration::from_secs(1);
+const LOOK_AT_PULL_REQUESTS_EVERY: Duration = Duration::from_secs(5);
 const NOT_INSTALLED: &str = "this harness is not installed";
 const NOBODY_TO_SHOW: &str = "The app that shows this chat is not connected to this machine right now, so nothing can be shown.";
 
@@ -39,6 +42,7 @@ pub struct HostOptions {
     pub store: ThreadStore,
     pub discover: Discover,
     pub tools: Option<(AppTools, async_channel::Receiver<Call>)>,
+    pub forge: Arc<dyn Forge>,
     pub home: PathBuf,
 }
 
@@ -55,6 +59,7 @@ enum Event {
     Left(u64),
     Done(Done),
     Updated { harness: HarnessId, done: Done },
+    TimeToLook,
 }
 
 struct Done {
@@ -136,8 +141,15 @@ impl Host {
             store: options.store.clone(),
             harnesses: (options.discover)(),
             tools,
+            forge: options.forge,
             post,
         })?;
+        let clock = events.clone();
+        thread::spawn(move || {
+            while clock.send(Event::TimeToLook).is_ok() {
+                thread::sleep(LOOK_AT_PULL_REQUESTS_EVERY);
+            }
+        });
         let desk = Desk {
             engine,
             discover: options.discover,
@@ -229,8 +241,18 @@ impl Desk {
                 Event::Left(connection) => self.left(connection),
                 Event::Done(done) => self.done(done),
                 Event::Updated { harness, done } => self.updated(&harness, done),
+                Event::TimeToLook => {
+                    if self.has_an_app() {
+                        self.take(Box::new(Engine::look_at_pull_requests));
+                    }
+                }
             }
         }
+    }
+
+    fn has_an_app(&self) -> bool {
+        let mut connections = self.connections.values();
+        connections.any(|connection| connection.client.is_some())
     }
 
     fn is_idle(&self) -> bool {
@@ -587,6 +609,10 @@ impl Desk {
                 self.name_with(naming);
                 Some(answer(()))
             }
+            Ask::AfterAMerge(choice) => {
+                self.engine.after_a_merge(choice);
+                Some(answer(()))
+            }
             Ask::Outline(chat) => {
                 match self.engine.outline(&chat) {
                     Some(outline) => Some(answer(Some(outline))),
@@ -645,6 +671,38 @@ impl Desk {
                 })
             }
             Ask::Update { harness, wanted } => self.update(harness, wanted, client, id),
+            Ask::Pull { chat, refresh } => {
+                let told = self.later(client, id, |report: PullReport| answer(report));
+                self.take(Box::new(move |engine| {
+                    pulls::look(engine, &chat, refresh, Some(told));
+                }));
+                None
+            }
+            Ask::PullStep { chat, step } => {
+                let told = self.later(client, id, |done: Result<(), String>| done.and_then(answer));
+                self.take(Box::new(move |engine| {
+                    pulls::ask_the_agent(engine, &chat, step, told);
+                }));
+                None
+            }
+            Ask::PullChange { chat, change } => {
+                let told = self.later(client, id, |done: Result<PullReport, String>| {
+                    done.and_then(answer)
+                });
+                self.take(Box::new(move |engine| {
+                    pulls::change_request(engine, &chat, change, told);
+                }));
+                None
+            }
+            Ask::PullLog { chat, job } => {
+                let told = self.later(client, id, |log: Result<String, String>| {
+                    log.and_then(answer)
+                });
+                self.take(Box::new(move |engine| {
+                    pulls::read_log(engine, &chat, job, told)
+                }));
+                None
+            }
             Ask::Keep { chat, files } => {
                 let store = self.store.clone();
                 self.in_background(client, id, move || {
@@ -670,6 +728,9 @@ impl Desk {
             }
             Ask::Source(folder) => {
                 self.in_background(client, id, move || answer(Source::of(&folder).ok()))
+            }
+            Ask::Changes(wanted) => {
+                self.in_background(client, id, move || answer(changes::look(&wanted)))
             }
             Ask::Read(path) => self.in_background(client, id, move || answer(files::read(&path))),
             Ask::Stamp(path) => self.in_background(client, id, move || answer(files::stamp(&path))),
@@ -724,6 +785,20 @@ impl Desk {
             self.take(Box::new(move |engine| engine.harness_updated(&harness)));
         }
         self.done(done);
+    }
+
+    fn later<T: 'static>(
+        &self,
+        client: &str,
+        id: u64,
+        result: impl FnOnce(T) -> Answer + Send + 'static,
+    ) -> Told<T> {
+        let events = self.events.clone();
+        let client = client.to_owned();
+        Box::new(move |told| {
+            let result = result(told);
+            events.send(Event::Done(Done { client, id, result })).ok();
+        })
     }
 
     fn in_background(

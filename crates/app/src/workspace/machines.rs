@@ -333,6 +333,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let naming = self.naming();
+        let merged_chats = self.merged_chats;
         let taken: HashSet<ThreadId> = self
             .threads
             .iter()
@@ -353,6 +354,7 @@ impl Workspace {
         } = welcome;
         let link = known.place.link.clone();
         drop(link.ask::<()>(Ask::NameWith(naming)));
+        drop(link.ask::<()>(Ask::AfterAMerge(merged_chats)));
         known.place.home = home.clone();
         known.is_outdated = build != BUILD;
         known.harnesses = remote_harnesses(&harnesses, name, &link);
@@ -602,7 +604,7 @@ impl Workspace {
                 };
                 link.answer_panel(call, self.show_file_for_agent(&chat, link_to, window, cx));
             }
-            AppTool::Chat(_) | AppTool::UpdatePlan(_) => {
+            AppTool::Chat(_) | AppTool::Pull(_) | AppTool::UpdatePlan(_) => {
                 refused("This tool is answered on the chat's own machine.".into())
             }
         }
@@ -644,7 +646,10 @@ impl Workspace {
             Change::Snoozed(snoozed) => Action::SetSnoozed(*snoozed),
             Change::Seen => Action::MarkSeen,
             Change::Renamed(title) => Action::Rename(title.clone()),
-            Change::ForgetReportTo(_) | Change::ReportedTo(_) => return,
+            Change::ForgetReportTo(_)
+            | Change::ReportedTo(_)
+            | Change::PullRequests(_)
+            | Change::Merged { .. } => return,
         };
         let Some(known) = self.machine_of(id) else {
             return;

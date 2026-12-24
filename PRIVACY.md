@@ -1,6 +1,6 @@
 # Privacy policy for Polar Code
 
-Effective and last updated: 2026-12-23
+Effective and last updated: 2026-12-24
 
 Polar Code is a free, open-source Mac app by
 [akromish](https://github.com/akromish). It has no account and no server of its
@@ -79,6 +79,17 @@ receives under its own policy.
   which version you have. You can turn this off in Settings. When you press "Update",
   the agent's own updater downloads the new version from its maker, on the machine
   that is being updated.
+- **GitHub**, about the pull requests of your chats, if you have its `gh` program and are
+  signed in with it. The app asks through `gh`, with your account, on the machine the chat
+  runs on: which request belongs to a chat's branch, and how it stands. It does so when a
+  turn ends, about every ten minutes while a request is open, and more often while you look
+  at it. It changes something there only when you press "Merge", "Merge when ready", "Mark as
+  ready" or "Update branch", or when your agent merges with the app's tool. Which request a
+  chat has, how it stands and the commit that was merged are saved with the chat; its comments
+  and logs are not, unless they go to the agent. "Fix checks" and "Address comments" send
+  them, and the agent can read them with a tool of the app, so they reach the agent's model
+  provider. See
+  [GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 - **Hugging Face**, once, to download the dictation model when you first use
   dictation. See [its privacy policy](https://huggingface.co/privacy).
 - **Websites you or your agent open** in the app's browser. Words typed in its

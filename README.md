@@ -38,6 +38,7 @@ crates/
                     the user's other chats
   engine/           runs many chats at once with no window; the app and the host
                     for other machines both sit on it
+  forge/            reads pull requests from GitHub through `gh`
   remote/           chats on another machine: the host that runs there, the
                     protocol, and the connection over ssh
   speech/           dictation: the microphone and the speech model
@@ -362,6 +363,22 @@ whatever you selected in it, into your next message.
 An agent opens a file with a tool, so in "Ask for approval" the chat may ask you
 first.
 
+## Changes
+
+"Changes" (C) in the empty panel (Cmd+J) shows what a chat's branch changes: every file
+with its added and removed lines, also what is not committed yet. A file opens to its
+diff. "Not committed" leaves out what is in a commit already. The list keeps up while the
+agent works.
+
+Click a line, drag over several or use the arrow keys with Shift, then press "Add to
+chat" (Cmd+L). The lines go into the message box with their path and numbers, and you
+write under them what should be different.
+
+A chat in a worktree of its own is compared with the branch it started from, at the point
+where it left it, so what came in from there is not shown as the chat's work. Any other
+chat is compared with the repository's default branch. The app changes nothing here, and
+asks only git, not the network.
+
 ## Background work
 
 A command the agent leaves running, such as a test suite or a server, is listed
@@ -370,6 +387,36 @@ the empty panel, to see each command, how long it has run and what it prints, as
 it prints it. You can stop one there. Finished ones stay listed, with whether
 they failed, until you quit the app. This works with Claude Code; the other
 agents do not report such work.
+
+## Pull requests
+
+When a chat has a pull request on GitHub, the chat's header and its row in the
+sidebar say how it stands, such as "#42 2 checks failed". Click that, or pick "Pull
+request" (P) in the empty panel, to see its checks, open review comments and commits.
+A failed check opens to the end of its log, and a comment's file opens beside the chat.
+
+If something is in the way, one button hands it to the agent: "Fix checks", "Resolve
+conflicts" or "Address comments". It sends the agent the logs or the comments, and asks
+it to commit and push. The chat's permission mode applies as always.
+
+This uses the [GitHub CLI](https://cli.github.com), with the account you are signed in
+to: `brew install gh`, then `gh auth login`. A chat on another machine uses the `gh`
+there. The app finds the request of a chat's own worktree by its branch, and in a shared
+folder only one that the agent opened with `gh pr create`.
+
+When nothing is in the way, "Merge" asks once more, offers the methods the repository
+allows and names what would be left behind: files that are not committed, commits that
+are not pushed, open comments. If the branch has moved since you looked, nothing is
+merged. "Merge when ready" leaves the merge to GitHub, also while the app is closed. A
+draft can be marked as ready there, and a branch that is behind can be updated.
+
+Once it is merged, the chat is completed when it is at rest, its reply is read and all
+its work is committed and pushed. Its worktree then goes after a day, and so does the
+branch, also after a squash merge.
+
+The agent can read its chat's request and merge it when you ask for that. Such a merge
+goes through the chat's permission mode, and is refused where the button would be, or if
+the chat has work that is not in the request. The app never comments on GitHub.
 
 ## Permissions
 
@@ -490,6 +537,8 @@ that file as you wrote it.
   harness's provider and uses a little quota.
 - **Worktrees of completed chats** (`completed_worktrees`): `"put_away"` (the
   default) or `"keep"`; see "A worktree for one chat".
+- **When a pull request is merged** (`merged_chats`): `"complete"` (the default)
+  completes its chat, `"keep"` leaves it open.
 - **Look for harness updates** (`update_checks`): `"on"` (the default) or `"off"`;
   see "Updating Claude Code, Codex and OpenCode".
 - **Machines** (`machines`): other computers to run chats on; see "Chats on

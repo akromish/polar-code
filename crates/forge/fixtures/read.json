@@ -1,0 +1,294 @@
+{
+ "data": {
+  "rateLimit": {
+   "limit": 5000,
+   "remaining": 4321,
+   "resetAt": "2026-12-24T11:00:00Z"
+  },
+  "repository": {
+   "viewerPermission": "WRITE",
+   "viewerDefaultMergeMethod": "SQUASH",
+   "mergeCommitAllowed": true,
+   "squashMergeAllowed": true,
+   "rebaseMergeAllowed": false,
+   "pullRequest": {
+    "id": "PR_kwDOAAAAAc4AAAAq",
+    "number": 42,
+    "title": "Add a cache",
+    "body": "Keeps answers for a minute.",
+    "state": "OPEN",
+    "isDraft": false,
+    "isInMergeQueue": false,
+    "isMergeQueueEnabled": false,
+    "autoMergeRequest": null,
+    "viewerCanEnableAutoMerge": true,
+    "viewerCanUpdateBranch": false,
+    "viewerCanUpdate": true,
+    "headRefName": "polar/cache",
+    "baseRefName": "main",
+    "headRefOid": "2222222222222222222222222222222222222222",
+    "mergeable": "MERGEABLE",
+    "mergeStateStatus": "BLOCKED",
+    "reviewDecision": "CHANGES_REQUESTED",
+    "commits": {
+     "nodes": [
+      {
+       "commit": {
+        "oid": "1111111111111111111111111111111111111111",
+        "messageHeadline": "Add a cache"
+       }
+      },
+      {
+       "commit": {
+        "oid": "2222222222222222222222222222222222222222",
+        "messageHeadline": "Test the cache"
+       }
+      }
+     ]
+    },
+    "latest": {
+     "nodes": [
+      {
+       "commit": {
+        "checkSuites": {
+         "nodes": [
+          {
+           "conclusion": null,
+           "workflowRun": {
+            "databaseId": 900
+           }
+          },
+          {
+           "conclusion": "ACTION_REQUIRED",
+           "workflowRun": {
+            "databaseId": 901
+           }
+          },
+          {
+           "conclusion": null,
+           "workflowRun": null
+          }
+         ]
+        }
+       }
+      }
+     ]
+    },
+    "statusCheckRollup": {
+     "contexts": {
+      "pageInfo": {
+       "hasNextPage": true,
+       "endCursor": "page-2"
+      },
+      "nodes": [
+       {
+        "__typename": "CheckRun",
+        "name": "test",
+        "status": "COMPLETED",
+        "conclusion": "FAILURE",
+        "detailsUrl": "https://github.com/acme/app/actions/runs/900/job/101",
+        "isRequired": true,
+        "checkSuite": {
+         "workflowRun": {
+          "workflow": {
+           "name": "CI"
+          }
+         }
+        }
+       },
+       {
+        "__typename": "CheckRun",
+        "name": "lint",
+        "status": "COMPLETED",
+        "conclusion": "CANCELLED",
+        "detailsUrl": "https://github.com/acme/app/actions/runs/900/job/102",
+        "isRequired": true,
+        "checkSuite": {
+         "workflowRun": {
+          "workflow": {
+           "name": "CI"
+          }
+         }
+        }
+       },
+       {
+        "__typename": "CheckRun",
+        "name": "build",
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS",
+        "detailsUrl": "https://github.com/acme/app/actions/runs/900/job/103",
+        "isRequired": true,
+        "checkSuite": {
+         "workflowRun": {
+          "workflow": {
+           "name": "CI"
+          }
+         }
+        }
+       },
+       {
+        "__typename": "CheckRun",
+        "name": "docs",
+        "status": "COMPLETED",
+        "conclusion": "SKIPPED",
+        "detailsUrl": "https://github.com/acme/app/actions/runs/900/job/104",
+        "isRequired": false,
+        "checkSuite": {
+         "workflowRun": {
+          "workflow": {
+           "name": "CI"
+          }
+         }
+        }
+       },
+       {
+        "__typename": "CheckRun",
+        "name": "e2e",
+        "status": "IN_PROGRESS",
+        "conclusion": null,
+        "detailsUrl": "https://github.com/acme/app/actions/runs/900/job/105",
+        "isRequired": false,
+        "checkSuite": {
+         "workflowRun": {
+          "workflow": {
+           "name": "CI"
+          }
+         }
+        }
+       }
+      ]
+     }
+    },
+    "reviewThreads": {
+     "nodes": [
+      {
+       "id": "T1",
+       "isResolved": false,
+       "isOutdated": false,
+       "path": "src/cache.rs",
+       "line": 12,
+       "comments": {
+        "nodes": [
+         {
+          "author": {
+           "login": "kim"
+          },
+          "body": "Why not a map?",
+          "createdAt": "2026-12-24T10:01:00Z"
+         },
+         {
+          "author": null,
+          "body": "I wondered too.",
+          "createdAt": "2026-12-24T10:02:00Z"
+         }
+        ]
+       }
+      },
+      {
+       "id": "T2",
+       "isResolved": true,
+       "isOutdated": true,
+       "path": "src/main.rs",
+       "line": null,
+       "comments": {
+        "nodes": [
+         {
+          "author": {
+           "login": "kim"
+          },
+          "body": "Done.",
+          "createdAt": "2026-12-24T10:03:00Z"
+         }
+        ]
+       }
+      },
+      {
+       "id": "T3",
+       "isResolved": false,
+       "isOutdated": true,
+       "path": "src/main.rs",
+       "line": null,
+       "comments": {
+        "nodes": [
+         {
+          "author": {
+           "login": "sam"
+          },
+          "body": "This moved.",
+          "createdAt": "2026-12-24T10:04:00Z"
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "reviews": {
+     "nodes": [
+      {
+       "id": "R1",
+       "author": {
+        "login": "sam"
+       },
+       "body": "Not yet.",
+       "state": "CHANGES_REQUESTED",
+       "submittedAt": "2026-12-24T10:05:00Z",
+       "isMinimized": false
+      },
+      {
+       "id": "R2",
+       "author": {
+        "login": "kim"
+       },
+       "body": "",
+       "state": "CHANGES_REQUESTED",
+       "submittedAt": "2026-12-24T10:06:00Z",
+       "isMinimized": false
+      },
+      {
+       "id": "R3",
+       "author": {
+        "login": "sam"
+       },
+       "body": "Good now.",
+       "state": "APPROVED",
+       "submittedAt": "2026-12-24T10:08:00Z",
+       "isMinimized": false
+      },
+      {
+       "id": "R4",
+       "author": {
+        "login": "kim"
+       },
+       "body": "",
+       "state": "COMMENTED",
+       "submittedAt": "2026-12-24T10:09:00Z",
+       "isMinimized": false
+      }
+     ]
+    },
+    "comments": {
+     "nodes": [
+      {
+       "id": "C1",
+       "author": {
+        "login": "coverage"
+       },
+       "body": "Coverage fell.",
+       "createdAt": "2026-12-24T10:07:00Z",
+       "isMinimized": false
+      },
+      {
+       "id": "C2",
+       "author": {
+        "login": "spam"
+       },
+       "body": "Buy now",
+       "createdAt": "2026-12-24T10:07:00Z",
+       "isMinimized": true
+      }
+     ]
+    }
+   }
+  }
+ }
+}

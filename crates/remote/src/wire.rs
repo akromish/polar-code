@@ -2,9 +2,12 @@ use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 
 use anyhow::{Context as _, Result, bail};
+use polar_core::changes::Wanted;
 use polar_core::delegation::Outline;
+use polar_core::pulls::{PullChange, Step};
 use polar_core::{
-    Excerpt, HarnessId, Message, Model, ThreadId, ThreadMeta, TitleChoice, Version, message,
+    Excerpt, HarnessId, MergedChats, Message, Model, ThreadId, ThreadMeta, TitleChoice, Version,
+    message,
 };
 use polar_engine::{Acted, Action, Glance, News, Watched};
 use polar_mcp::ToolOutput;
@@ -14,7 +17,7 @@ use serde_json::Value;
 
 use crate::harnesses::HarnessInfo;
 
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 5;
 
 pub const BUILD: &str = env!("POLAR_HOST_BUILD");
 
@@ -71,6 +74,7 @@ pub enum Ask {
         files: Vec<KeptFile>,
     },
     NameWith(Naming),
+    AfterAMerge(MergedChats),
     Fate(ThreadId),
     Folders(PathBuf),
     Source(PathBuf),
@@ -81,12 +85,30 @@ pub enum Ask {
         harness: HarnessId,
         wanted: Version,
     },
+    Pull {
+        chat: ThreadId,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        refresh: bool,
+    },
+    PullStep {
+        chat: ThreadId,
+        step: Step,
+    },
+    PullChange {
+        chat: ThreadId,
+        change: PullChange,
+    },
+    PullLog {
+        chat: ThreadId,
+        job: u64,
+    },
     Models(HarnessId),
     Search(String),
     Image {
         chat: ThreadId,
         file: String,
     },
+    Changes(Wanted),
     Read(PathBuf),
     Stamp(PathBuf),
     Tail {
@@ -111,6 +133,8 @@ impl Ask {
                 | Self::TakeReturned(_)
                 | Self::Keep { .. }
                 | Self::Update { .. }
+                | Self::PullStep { .. }
+                | Self::PullChange { .. }
         )
     }
 }

@@ -2,15 +2,18 @@ use std::path::{Path, PathBuf};
 
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, MouseButton, PathPromptOptions,
-    Role, SharedString, Subscription, Window, actions, div, prelude::*, px,
+    Role, SharedString, Subscription, WeakEntity, Window, actions, div, prelude::*, px,
 };
-use polar_core::{Activity, FileLink, ThreadId, files, paths};
+use polar_core::pulls::Proposal;
+use polar_core::{Activity, FileLink, ThreadId, files, paths, pulls};
 use polar_terminal::{Command, Options, Terminal};
 
 use crate::background_view::BackgroundView;
 use crate::browser_view::{BrowserView, BrowserViewEvent};
+use crate::changes_view::{CHANGES, ChangesView};
 use crate::family::{self, Family};
 use crate::file_view::FileView;
+use crate::pull_view::{PULL_REQUEST, PullAsk, PullEvent, PullView};
 use crate::terminal_view::{self, TerminalView, TerminalViewEvent};
 use crate::theme;
 use crate::thread::Thread;
@@ -28,6 +31,8 @@ actions!(
         ChooseFile,
         OpenBackground,
         OpenSubagents,
+        OpenPull,
+        OpenChanges,
         AddToChat
     ]
 );
@@ -45,6 +50,11 @@ const CHANGED_FILES_SHOWN: usize = 5;
 pub enum PanelEvent {
     AddToChat(String),
     StopRequested(ThreadId),
+    Pull(PullAsk),
+    Propose {
+        to: WeakEntity<PullView>,
+        proposal: Proposal,
+    },
 }
 
 #[derive(Clone)]
@@ -53,6 +63,8 @@ enum Surface {
     Browser(Entity<BrowserView>),
     File(Entity<FileView>),
     Background(Entity<BackgroundView>),
+    Pull(Entity<PullView>),
+    Changes(Entity<ChangesView>),
     Chat(Entity<ThreadView>),
     Subagents(FocusHandle),
 }
@@ -64,6 +76,8 @@ impl Surface {
             Surface::Browser(_) => Icon::Globe,
             Surface::File(_) => Icon::File,
             Surface::Background(_) => Icon::Layers,
+            Surface::Pull(_) => Icon::PullRequest,
+            Surface::Changes(_) => Icon::Changes,
             Surface::Chat(_) => Icon::Chat,
             Surface::Subagents(_) => Icon::Subagents,
         }
@@ -78,6 +92,8 @@ impl Surface {
             Surface::Browser(browser) => browser.read(cx).label(),
             Surface::File(file) => file.read(cx).label(),
             Surface::Background(work) => work.read(cx).label(cx),
+            Surface::Pull(pull) => pull.read(cx).label(),
+            Surface::Changes(_) => CHANGES.into(),
             Surface::Chat(chat) => chat.read(cx).title(cx),
             Surface::Subagents(_) => family::SUBAGENTS.into(),
         }
@@ -94,6 +110,8 @@ impl Surface {
             }
             Surface::File(file) => file.update(cx, |file, cx| file.focus(window, cx)),
             Surface::Background(work) => work.update(cx, |work, cx| work.focus(window, cx)),
+            Surface::Pull(pull) => pull.update(cx, |pull, cx| pull.focus(window, cx)),
+            Surface::Changes(view) => view.update(cx, |view, cx| view.focus(window, cx)),
             Surface::Chat(chat) => chat.update(cx, |chat, cx| chat.focus_input(window, cx)),
             Surface::Subagents(focus) => window.focus(focus, cx),
         }
@@ -108,6 +126,8 @@ impl Surface {
             Surface::Browser(browser) => browser.read(cx).has_keyboard(window, cx),
             Surface::File(file) => file.read(cx).has_keyboard(window, cx),
             Surface::Background(work) => work.read(cx).has_keyboard(window, cx),
+            Surface::Pull(pull) => pull.read(cx).has_keyboard(window, cx),
+            Surface::Changes(view) => view.read(cx).has_keyboard(window, cx),
             Surface::Chat(chat) => chat.read(cx).has_keyboard(window, cx),
             Surface::Subagents(focus) => focus.contains_focused(window, cx),
         }
@@ -118,6 +138,8 @@ impl Surface {
             Surface::Terminal(_)
             | Surface::File(_)
             | Surface::Background(_)
+            | Surface::Pull(_)
+            | Surface::Changes(_)
             | Surface::Subagents(_) => false,
             Surface::Browser(browser) => browser.read(cx).agent_working(),
             Surface::Chat(chat) => chat.read(cx).activity(cx) == Activity::Working,
@@ -130,6 +152,8 @@ impl Surface {
             (Surface::Browser(a), Surface::Browser(b)) => a == b,
             (Surface::File(a), Surface::File(b)) => a == b,
             (Surface::Background(a), Surface::Background(b)) => a == b,
+            (Surface::Pull(a), Surface::Pull(b)) => a == b,
+            (Surface::Changes(a), Surface::Changes(b)) => a == b,
             (Surface::Chat(a), Surface::Chat(b)) => a == b,
             (Surface::Subagents(_), Surface::Subagents(_)) => true,
             _ => false,
@@ -414,6 +438,77 @@ impl Panel {
         cx.notify();
     }
 
+    pub fn open_pull(&mut self, cx: &mut Context<Self>) {
+        let is_pull = |tab: &Tab| matches!(tab.surface, Surface::Pull(_));
+        let index = self.tabs.iter().position(is_pull).unwrap_or_else(|| {
+            let view = cx.new(|cx| PullView::new(self.thread.clone(), cx));
+            let subscriptions = vec![
+                cx.observe(&view, |_, _, cx| cx.notify()),
+                cx.subscribe(&view, |_, view, event, cx| {
+                    cx.emit(match event {
+                        PullEvent::Ask(ask) => PanelEvent::Pull(ask.clone()),
+                        PullEvent::AddToChat(block) => PanelEvent::AddToChat(block.clone()),
+                        PullEvent::Propose(proposal) => PanelEvent::Propose {
+                            to: view.downgrade(),
+                            proposal: proposal.clone(),
+                        },
+                    });
+                }),
+            ];
+            view.update(cx, |view, cx| view.look(false, cx));
+            self.push(Surface::Pull(view), subscriptions);
+            self.tabs.len() - 1
+        });
+        self.active = Some(index);
+        cx.notify();
+    }
+
+    pub fn pull_shown(&self) -> Option<&Entity<PullView>> {
+        match self.active_surface()? {
+            Surface::Pull(pull) => Some(pull),
+            _ => None,
+        }
+    }
+
+    pub fn open_changes(&mut self, cx: &mut Context<Self>) {
+        let is_changes = |tab: &Tab| matches!(tab.surface, Surface::Changes(_));
+        let index = self.tabs.iter().position(is_changes).unwrap_or_else(|| {
+            let view = cx.new(|cx| ChangesView::new(self.thread.clone(), cx));
+            let subscriptions = vec![cx.observe(&view, |_, _, cx| cx.notify())];
+            self.push(Surface::Changes(view), subscriptions);
+            self.tabs.len() - 1
+        });
+        self.active = Some(index);
+        self.look_at_changes(cx);
+        cx.notify();
+    }
+
+    fn look_at_changes(&self, cx: &mut Context<Self>) {
+        if let Some(view) = self.changes_shown().cloned() {
+            view.update(cx, |view, cx| view.look(cx));
+        }
+    }
+
+    pub fn changes_shown(&self) -> Option<&Entity<ChangesView>> {
+        match self.active_surface()? {
+            Surface::Changes(view) => Some(view),
+            _ => None,
+        }
+    }
+
+    fn has_code(&self, cx: &App) -> bool {
+        let meta = self.thread.read(cx).state().meta();
+        meta.worktree.is_some() || meta.repo.is_some()
+    }
+
+    fn pull_summary(&self, cx: &App) -> Option<SharedString> {
+        let meta = self.thread.read(cx).state().meta();
+        match pulls::shown(&meta.pull_requests) {
+            Some(link) => Some(link.label().into()),
+            None => self.has_code(cx).then(|| "Its checks and comments".into()),
+        }
+    }
+
     pub fn open_chat(&mut self, chat: Entity<ThreadView>, cx: &mut Context<Self>) {
         self.show_surface(Surface::Chat(chat), cx);
     }
@@ -463,6 +558,8 @@ impl Panel {
             Surface::Browser(browser) => browser.clone().into_any_element(),
             Surface::File(file) => file.clone().into_any_element(),
             Surface::Background(work) => work.clone().into_any_element(),
+            Surface::Pull(pull) => pull.clone().into_any_element(),
+            Surface::Changes(view) => view.clone().into_any_element(),
             Surface::Chat(chat) => chat.clone().into_any_element(),
             Surface::Subagents(focus) => {
                 let panel = cx.entity().downgrade();
@@ -559,6 +656,7 @@ impl Panel {
     pub fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if index < self.tabs.len() {
             self.active = Some(index);
+            self.look_at_changes(cx);
             self.focus(window, cx);
             cx.notify();
         }
@@ -609,9 +707,19 @@ impl Panel {
                 }
                 return;
             }
-            Some(Surface::Background(_) | Surface::Chat(_) | Surface::Subagents(_)) | None => {
+            Some(Surface::Changes(view)) => {
+                if let Some(block) = view.update(cx, |view, cx| view.take_for_chat(cx)) {
+                    cx.emit(PanelEvent::AddToChat(block));
+                }
                 return;
             }
+            Some(
+                Surface::Background(_)
+                | Surface::Pull(_)
+                | Surface::Chat(_)
+                | Surface::Subagents(_),
+            )
+            | None => return,
         };
         if let Some(text) = terminal.update(cx, |terminal, cx| terminal.take_selection(cx)) {
             cx.emit(PanelEvent::AddToChat(files::fenced(&text)));
@@ -690,7 +798,14 @@ impl Panel {
             Some(Surface::Terminal(terminal)) => terminal.read(cx).has_selection(),
             Some(Surface::Browser(browser)) => browser.read(cx).has_page(),
             Some(Surface::File(file)) => file.read(cx).can_add_to_chat(),
-            Some(Surface::Background(_) | Surface::Chat(_) | Surface::Subagents(_)) | None => false,
+            Some(Surface::Changes(view)) => view.read(cx).has_chosen(),
+            Some(
+                Surface::Background(_)
+                | Surface::Pull(_)
+                | Surface::Chat(_)
+                | Surface::Subagents(_),
+            )
+            | None => false,
         };
         let mut tabs = Vec::with_capacity(self.tabs.len());
         for index in 0..self.tabs.len() {
@@ -855,6 +970,38 @@ impl Panel {
                 cx,
             )
         });
+        let pull = self.pull_summary(cx).map(|summary| {
+            self.render_offer(
+                Offer {
+                    id: "open-pull",
+                    glyph: Icon::PullRequest,
+                    name: PULL_REQUEST,
+                    detail: detail(summary, false).into_any_element(),
+                    key: "P",
+                },
+                |this, window, cx| {
+                    this.open_pull(cx);
+                    this.focus(window, cx);
+                },
+                cx,
+            )
+        });
+        let changes = self.has_code(cx).then(|| {
+            self.render_offer(
+                Offer {
+                    id: "open-changes",
+                    glyph: Icon::Changes,
+                    name: CHANGES,
+                    detail: detail("What this branch changes".into(), false).into_any_element(),
+                    key: "C",
+                },
+                |this, window, cx| {
+                    this.open_changes(cx);
+                    this.focus(window, cx);
+                },
+                cx,
+            )
+        });
         let changed = self.render_changed_files(cx);
 
         pane("surfaces", Role::Region, OPEN_BESIDE, &self.focus_handle)
@@ -875,6 +1022,18 @@ impl Panel {
             .on_action(cx.listener(|this, _: &OpenSubagents, window, cx| {
                 if this.family.summary().is_some() {
                     this.open_subagents(cx);
+                    this.focus(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &OpenChanges, window, cx| {
+                if this.has_code(cx) {
+                    this.open_changes(cx);
+                    this.focus(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &OpenPull, window, cx| {
+                if this.pull_summary(cx).is_some() {
+                    this.open_pull(cx);
                     this.focus(window, cx);
                 }
             }))
@@ -900,6 +1059,8 @@ impl Panel {
                     .children(file)
                     .children(background)
                     .children(subagents)
+                    .children(changes)
+                    .children(pull)
                     .children(changed),
             )
     }

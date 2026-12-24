@@ -14,7 +14,6 @@ use crate::event::{
     Attachment, HarnessEvent, Image, Item, ItemKind, PermissionMode, Response, TurnOutcome,
 };
 use crate::follow_up::{FollowUp, Queued};
-use crate::git::Cancel;
 use crate::handoff::{Handoff, History, Parked, is_command, was_read};
 use crate::harness::{
     Harness, HarnessId, HarnessRegistry, Session, SessionHandle, SessionOptions, ToolServer,
@@ -23,6 +22,8 @@ use crate::message::{Message, Upload};
 use crate::model::RunSettings;
 use crate::paths;
 use crate::plan::PLAN_FLAG;
+use crate::program::Cancel;
+use crate::pulls::PullLink;
 use crate::snooze::Snooze;
 use crate::state::{ChatState, Next, Preparing};
 use crate::store::ThreadStore;
@@ -662,6 +663,16 @@ impl ThreadRuntime {
 
     pub fn reported_to(&mut self, receiver: &ThreadId) -> Update {
         let changed = self.state.meta.reported_to(receiver);
+        self.meta_update(changed)
+    }
+
+    pub fn set_merged(&mut self, branch: &str, commit: &str) -> Update {
+        let changed = self.state.meta.set_merged(branch, commit);
+        self.meta_update(changed)
+    }
+
+    pub fn set_pull_requests(&mut self, links: &[PullLink]) -> Update {
+        let changed = self.state.meta.set_pull_requests(links);
         self.meta_update(changed)
     }
 
