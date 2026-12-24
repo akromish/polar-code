@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail};
-use polar_core::{Settings, ThreadStore, paths};
+use polar_core::{Load, Settings, ThreadStore, paths};
 use polar_engine::AppTools;
 use polar_forge::GitHub;
 use rustix::fs::{FlockOperation, flock};
@@ -174,6 +174,7 @@ impl Place {
             tools: Some(AppTools::start_at(self.folder.join("tools.sock"), program)?),
             forge: Arc::new(GitHub::default()),
             home: paths::expand_home("~".as_ref()),
+            load: Arc::new(Load::read),
         })?;
         let listener = UnixListener::bind(&socket)
             .with_context(|| format!("listening on {}", socket.display()))?;

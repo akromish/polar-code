@@ -4,6 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::carry::Carried;
 use crate::event::{PermissionMode, SessionRef, TurnOutcome};
 use crate::follow_up::Queued;
 use crate::handoff::{Handoff, Parked};
@@ -50,6 +51,7 @@ impl fmt::Display for ThreadId {
 pub enum Unseen {
     Reply,
     Failure,
+    Marked,
 }
 
 impl Unseen {
@@ -81,6 +83,8 @@ pub struct ThreadMeta {
     pub worktree: Option<Worktree>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wants_worktree: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carried: Option<Carried>,
     #[serde(default)]
     pub session: Option<SessionRef>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -105,12 +109,21 @@ pub struct ThreadMeta {
     pub queue: Vec<Queued>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<ThreadId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beside: Option<Beside>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reports_to: Vec<ThreadId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pull_requests: Vec<PullLink>,
     #[serde(skip)]
     pub machine: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Beside {
+    pub chat: ThreadId,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub was_read: bool,
 }
 
 fn first_meta_version() -> u32 {
@@ -137,6 +150,7 @@ impl ThreadMeta {
             repo: None,
             worktree: None,
             wants_worktree: false,
+            carried: None,
             session: None,
             rewound: false,
             handoff: None,
@@ -150,15 +164,37 @@ impl ThreadMeta {
             unseen: None,
             queue: Vec::new(),
             parent: None,
+            beside: None,
             reports_to: Vec::new(),
             pull_requests: Vec::new(),
             machine: None,
         }
     }
 
+    pub fn side_chat(&self) -> Self {
+        Self {
+            repo: self.repo.clone(),
+            model: self.model.clone(),
+            effort: self.effort,
+            permission_mode: self.permission_mode,
+            machine: self.machine.clone(),
+            beside: Some(Beside {
+                chat: self.id.clone(),
+                was_read: false,
+            }),
+            ..Self::new(
+                ThreadId::generate(),
+                DEFAULT_TITLE,
+                self.harness.clone(),
+                self.working_dir.clone(),
+            )
+        }
+    }
+
     pub fn work_in(&mut self, worktree: Worktree, working_dir: PathBuf) {
         self.worktree = Some(worktree);
         self.wants_worktree = false;
+        self.carried = None;
         self.working_dir = working_dir;
     }
 
@@ -266,6 +302,18 @@ impl ThreadMeta {
         let title = title_from(title);
         let changed = self.title != title;
         self.title = title;
+        changed
+    }
+
+    pub fn can_mark_unread(&self, now: u64) -> bool {
+        !self.is_completed() && self.unseen.is_none() && self.woke_at(now).is_none()
+    }
+
+    pub fn mark_unread(&mut self, now: u64) -> bool {
+        let changed = self.can_mark_unread(now);
+        if changed {
+            self.unseen = Some(Unseen::Marked);
+        }
         changed
     }
 
@@ -565,6 +613,24 @@ mod tests {
         let after = at(50, false);
         assert_eq!(titles(&after.ready), ["soon, and working", "changed last"]);
         assert_eq!(titles(&after.snoozed), ["later", "until woken"]);
+    }
+
+    #[test]
+    fn only_a_chat_without_news_can_be_marked_unread() {
+        let mut meta = snoozed_chat("Chat", Snooze::Until(50));
+        assert!(!meta.mark_unread(50), "it says already that it woke up");
+        assert!(meta.mark_unread(49));
+        assert_eq!(meta.unseen, Some(Unseen::Marked));
+        assert_eq!(meta.section(49, false), Section::Snoozed);
+        assert!(meta.mark_seen(49));
+
+        meta.unseen = Some(Unseen::Failure);
+        assert!(!meta.mark_unread(49));
+        assert_eq!(meta.unseen, Some(Unseen::Failure));
+
+        meta.set_completed(true);
+        assert!(!meta.mark_unread(49));
+        assert_eq!(meta.unseen, None);
     }
 
     #[test]

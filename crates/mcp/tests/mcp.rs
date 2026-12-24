@@ -76,6 +76,7 @@ fn a_client_lists_and_calls_the_browser_tools() {
     assert_eq!(
         only_reads,
         [
+            "terminal_read",
             "plan_update",
             "chat_options",
             "chat_list",
@@ -133,6 +134,10 @@ fn every_listed_tool_can_be_parsed_and_bad_arguments_are_refused() {
             path: "docs/report.md".into(),
             line: Some(12)
         })
+    );
+    assert_eq!(
+        AppTool::parse("terminal_read", &json!({})),
+        Ok(AppTool::ReadTerminal)
     );
     for bad in [
         json!({}),

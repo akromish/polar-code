@@ -46,6 +46,14 @@ pub enum UpdateChecks {
     Off,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelScores {
+    #[default]
+    On,
+    Off,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionChoice {
@@ -74,32 +82,42 @@ impl PermissionChoice {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "Option<String>", into = "Option<String>")]
+#[serde(from = "SavedTitleChoice", into = "SavedTitleChoice")]
 pub enum TitleChoice {
     #[default]
     HarnessDefault,
     Off,
     Model(String),
+    ModelOf(HarnessId, String),
 }
 
 const TITLES_OFF: &str = "off";
 
-impl From<Option<String>> for TitleChoice {
-    fn from(value: Option<String>) -> Self {
-        match value.as_deref() {
-            None => TitleChoice::HarnessDefault,
-            Some(TITLES_OFF) => TitleChoice::Off,
-            Some(model) => TitleChoice::Model(model.to_owned()),
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum SavedTitleChoice {
+    ModelOf { harness: HarnessId, model: String },
+    Word(Option<String>),
+}
+
+impl From<SavedTitleChoice> for TitleChoice {
+    fn from(saved: SavedTitleChoice) -> Self {
+        match saved {
+            SavedTitleChoice::ModelOf { harness, model } => TitleChoice::ModelOf(harness, model),
+            SavedTitleChoice::Word(None) => TitleChoice::HarnessDefault,
+            SavedTitleChoice::Word(Some(word)) if word == TITLES_OFF => TitleChoice::Off,
+            SavedTitleChoice::Word(Some(model)) => TitleChoice::Model(model),
         }
     }
 }
 
-impl From<TitleChoice> for Option<String> {
+impl From<TitleChoice> for SavedTitleChoice {
     fn from(choice: TitleChoice) -> Self {
         match choice {
-            TitleChoice::HarnessDefault => None,
-            TitleChoice::Off => Some(TITLES_OFF.to_owned()),
-            TitleChoice::Model(model) => Some(model),
+            TitleChoice::HarnessDefault => SavedTitleChoice::Word(None),
+            TitleChoice::Off => SavedTitleChoice::Word(Some(TITLES_OFF.to_owned())),
+            TitleChoice::Model(model) => SavedTitleChoice::Word(Some(model)),
+            TitleChoice::ModelOf(harness, model) => SavedTitleChoice::ModelOf { harness, model },
         }
     }
 }
@@ -125,6 +143,7 @@ pub struct Settings {
     pub completed_worktrees: CompletedWorktrees,
     pub merged_chats: MergedChats,
     pub update_checks: UpdateChecks,
+    pub model_scores: ModelScores,
     pub sidebar_width: Option<f32>,
     pub sidebar_hidden: bool,
     pub panel_width: Option<f32>,
@@ -135,6 +154,7 @@ pub struct Settings {
     pub acp_agents: BTreeMap<HarnessId, AgentCommand>,
     pub machines: Vec<Machine>,
     pub last_machine: Option<String>,
+    pub any_machine: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,6 +165,8 @@ pub struct Machine {
     pub folder: PathBuf,
     #[serde(default)]
     pub browser: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_build: Option<String>,
 }
 
 fn home_folder() -> PathBuf {
@@ -174,6 +196,7 @@ impl Machine {
             ssh: ssh.to_owned(),
             folder,
             browser: false,
+            host_build: None,
         }
     }
 }
@@ -260,7 +283,7 @@ mod tests {
     }
 
     #[test]
-    fn the_title_model_is_a_model_id_or_off_and_absent_means_the_harnesss_own() {
+    fn the_title_model_is_a_model_or_off_and_absent_means_the_harnesss_own() {
         let read = |json: &str| serde_json::from_str::<Settings>(json).unwrap().title_model;
         assert_eq!(read("{}"), TitleChoice::HarnessDefault);
         assert_eq!(
@@ -275,6 +298,14 @@ mod tests {
         assert_eq!(
             serde_json::to_value(TitleChoice::Off).unwrap(),
             serde_json::json!("off")
+        );
+
+        let of_another = r#"{"title_model": {"harness": "codex", "model": "mini"}}"#;
+        let choice = TitleChoice::ModelOf(HarnessId::new("codex"), "mini".into());
+        assert_eq!(read(of_another), choice);
+        assert_eq!(
+            serde_json::to_value(choice).unwrap(),
+            serde_json::json!({ "harness": "codex", "model": "mini" })
         );
     }
 
@@ -422,6 +453,7 @@ mod tests {
             completed_worktrees: CompletedWorktrees::Keep,
             merged_chats: MergedChats::Keep,
             update_checks: UpdateChecks::Off,
+            model_scores: ModelScores::Off,
             sidebar_width: Some(320.),
             sidebar_hidden: true,
             panel_width: Some(520.),
@@ -439,6 +471,7 @@ mod tests {
             )]),
             machines: vec![Machine::named_in("me@pc", "~/git", &[])],
             last_machine: Some("pc".into()),
+            any_machine: true,
         };
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path).unwrap(), settings);

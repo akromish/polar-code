@@ -4,11 +4,14 @@ use gpui::{
     Bounds, KeyUpEvent, TestAppContext, TestDispatcher, VisualTestContext, WindowBounds,
     WindowOptions,
 };
-use polar_core::{FileLink, How};
+use polar_core::{Direction, FileLink, How};
 use serde_json::Value;
 
+use super::scores::score_models;
 use super::updates::{Dated, offer_new};
 use super::*;
+use crate::file_view::FileMenu;
+use crate::panel::Kind;
 
 const SIZE: (f32, f32) = (1280., 1400.);
 const MOST_TAB_STOPS: usize = 200;
@@ -272,13 +275,28 @@ impl Reader {
         panic!("{screen}: Tab never comes back to where it started");
     }
 
+    fn steps_that_lead_nowhere(&self) -> Vec<&'static str> {
+        let steps = [
+            (Direction::Back, "Go back"),
+            (Direction::Forward, "Go forward"),
+        ];
+        self.workspace.read_with(&self.cx, |workspace, cx| {
+            let (_, is_hidden) = workspace.sidebar();
+            let idle = steps
+                .into_iter()
+                .filter(|(direction, _)| !is_hidden && !workspace.can_go(*direction, cx));
+            idle.map(|(_, name)| name).collect()
+        })
+    }
+
     fn check(&mut self, screen: &str, beyond_tab: &[&str]) {
         let round = self.tab_round(screen);
         let tree = self.tree();
         let dialog = tree.nodes.iter().find(|(_, node)| node.is_dialog());
         let dialog = dialog.map(|(id, _)| id.clone());
+        let is_menu = |node: &Node| node.role == "Menu" || node.name == "Model";
         let in_reach = |id: &str| match &dialog {
-            Some(dialog) => tree.is_inside(id, |at| at == dialog || tree.nodes[at].role == "Menu"),
+            Some(dialog) => tree.is_inside(id, |at| at == dialog || is_menu(&tree.nodes[at])),
             None => true,
         };
         let mut skipped = Vec::new();
@@ -294,6 +312,10 @@ impl Reader {
             }
         }
         let mut beyond_tab = beyond_tab.to_vec();
+        let steps = self.steps_that_lead_nowhere();
+        if dialog.is_none() {
+            beyond_tab.extend(steps.iter().copied());
+        }
         skipped.sort_unstable();
         beyond_tab.sort_unstable();
         assert_eq!(skipped, beyond_tab, "{screen}: what Tab does not reach");
@@ -368,10 +390,14 @@ fn settings_usage_and_a_full_image() {
     let mut app = open(vec![Arc::new(harness)], |_| {});
     app.act(|workspace, window, cx| workspace.open_settings(window, cx));
     app.check("settings", &[]);
-    for name in ["Default harness", "Default permissions", "Title model"] {
+    for (name, menu) in [
+        ("Default harness", vec!["Default harness"]),
+        ("Default permissions", vec!["Default permissions"]),
+        ("Title model", vec!["Models", "Naming"]),
+    ] {
         app.tab_to(name);
         app.press("space");
-        assert_eq!(app.names("Menu"), [name]);
+        assert_eq!(app.names("Menu"), menu);
         app.check(&format!("settings, {name} menu"), &[]);
         app.click(5., 700.);
         assert!(app.names("Menu").is_empty(), "a press beside it closes it");
@@ -465,7 +491,7 @@ fn a_chat_in_every_state() {
         thread.submit("And then this".into(), FollowUp::Queue, cx);
     });
     view.update(&mut app.cx, |view, cx| view.open_everything(cx));
-    app.check("chat with everything open", &[]);
+    app.check("chat with everything open", &["Your next message"]);
     assert_eq!(app.names("List"), ["Plan, 1 of 3 done"]);
     let steps = app.names("ListItem");
     assert!(
@@ -604,6 +630,40 @@ fn the_menu_that_mentions_a_chat() {
 }
 
 #[test]
+fn moving_through_a_long_chat() {
+    let mut app = open(
+        vec![Arc::new(ReplayHarness::demo(Duration::ZERO))],
+        super::moving::long_chat,
+    );
+    app.open_first_chat();
+    app.check("a long chat at its end", &["Your next message"]);
+    app.tab_to("Your previous message");
+    app.press("enter enter");
+    app.check("a long chat, further up", &[]);
+    app.tab_to("Jump to the end");
+    app.press("enter");
+    app.check("a long chat, back at its end", &["Your next message"]);
+}
+
+#[test]
+fn the_model_menu_with_scores() {
+    let mut app = open_after(two_harnesses(), |_| {}, score_models);
+    let home = app.home();
+    home.update(&mut app.cx, |home, cx| {
+        home.open(Some(HomeMenu::Harness), cx)
+    });
+    app.check(
+        "home, models with scores",
+        &[
+            "Fable 5.2, coding score 58",
+            "Haiku 5.5, coding score 30",
+            "Opus 5.5, Default, coding score 58",
+            "Sonnet 5.5",
+        ],
+    );
+}
+
+#[test]
 fn a_chat_moving_to_another_harness() {
     let mut app = open(takeover(), |store| {
         saved_chat(store, "Moving", 1, vec![user_message("Map the coast")]);
@@ -693,7 +753,17 @@ fn the_panel_and_what_it_shows() {
         let file = panel.read(cx).file().unwrap();
         file.read(cx).document().is_some()
     });
+    let file = panel.read_with(&app.cx, |panel, _| panel.file().unwrap());
+    app.wait_until("its headings are found", |cx| {
+        let document = file.read(cx).document().unwrap();
+        !document.read(cx).headings().is_empty()
+    });
     app.check("panel, a file", &[]);
+    for menu in [FileMenu::Outline, FileMenu::More] {
+        file.update(&mut app.cx, |file, cx| file.open_menu(Some(menu), cx));
+        app.check(&format!("panel, a file, {menu:?} menu"), &[]);
+    }
+    file.update(&mut app.cx, |file, cx| file.open_menu(None, cx));
 
     panel.update(&mut app.cx, |panel, cx| panel.open_background(None, cx));
     app.check("panel, work in the background", &[]);
@@ -776,44 +846,6 @@ fn the_pull_request_of_a_chat() {
 }
 
 #[test]
-fn the_changes_of_a_chat() {
-    let work = tempfile::tempdir().unwrap();
-    let folder = work.path().join("app");
-    super::changes::checkout_with_changes(&folder);
-    let mut app = open_after(
-        vec![Arc::new(super::chats::Crew::default())],
-        |store| super::changes::chat_about(store, &folder),
-        |_| {},
-    );
-    app.open_first_chat();
-    app.press("cmd-j c");
-    assert_eq!(app.focused(), "Changes");
-    let panel = app
-        .workspace
-        .read_with(&app.cx, |workspace, _| workspace.active_panel().unwrap().0);
-    let view = app
-        .cx
-        .update(|_, cx| panel.read(cx).changes_shown().cloned())
-        .unwrap();
-    app.wait_until("the changes are read", |cx| {
-        super::changes::paths(cx, &view).len() == 4
-    });
-    app.check("panel, the changes of a chat", &[]);
-    app.tab_to("docs/tiles.md");
-    app.press("enter");
-    app.wait_until("the file is open", |cx| {
-        super::changes::has_lines(cx, &view, "docs/tiles.md")
-    });
-    app.press("down shift-down");
-    let lines = app.names("ListItem");
-    assert!(
-        lines.contains(&"Line 1, added: # Tiles".to_owned()),
-        "{lines:?}"
-    );
-    app.check("panel, changes with lines chosen", &[]);
-}
-
-#[test]
 fn merging_the_pull_request_of_a_chat() {
     let work = tempfile::tempdir().unwrap();
     let folder = work.path().join("app");
@@ -859,6 +891,72 @@ fn merging_the_pull_request_of_a_chat() {
     app.press("enter");
     app.wait_until("it is merged", |cx| super::pulls::says(cx, &view, "Merged"));
     app.check("panel, a merged pull request", &[]);
+}
+
+#[test]
+fn the_parts_of_the_panel_that_show_the_chats_folder() {
+    let mut app = open(vec![Arc::new(Tester::default())], |_| {});
+    let (thread, _) = app.start_chat("Fix the log");
+    app.wait_until("the turn is over", |cx| {
+        !thread.read(cx).state().transcript().is_turn_active()
+    });
+    let folder = thread.read_with(&app.cx, |thread, _| {
+        thread.state().meta().working_dir.clone()
+    });
+    super::git(&folder, &["init", "-q", "-b", "main"]);
+    super::git(&folder, &["commit", "-q", "--allow-empty", "-m", "First"]);
+    std::fs::create_dir_all(folder.join("docs")).unwrap();
+    std::fs::write(folder.join("docs/plan.md"), REPORT).unwrap();
+    std::fs::write(folder.join("main.rs"), "fn main() {}\n").unwrap();
+    let show = |app: &mut Reader, kind: Kind| {
+        app.act(|workspace, window, cx| workspace.show_in_panel(kind, window, cx));
+        app.workspace
+            .read_with(&app.cx, |workspace, _| workspace.active_panel().unwrap().0)
+    };
+
+    let panel = show(&mut app, Kind::Changes);
+    app.wait_until("git has answered", |cx| {
+        !panel.read(cx).changes().unwrap().read(cx).told().is_empty()
+    });
+    app.press("down shift-down");
+    let lines = app.names("ListItem");
+    assert!(
+        lines.contains(&"Line 1, added: fn main() {}".to_owned()),
+        "{lines:?}"
+    );
+    app.check("panel, changes with lines chosen", &[]);
+    show(&mut app, Kind::Changes);
+    app.press("escape");
+    app.check("panel, changes", &[]);
+    app.tab_to("main.rs");
+    app.press("enter");
+    app.check("panel, changes with one closed", &[]);
+
+    show(&mut app, Kind::Files);
+    app.wait_until("the folder is read", |cx| {
+        !panel.read(cx).files().unwrap().read(cx).told().is_empty()
+    });
+    app.check("panel, files", &[]);
+    app.tab_to("docs");
+    app.press("enter");
+    app.check("panel, files with a folder open", &[]);
+
+    app.tab_to("New tab");
+    app.press("enter");
+    assert_eq!(app.names("Menu"), ["New tab"]);
+    app.check("panel, the menu of new tabs", &[]);
+    app.tab_to("New tab");
+    app.press("enter");
+    app.check("panel, the menu is closed", &[]);
+
+    show(&mut app, Kind::SideChat);
+    app.check("panel, a side chat", &[]);
+    app.tab_to("Fill the window");
+    app.press("enter");
+    app.check("panel, in place of the chat", &[]);
+    app.tab_to("Show session");
+    app.press("enter");
+    app.check("panel, beside the chat again", &[]);
 }
 
 #[test]
@@ -934,6 +1032,31 @@ fn return_deletes_a_chat_only_when_no_other_button_has_the_keyboard() {
     asks_to_delete(&mut app);
     app.press("enter");
     assert_eq!(chats(&mut app), 0, "Return deletes before Tab is pressed");
+}
+
+#[test]
+fn a_chat_is_renamed_with_the_keyboard_alone() {
+    let mut app = open(
+        vec![Arc::new(ReplayHarness::demo(Duration::ZERO))],
+        |store| {
+            saved_chat(store, "First", 1, Vec::new());
+        },
+    );
+    app.act(|workspace, window, cx| {
+        let id = workspace.threads()[0].id.clone();
+        workspace.ask_to_rename(id, window, cx);
+    });
+    app.check("rename a chat", &[]);
+    assert_eq!(app.names("Dialog"), ["Rename this chat"]);
+    app.tab_to("Name");
+    app.press("O n e");
+    app.tab_to("Rename");
+    app.press("enter");
+    assert!(app.names("Dialog").is_empty());
+    let title = app
+        .workspace
+        .read_with(&app.cx, |workspace, _| workspace.threads()[0].title.clone());
+    assert_eq!(title, "One");
 }
 
 #[test]
@@ -1059,7 +1182,7 @@ fn a_button_that_changes_its_name_keeps_the_keyboard() {
     assert!(app.names("Button").contains(&"Hide panel".to_owned()));
 }
 
-const PC_MACHINES: [&str; 2] = ["This Mac", "pc"];
+const PC_MACHINES: [&str; 3] = ["Any machine", "This Mac", "pc"];
 
 #[test]
 fn another_machine_and_a_chat_on_it() {
@@ -1083,7 +1206,9 @@ fn another_machine_and_a_chat_on_it() {
         );
     }
     app.check("home, Machine menu", &[]);
-    home.update(&mut app.cx, |home, cx| home.open(None, cx));
+    home.update(&mut app.cx, |home, cx| home.select_any_machine(cx));
+    app.check("home, for any machine", &[]);
+    home.update(&mut app.cx, |home, cx| home.select_machine(Some("pc"), cx));
 
     app.cx.update(|window, cx| {
         home.update(cx, |home, cx| home.type_and_submit("Hi", window, cx));
@@ -1104,4 +1229,74 @@ fn another_machine_and_a_chat_on_it() {
     app.check("a chat on a machine that is gone", &["Edit message"]);
     app.act(|workspace, window, cx| workspace.open_settings(window, cx));
     app.check("settings, a machine that is gone", &[]);
+}
+
+#[test]
+fn a_new_machine_step_by_step() {
+    let crew = super::chats::Crew::default();
+    let pc = super::machines::Pc::new(&crew);
+    let set_up = super::machines::Unboxed::with_build(Some("another"));
+    let mut app = open_after(
+        two_harnesses(),
+        |_| {},
+        |options| {
+            pc.known()(options);
+            options.machines.clear();
+            options.set_up = set_up;
+        },
+    );
+    app.act(|workspace, window, cx| workspace.open_settings(window, cx));
+    app.tab_to("Add a machine\u{2026}");
+    app.press("space");
+    let workspace = app.workspace.clone();
+    let view = workspace
+        .update(&mut app.cx, |workspace, _| workspace.adding_machine())
+        .expect("the dialog is open");
+    app.wait_until("the machines ssh knows are listed", |cx| {
+        !view.read(cx).offered_hosts().is_empty()
+    });
+    app.check("add a machine", &[]);
+    app.tab_to("attic");
+    app.press("space");
+    app.wait_until("its key is shown", |cx| view.read(cx).asks_about_key());
+    app.check("add a machine, its key", &[]);
+    app.tab_to("Trust and connect");
+    app.press("space");
+    app.wait_until("it asks first", |cx| view.read(cx).offers_update());
+    app.check("add a machine, another version", &[]);
+    app.tab_to("Update it");
+    app.press("space");
+    app.wait_until("the folders are listed", |cx| {
+        view.read(cx).folder().is_some()
+    });
+    app.check("add a machine, its folders", &[]);
+}
+
+#[test]
+fn what_goes_along_to_another_machine() {
+    let crew = super::chats::Crew::default();
+    let pc = super::machines::Pc::new(&crew);
+    let mut app = open_after(two_harnesses(), |_| {}, pc.known());
+    let repo = super::make_repository(app.data.path());
+    std::fs::write(repo.join("notes.txt"), "not committed").unwrap();
+    let home = app.home();
+    app.wait_until("the machine is connected", |cx| {
+        home.read(cx).is_waiting_for("pc") == Some(false)
+    });
+    home.update(&mut app.cx, |home, cx| {
+        home.pick_repo(Some("jobradar"), cx);
+        home.select_machine(Some("pc"), cx);
+    });
+    app.wait_until("it will be copied", |cx| {
+        home.read(cx).place_shown() == "Will be copied to pc"
+    });
+    app.check("home, a repo to copy", &[]);
+    app.cx.update(|window, cx| {
+        home.update(cx, |home, cx| home.type_and_submit("Hi", window, cx));
+    });
+    let workspace = app.workspace.clone();
+    app.wait_until("it asks what to send", |cx| {
+        workspace.read(cx).is_asking_what_to_send()
+    });
+    app.check("a question, what to send", &[]);
 }

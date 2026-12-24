@@ -258,6 +258,7 @@ impl Engine {
             Action::SetCompleted(completed) => Change::Completed(completed),
             Action::SetSnoozed(snoozed) => Change::Snoozed(snoozed),
             Action::MarkSeen => Change::Seen,
+            Action::MarkUnread => Change::Unread,
             Action::Rename(title) => Change::Renamed(title),
             action => {
                 Office::open(self, id)?;
@@ -341,7 +342,7 @@ impl Engine {
         match AppTool::parse(&request.tool, &request.arguments) {
             Ok(AppTool::Chat(tool)) => office::answer_chat_tool(self, call, id, tool),
             Ok(AppTool::Pull(tool)) => pulls::answer_pull_tool(self, call, &id, tool),
-            Ok(AppTool::Browser(_) | AppTool::OpenFile { .. }) => {
+            Ok(AppTool::Browser(_) | AppTool::OpenFile { .. } | AppTool::ReadTerminal) => {
                 self.notices.push(Notice::Panel { chat: id, call });
             }
             Ok(AppTool::UpdatePlan(_)) => call.answer(ToolOutput::text(PLAN_SHOWN)),

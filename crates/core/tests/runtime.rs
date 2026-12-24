@@ -803,6 +803,32 @@ fn a_mode_change_the_harness_reports_updates_the_thread() {
 }
 
 #[test]
+fn a_mode_the_harness_refuses_is_told_to_the_user() {
+    let fixture = fixture();
+    let mut runtime = open(&fixture, replay(Duration::from_millis(20)));
+    runtime
+        .set_permission_mode(PermissionMode::FullAccess)
+        .unwrap();
+    let events = runtime.send("go").unwrap().events.unwrap();
+    let mut reports = |mode| {
+        let changed = HarnessEvent::PermissionModeChanged { mode };
+        runtime.handle_event(events.generation, changed).problem
+    };
+
+    let problem = reports(PermissionMode::Ask).unwrap();
+    assert!(
+        problem.contains("did not allow Full access, so this chat is on Ask for approval"),
+        "{problem}"
+    );
+    assert_eq!(reports(PermissionMode::Ask), None);
+    assert_eq!(
+        reports(PermissionMode::FullAccess),
+        None,
+        "more than was asked for is no refusal"
+    );
+}
+
+#[test]
 fn a_generated_title_replaces_the_first_line_and_is_saved() {
     let fixture = fixture();
     let mut runtime = open(&fixture, replay(Duration::ZERO));
@@ -949,6 +975,13 @@ fn a_finished_turn_is_unseen_until_marked_seen() {
     assert_eq!(saved(), None);
     assert_eq!(runtime.meta().updated_at, updated_at);
     assert!(!runtime.mark_seen().meta_changed);
+
+    let since = runtime.meta().status_changed_at;
+    assert!(runtime.mark_unread().meta_changed);
+    assert_eq!(saved(), Some(Unseen::Marked));
+    assert_eq!(runtime.meta().updated_at, updated_at);
+    assert_eq!(runtime.meta().status_changed_at, since, "it stays in place");
+    assert!(!runtime.mark_unread().meta_changed);
 
     runtime.send("two").unwrap();
     pump(&mut runtime, &events, Decision::Accept);

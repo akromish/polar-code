@@ -10,11 +10,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 use async_channel::Receiver;
-use polar_core::changes::{Seen, Side, Unavailable, Wanted};
+use polar_core::changes::{Look, Side, Wanted};
 use polar_core::pulls::{Check, Method, Outcome, PullChange, State, Step};
 use polar_core::{
-    ChatState, FollowUp, HarnessId, HarnessRegistry, Item, ItemKind, Message, PullReport,
-    PullRequest, Snapshot, ThreadId, ThreadMeta, ThreadStore, files,
+    Cancel, ChatState, FollowUp, GitRoute, HarnessId, HarnessRegistry, Item, ItemKind, Load,
+    Luggage, Message, PullReport, PullRequest, Snapshot, ThreadId, ThreadMeta, ThreadStore, files,
 };
 use polar_engine::{Action, Taken};
 use polar_forge::FakeForge;
@@ -22,12 +22,18 @@ use polar_harness_replay::ReplayHarness;
 use polar_mcp::ToolOutput;
 use polar_remote::wire::{ActReply, KeptFile, ToApp};
 use polar_remote::{
-    Ask, Connector, Greeting, Host, HostOptions, Link, LinkEvent, Naming, PROTOCOL, RemoteChat,
-    Standing, Welcome, Wire, remote_harnesses,
+    Ask, Bring, Connector, Greeting, Host, HostOptions, Link, LinkEvent, Naming, PROTOCOL,
+    RemoteChat, Standing, Welcome, Wire, remote_harnesses, take_along,
 };
 use serde_json::{Value, json};
 
 const PATIENCE: Duration = Duration::from_secs(10);
+const LOAD: Load = Load {
+    cores: 16,
+    busy_cores: 0.5,
+    memory: 64 << 30,
+    free_memory: 50 << 30,
+};
 const REPLIES: usize = 3;
 const PIECES: usize = 40;
 
@@ -74,6 +80,7 @@ fn started(dir: &tempfile::TempDir, script: &str, delay: Duration, forge: Arc<Fa
         tools: None,
         forge,
         home: dir.path().to_owned(),
+        load: Arc::new(|| Ok(LOAD)),
     };
     Host::start(options).unwrap().0
 }
@@ -565,8 +572,8 @@ fn nothing_is_promised_while_there_is_no_connection() {
             .contains("not connected")
     );
     mac.until(|mac| {
-        matches!(&mac.standing, Some(Standing::Offline { problem, .. })
-            if problem.contains("unplugged"))
+        matches!(&mac.standing, Some(Standing::Offline { trouble, .. })
+            if trouble.problem.contains("unplugged"))
     });
     mac.cable.is_out.store(false, Ordering::SeqCst);
     mac.link.retry_now();
@@ -574,12 +581,19 @@ fn nothing_is_promised_while_there_is_no_connection() {
 }
 
 #[test]
+fn a_machine_says_how_busy_it_is() {
+    let pc = Pc::new(&long_turn(), Duration::ZERO);
+    let mac = Mac::connect(&pc);
+    assert_eq!(mac.link.ask::<Load>(Ask::Load).wait().unwrap(), LOAD);
+}
+
+#[test]
 fn another_protocol_is_refused_with_a_reason() {
     let pc = Pc::new(&long_turn(), Duration::ZERO);
     let mut mac = Mac::new(&pc, PROTOCOL + 1);
     mac.until(|mac| {
-        matches!(&mac.standing, Some(Standing::Offline { problem, .. })
-            if problem.contains("app is newer"))
+        matches!(&mac.standing, Some(Standing::Offline { trouble, .. })
+            if trouble.problem.contains("app is newer") && trouble.wants_install)
     });
     assert!(mac.welcome.is_none());
 }
@@ -623,26 +637,26 @@ fn what_changed_is_read_on_the_other_machine() {
     let pc = Pc::new(&long_turn(), Duration::ZERO);
     let mac = Mac::connect(&pc);
     let folder = pc.dir.path().join("app");
-    let look = |known| {
+    let look = |seen| {
         let wanted = Wanted {
             folder: folder.clone(),
             start: None,
             side: Side::Branch,
-            open: vec!["a.txt".into()],
-            known,
+            seen,
         };
-        let ask = Ask::Changes(wanted);
-        let seen = mac.link.ask::<Result<Seen, Unavailable>>(ask).wait();
-        seen.unwrap()
+        mac.link.ask::<Look>(Ask::Changes(wanted)).wait().unwrap()
     };
-    assert_eq!(look(None), Err(Unavailable::NoFolder));
+    assert_eq!(look(None), Look::Gone);
     checkout(&folder);
     std::fs::write(folder.join("a.txt"), "one\ntwo\n").unwrap();
-    let seen = look(None).unwrap();
-    let changes = seen.changes.unwrap();
-    let diff = changes.files[0].diff.as_ref().unwrap();
-    assert_eq!(diff.lines[1].text, "two");
-    assert_eq!(look(Some(seen.print)).unwrap().changes, None);
+    let Look::Changes(changes) = look(None) else {
+        panic!("nothing has changed");
+    };
+    assert_eq!(
+        (changes.files[0].path.as_str(), changes.added()),
+        ("a.txt", 2)
+    );
+    assert_eq!(look(Some(changes.mark())), Look::Same);
 }
 
 #[test]
@@ -681,4 +695,70 @@ fn two_apps_see_the_same_chat() {
     assert_eq!(shown(&first), shown(&second));
     let answered = ToolOutput::text("nobody asked");
     first.link.answer_panel(7, answered);
+}
+
+fn git(folder: &std::path::Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(folder)
+        .args(["-c", "user.name=A", "-c", "user.email=a@example.com"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "git {args:?}");
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+#[test]
+fn a_chat_works_on_what_was_sent_from_here_and_leaves_the_repo_there_alone() {
+    let pc = Pc::new(&long_turn(), Duration::ZERO);
+    let mut mac = Mac::connect(&pc);
+    let here = tempfile::tempdir().unwrap();
+    let repo = here.path().join("radio");
+    let there = pc.dir.path().join("git/radio");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "--quiet", "-b", "main"]);
+    git(
+        &repo,
+        &["commit", "--quiet", "--allow-empty", "-m", "first"],
+    );
+    std::fs::create_dir_all(there.parent().unwrap()).unwrap();
+    let (from, to) = (repo.display().to_string(), there.display().to_string());
+    git(here.path(), &["clone", "--quiet", &from, &to]);
+    git(&there, &["remote", "remove", "origin"]);
+    git(
+        &repo,
+        &["commit", "--quiet", "--allow-empty", "-m", "second"],
+    );
+    std::fs::write(repo.join("draft"), "not committed").unwrap();
+
+    let mut meta = pc.new_chat();
+    let bring = Bring {
+        luggage: Luggage::of(&repo).unwrap(),
+        with_changes: true,
+        with_files: true,
+    };
+    let base = pc.dir.path().join("git");
+    let arrived = {
+        let (route, cancel) = (GitRoute::local(), Cancel::default());
+        let sending = take_along(&mac.link, &route, &base, &meta.id, &bring, &cancel);
+        let mut sending = std::pin::pin!(sending);
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        loop {
+            match sending.as_mut().poll(&mut context) {
+                std::task::Poll::Ready(arrived) => break arrived.unwrap(),
+                std::task::Poll::Pending => thread::sleep(Duration::from_millis(1)),
+            }
+        }
+    };
+    arrived.settle(&mut meta, &base);
+    mac.start(meta, "Go on");
+    mac.until(is_done);
+    let worktree = mac.state().meta().worktree.clone().unwrap();
+    assert_eq!(git(&worktree.path, &["log", "-1", "--format=%s"]), "second");
+    let draft = std::fs::read_to_string(worktree.path.join("draft")).unwrap();
+    assert_eq!(draft, "not committed");
+    assert_eq!(git(&there, &["log", "-1", "--format=%s"]), "first");
+    assert!(!there.join("draft").exists());
 }

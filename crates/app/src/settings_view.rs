@@ -2,19 +2,23 @@ use gpui::{
     Context, Entity, EventEmitter, FocusHandle, Role, SharedString, Subscription, Window, div,
     prelude::*, px,
 };
-use std::sync::Arc;
+use std::rc::Rc;
 
 use polar_core::{
-    CompletedWorktrees, FollowUp, Harness, HarnessId, HarnessRegistry, Machine, MergedChats, Model,
-    PermissionChoice, PermissionMode, ThemeChoice, TitleChoice, UpdateChecks, title,
+    CompletedWorktrees, FollowUp, HarnessId, HarnessRegistry, Machine, MergedChats, ModelScores,
+    PermissionChoice, PermissionMode, ThemeChoice, TitleChoice, UpdateChecks,
 };
+use polar_engine::ModelLists;
 
 use crate::composer;
 use crate::dictation::parse_words;
+use crate::model_menu::{Change, ModelMenuEvent, ModelPicker};
+use crate::search_menu::{self, Searched};
 use crate::theme;
+use crate::title_source::{TITLES_OFF, TitleSource};
 use crate::ui::{
-    self, Choice, LineInput, LineInputEvent, Placement, TextInput, TextInputEvent, button,
-    field_border, harness_logo, menu, modal, popup, segments, switch,
+    self, Choice, Icon, LineInputEvent, Placement, TextInput, TextInputEvent, button, field_border,
+    harness_logo, menu, modal, popup, segments, switch,
 };
 
 pub enum SettingsEvent {
@@ -26,8 +30,10 @@ pub enum SettingsEvent {
     CompletedWorktreesChosen(CompletedWorktrees),
     MergedChatsChosen(MergedChats),
     UpdateChecksChosen(UpdateChecks),
+    ModelScoresChosen(ModelScores),
     DictationWordsChosen(Vec<String>),
-    MachineAdded { ssh: String, folder: String },
+    MachineWanted,
+    MachineUpdated(String),
     MachineRemoved(String),
     MachineRetried(String),
     BrowserAllowed { machine: String, allowed: bool },
@@ -38,6 +44,7 @@ pub struct MachineRow {
     pub machine: Machine,
     pub status: SharedString,
     pub is_problem: bool,
+    pub offer: Option<&'static str>,
 }
 
 pub struct SavedChoices {
@@ -49,6 +56,7 @@ pub struct SavedChoices {
     pub completed_worktrees: CompletedWorktrees,
     pub merged_chats: MergedChats,
     pub update_checks: UpdateChecks,
+    pub model_scores: ModelScores,
     pub dictation_words: Vec<String>,
 }
 
@@ -61,22 +69,19 @@ pub struct SettingsView {
     permission_modes: Vec<PermissionMode>,
     permission_menu_open: bool,
     follow_up: FollowUp,
-    title_choice: TitleChoice,
-    title_harness: Option<Arc<dyn Harness>>,
-    title_models: Vec<Model>,
+    titles: TitleSource,
+    title_picker: ModelPicker,
     title_menu_open: bool,
     completed_worktrees: CompletedWorktrees,
     merged_chats: MergedChats,
     update_checks: UpdateChecks,
+    model_scores: ModelScores,
     words: Entity<TextInput>,
     chosen_words: Vec<String>,
     machines: Vec<MachineRow>,
-    machine_ssh: Entity<LineInput>,
-    machine_folder: Entity<LineInput>,
-    machine_problem: Option<SharedString>,
     focus: FocusHandle,
+    _title_search: Subscription,
     _words_typed: Subscription,
-    _machine_typed: [Subscription; 2],
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -97,8 +102,18 @@ impl SettingsView {
             completed_worktrees,
             merged_chats,
             update_checks,
+            model_scores,
             dictation_words,
         } = saved;
+        let titles = TitleSource::new(title_choice, default_harness.clone(), harnesses.clone());
+        let title_picker = ModelPicker::new(window, cx);
+        let _title_search = cx.subscribe_in(
+            title_picker.input(),
+            window,
+            |this, _, event: &LineInputEvent, window, cx| {
+                this.search_title_models(event, window, cx)
+            },
+        );
         let permission_modes = PermissionMode::ALL
             .into_iter()
             .filter(|mode| {
@@ -126,18 +141,6 @@ impl SettingsView {
                 }
             }
         });
-        let machine_ssh = cx.new(|cx| LineInput::new(SSH_NAME, window, cx));
-        let machine_folder = cx.new(|cx| LineInput::new(MACHINE_FOLDER, window, cx));
-        let _machine_typed = [&machine_ssh, &machine_folder].map(|field| {
-            cx.subscribe(field, |this, _, event: &LineInputEvent, cx| match event {
-                LineInputEvent::Submitted(_) => this.add_machine(cx),
-                LineInputEvent::Changed(_) => {
-                    this.machine_problem = None;
-                    cx.notify();
-                }
-                LineInputEvent::Stepped(_) | LineInputEvent::Cancelled => {}
-            })
-        });
         Self {
             theme,
             default_harness: default_harness
@@ -148,33 +151,29 @@ impl SettingsView {
             permission_modes,
             permission_menu_open: false,
             follow_up,
-            title_choice,
-            title_harness: None,
-            title_models: Vec::new(),
+            titles,
+            title_picker,
             title_menu_open: false,
             completed_worktrees,
             merged_chats,
             update_checks,
+            model_scores,
             words,
             chosen_words: dictation_words,
             machines: Vec::new(),
-            machine_ssh,
-            machine_folder,
-            machine_problem: None,
             focus: cx.focus_handle(),
+            _title_search,
             _words_typed,
-            _machine_typed,
         }
     }
 
     pub fn set_title_source(
         &mut self,
-        harness: Option<Arc<dyn Harness>>,
-        models: Vec<Model>,
+        chat_harness: Option<HarnessId>,
+        models: Rc<ModelLists>,
         cx: &mut Context<Self>,
     ) {
-        self.title_harness = harness;
-        self.title_models = models;
+        self.titles.learn(chat_harness, models);
         cx.notify();
     }
 
@@ -183,52 +182,17 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn add_machine(&mut self, cx: &mut Context<Self>) {
-        let ssh = self.machine_ssh.read(cx).text(cx);
-        let folder = self.machine_folder.read(cx).text(cx);
-        if !ssh.trim().is_empty() {
-            cx.emit(SettingsEvent::MachineAdded { ssh, folder });
-        }
-    }
-
-    pub fn machine_added(
-        &mut self,
-        problem: Option<SharedString>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if problem.is_none() {
-            for field in [&self.machine_ssh, &self.machine_folder] {
-                field.update(cx, |field, cx| field.set_text("", window, cx));
-            }
-        }
-        self.machine_problem = problem;
-        cx.notify();
-    }
-
-    #[cfg(test)]
-    pub(crate) fn type_machine(
-        &mut self,
-        ssh: &str,
-        folder: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        for (field, text) in [(&self.machine_ssh, ssh), (&self.machine_folder, folder)] {
-            field.update(cx, |field, cx| field.set_text(text, window, cx));
-        }
-        self.add_machine(cx);
-    }
-
     fn render_machine(&self, index: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let MachineRow {
             machine,
             status,
             is_problem,
+            offer,
         } = &self.machines[index];
         let name = SharedString::from(machine.name.clone());
         let told = [machine.ssh.clone(), machine.folder.display().to_string()];
         let (removed, retried) = (machine.name.clone(), machine.name.clone());
+        let updated = machine.name.clone();
         let (asked, allowed) = (machine.name.clone(), !machine.browser);
         div()
             .id(("machine", index))
@@ -257,6 +221,13 @@ impl SettingsView {
                             .text_color(theme::muted())
                             .child(told.join(" \u{b7} ")),
                     )
+                    .children(offer.map(|offer| {
+                        button(("update-machine", index), offer).on_click(cx.listener(
+                            move |_, _, _, cx| {
+                                cx.emit(SettingsEvent::MachineUpdated(updated.clone()));
+                            },
+                        ))
+                    }))
                     .when(*is_problem, |row| {
                         row.child(button(("retry-machine", index), "Try again").on_click(
                             cx.listener(move |_, _, _, cx| {
@@ -298,25 +269,10 @@ impl SettingsView {
             )
     }
 
-    fn render_machines(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_machines(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let rows: Vec<_> = (0..self.machines.len())
             .map(|index| self.render_machine(index, cx).into_any_element())
             .collect();
-        let field = |field: &Entity<LineInput>, cx: &Context<Self>| {
-            let focused = field.read(cx).is_focused(window, cx);
-            div()
-                .flex_1()
-                .min_w_0()
-                .rounded(px(theme::CONTROL_RADIUS))
-                .border_1()
-                .border_color(field_border(focused))
-                .bg(theme::surface())
-                .child(field.clone())
-        };
-        let fields = [
-            field(&self.machine_ssh, cx),
-            field(&self.machine_folder, cx),
-        ];
         div()
             .flex()
             .flex_col()
@@ -326,22 +282,17 @@ impl SettingsView {
             .border_color(theme::border())
             .child(setting_name(
                 "Machines",
-                "Other computers to run chats on, reached with ssh. Install Polar Code there first \
-                 with scripts/install-host.sh. Removing one here leaves its chats where they are.",
+                "Other computers to run chats on, reached with ssh. Removing one here leaves its \
+                 chats where they are.",
             ))
             .children(rows)
             .child(
-                div().flex().items_center().gap_2().children(fields).child(
-                    button("add-machine", "Add")
-                        .on_click(cx.listener(|this, _, _, cx| this.add_machine(cx))),
-                ),
-            )
-            .children(self.machine_problem.clone().map(|problem| {
                 div()
-                    .text_size(px(theme::LABEL_SIZE))
-                    .text_color(theme::danger())
-                    .child(problem)
-            }))
+                    .flex()
+                    .child(button("add-machine", "Add a machine\u{2026}").on_click(
+                        cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::MachineWanted)),
+                    )),
+            )
     }
 
     pub fn focus_handle(&self) -> FocusHandle {
@@ -376,6 +327,7 @@ impl SettingsView {
         self.harness_menu_open = false;
         if self.default_harness != harness {
             self.default_harness = harness.clone();
+            self.titles.default_harness = harness.clone();
             cx.emit(SettingsEvent::DefaultHarnessChosen(harness));
         }
         cx.notify();
@@ -404,8 +356,8 @@ impl SettingsView {
 
     pub(crate) fn choose_title_model(&mut self, choice: TitleChoice, cx: &mut Context<Self>) {
         self.title_menu_open = false;
-        if self.title_choice != choice {
-            self.title_choice = choice.clone();
+        if self.titles.choice != choice {
+            self.titles.choice = choice.clone();
             cx.emit(SettingsEvent::TitleModelChosen(choice));
         }
         cx.notify();
@@ -431,6 +383,14 @@ impl SettingsView {
         cx.notify();
     }
 
+    pub(crate) fn choose_model_scores(&mut self, choice: ModelScores, cx: &mut Context<Self>) {
+        if self.model_scores != choice {
+            self.model_scores = choice;
+            cx.emit(SettingsEvent::ModelScoresChosen(choice));
+        }
+        cx.notify();
+    }
+
     pub(crate) fn choose_update_checks(&mut self, choice: UpdateChecks, cx: &mut Context<Self>) {
         if self.update_checks != choice {
             self.update_checks = choice;
@@ -445,123 +405,117 @@ impl SettingsView {
     }
 
     #[cfg(test)]
-    pub(crate) fn open_title_menu(&mut self, cx: &mut Context<Self>) {
-        self.title_menu_open = true;
-        cx.notify();
-    }
-
-    #[cfg(test)]
     pub(crate) fn title_label(&self) -> String {
-        let (label, detail) = self.title_trigger_text();
+        let (_, label, detail) = self.titles.shown();
         match detail {
             Some(detail) => format!("{label} {detail}"),
             None => label.to_string(),
         }
     }
 
-    fn title_model(&self) -> Option<polar_core::ModelChoice> {
-        let harness = self.title_harness.as_ref()?;
-        title::model_for(&self.title_choice, harness.as_ref(), &self.title_models)
+    pub(crate) fn open_title_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_menus();
+        self.title_menu_open = true;
+        self.title_picker.open(&self.titles.offer(), window, cx);
+        cx.notify();
     }
 
-    fn model_name(&self, id: &str) -> SharedString {
-        match self.title_models.iter().find(|model| model.id == id) {
-            Some(model) => model.name.clone().into(),
-            None => id.to_owned().into(),
-        }
+    #[cfg(test)]
+    pub(crate) fn browse_title_models(
+        &mut self,
+        harness: HarnessId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.handle_title_menu(&ModelMenuEvent::Browse(harness), window, cx);
     }
 
-    fn title_trigger_text(&self) -> (SharedString, Option<SharedString>) {
-        match self.title_model() {
-            Some(choice) => (
-                self.model_name(&choice.model),
-                choice
-                    .effort
-                    .map(|effort| composer::effort_label(effort).into()),
-            ),
-            None => (TITLES_OFF.into(), None),
+    fn close_title_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.title_menu_open = false;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    fn change_title_model(&mut self, change: Change, window: &mut Window, cx: &mut Context<Self>) {
+        let Change::Model(harness, Some(model)) = change else {
+            return;
+        };
+        self.choose_title_model(self.titles.choice_of(harness, model), cx);
+        self.close_title_menu(window, cx);
+    }
+
+    fn handle_title_menu(
+        &mut self,
+        event: &ModelMenuEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let offer = self.titles.offer();
+        if let Some(change) = self.title_picker.handle(event, &offer, window, cx) {
+            self.change_title_model(change, window, cx);
         }
+        cx.notify();
+    }
+
+    fn search_title_models(
+        &mut self,
+        event: &LineInputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.title_picker.typed(event, &self.titles.offer()) {
+            Some(Searched::Chose(change)) => self.change_title_model(change, window, cx),
+            Some(Searched::Cancelled) => self.close_title_menu(window, cx),
+            None => {}
+        }
+        cx.notify();
     }
 
     fn render_title_model(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (label, detail) = self.title_trigger_text();
+        let (harness, label, detail) = self.titles.shown();
+        let logo = harness.and_then(|harness| harness_logo(harness.as_str()));
         let trigger = composer::picker(
             "title-model",
             "Title model",
-            None::<gpui::Div>,
+            logo,
             label,
             detail,
             theme::text(),
         )
         .border_1()
         .border_color(theme::border())
-        .on_click(cx.listener(|this, _, _, cx| {
-            let open = !this.title_menu_open;
-            this.close_menus();
-            this.title_menu_open = open;
-            cx.notify();
-        }));
+        .on_click(cx.listener(|this, _, window, cx| this.open_title_menu(window, cx)));
 
-        div()
-            .relative()
-            .flex_none()
-            .child(trigger)
-            .when(self.title_menu_open, |wrapper| {
-                let chosen = self.title_model().map(|choice| choice.model);
-                let harness_default = self
-                    .title_harness
-                    .as_ref()
-                    .and_then(|harness| harness.title_model())
-                    .map(|choice| choice.model);
-                let mut ids: Vec<String> = self
-                    .title_models
-                    .iter()
-                    .map(|model| model.id.clone())
-                    .collect();
-                if let Some(default) = &harness_default
-                    && !ids.contains(default)
-                {
-                    ids.insert(0, default.clone());
-                }
-                let mut rows: Vec<Choice> = ids
-                    .iter()
-                    .map(|id| {
-                        let model = self.title_models.iter().find(|model| model.id == *id);
-                        let mut row = Choice::new(self.model_name(id))
-                            .badge((harness_default.as_ref() == Some(id)).then_some("Default"))
-                            .selected(chosen.as_ref() == Some(id));
-                        if let Some(model) = model.filter(|model| !model.description.is_empty()) {
-                            row = row.description(model.description.clone());
-                        }
-                        row
-                    })
-                    .collect();
-                rows.push(
-                    Choice::new(TITLES_OFF)
-                        .description("Keep the first line of the first message.")
-                        .selected(chosen.is_none()),
-                );
-                let pick = cx.listener(move |this, index: &usize, _, cx| {
-                    let choice = match ids.get(*index) {
-                        Some(id) if harness_default.as_ref() == Some(id) => {
-                            TitleChoice::HarnessDefault
-                        }
-                        Some(id) => TitleChoice::Model(id.clone()),
-                        None => TitleChoice::Off,
-                    };
-                    this.choose_title_model(choice, cx);
-                });
-                let dismiss = cx.listener(|this, _, _, cx| {
-                    this.title_menu_open = false;
-                    cx.notify();
-                });
-                wrapper.child(popup(
-                    Placement::BelowRight,
-                    menu("Title model", None, rows, pick),
-                    window,
-                    dismiss,
-                ))
-            })
+        let wrapper = div().relative().flex_none().child(trigger);
+        wrapper.when(self.title_menu_open, |wrapper| {
+            let off = search_menu::row(
+                "titles-off",
+                TITLES_OFF.into(),
+                format!("{TITLES_OFF}, {TITLES_OFF_MEANS}").into(),
+                Some(div().text_color(theme::muted()).child(TITLES_OFF_MEANS)),
+                None,
+                self.titles.is_off(),
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.choose_title_model(TitleChoice::Off, cx);
+                this.close_title_menu(window, cx);
+            }));
+            let menu = self.title_picker.menu(
+                &self.titles.offer(),
+                Some(
+                    div()
+                        .id("titles")
+                        .role(Role::Menu)
+                        .aria_label("Naming")
+                        .child(off),
+                ),
+                cx.listener(|this, event: &ModelMenuEvent, window, cx| {
+                    this.handle_title_menu(event, window, cx)
+                }),
+            );
+            let dismiss = cx.listener(|this, _, window, cx| this.close_title_menu(window, cx));
+            wrapper.child(popup(Placement::BelowRight, menu, window, dismiss))
+        })
     }
 
     #[cfg(test)]
@@ -630,6 +584,18 @@ impl SettingsView {
         )
     }
 
+    fn render_model_scores(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let options = [(ModelScores::On, "On"), (ModelScores::Off, "Off")];
+        let this = cx.entity();
+        segments(
+            "model-scores",
+            "Coding scores",
+            &options,
+            self.model_scores,
+            move |choice, _, cx| this.update(cx, |this, cx| this.choose_model_scores(choice, cx)),
+        )
+    }
+
     fn render_update_checks(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let options = [(UpdateChecks::On, "On"), (UpdateChecks::Off, "Off")];
         let this = cx.entity();
@@ -651,16 +617,19 @@ impl SettingsView {
     fn render_permission_mode(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (label, color) = match self.permission_choice {
             PermissionChoice::LastUsed => (LAST_USED, theme::text()),
-            PermissionChoice::Mode(PermissionMode::FullAccess) => (
-                composer::permission_label(PermissionMode::FullAccess),
-                theme::danger(),
-            ),
-            PermissionChoice::Mode(mode) => (composer::permission_label(mode), theme::text()),
+            PermissionChoice::Mode(PermissionMode::FullAccess) => {
+                (PermissionMode::FullAccess.label(), theme::danger())
+            }
+            PermissionChoice::Mode(mode) => (mode.label(), theme::text()),
+        };
+        let lead = match self.permission_choice {
+            PermissionChoice::LastUsed => None,
+            PermissionChoice::Mode(mode) => Some(composer::permission_icon(mode)),
         };
         let trigger = composer::picker(
             "default-permission-mode",
             "Default permissions",
-            None::<gpui::Div>,
+            lead,
             label,
             None,
             color,
@@ -691,11 +660,14 @@ impl SettingsView {
                     .map(|choice| {
                         let row = match choice {
                             PermissionChoice::LastUsed => Choice::new(LAST_USED)
+                                .lead(Some(
+                                    ui::icon(Icon::Clock)
+                                        .size(px(theme::COMPACT_ICON_SIZE))
+                                        .text_color(theme::muted()),
+                                ))
                                 .description("The mode of your most recent chat."),
                             PermissionChoice::Mode(mode) => {
-                                Choice::new(composer::permission_label(*mode))
-                                    .description(composer::permission_description(*mode))
-                                    .danger(*mode == PermissionMode::FullAccess)
+                                composer::permission_choice(*mode, None)
                             }
                         };
                         row.selected(*choice == self.permission_choice)
@@ -782,11 +754,7 @@ impl SettingsView {
     }
 }
 
-const SSH_NAME: &str = "Name for ssh, such as me@pc";
-
-const MACHINE_FOLDER: &str = "Folder with your repos, such as ~/git";
-
-const TITLES_OFF: &str = "Off";
+const TITLES_OFF_MEANS: &str = "Keep the first line of the first message";
 
 const LAST_USED: &str = "Last used";
 
@@ -854,7 +822,7 @@ impl Render for SettingsView {
             ))
             .child(row(
                 "Title model",
-                "Names each new chat from its first message, using the default harness.",
+                "Names each new chat from its first message. Any harness can do it, whatever the chat runs on.",
                 self.render_title_model(window, cx),
             ))
             .child(row(
@@ -872,7 +840,12 @@ impl Render for SettingsView {
                 "Asks once an hour, where your harnesses are released, whether there is a newer version.",
                 self.render_update_checks(cx),
             ))
-            .child(self.render_machines(window, cx))
+            .child(row(
+                "Coding scores",
+                "Shows in the model menu how well each model does as a coding agent. Asks OpenRouter once a day for scores by Artificial Analysis.",
+                self.render_model_scores(cx),
+            ))
+            .child(self.render_machines(cx))
             .child(
                 div()
                     .flex()

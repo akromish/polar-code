@@ -63,11 +63,7 @@ impl Workspace {
         let Some(panel) = open.map(|open| open.panel.read(cx)) else {
             return;
         };
-        let (pull, changes) = (panel.pull_shown().cloned(), panel.changes_shown().cloned());
-        if let Some(view) = pull {
-            view.update(cx, |view, cx| view.look_when_due(cx));
-        }
-        if let Some(view) = changes {
+        if let Some(view) = panel.pull_shown().cloned() {
             view.update(cx, |view, cx| view.look_when_due(cx));
         }
     }

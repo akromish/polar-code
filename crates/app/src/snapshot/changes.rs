@@ -1,14 +1,12 @@
 use std::fs;
 use std::path::Path;
 
-use polar_core::changes::Side;
-
 use super::chats::Crew;
 use super::*;
-use crate::changes_view::ChangesView;
-use crate::workspace::PULL_TICK;
+use crate::changes_view::{ChangesView, LOOK_AGAIN};
 
 const SIZE: (f32, f32) = (1280., 900.);
+const CACHE: &str = "src/tiles/cache.rs";
 
 const BEFORE: &str = "use std::fs;
 
@@ -34,7 +32,7 @@ impl Cache {
 }
 ";
 
-pub(super) fn checkout_with_changes(folder: &Path) {
+fn checkout_with_changes(folder: &Path) {
     let write = |name: &str, text: &str| {
         let path = folder.join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -68,7 +66,7 @@ pub(super) fn checkout_with_changes(folder: &Path) {
     write("docs/tiles.md", "# Tiles\n\nThey are kept for a week.\n");
 }
 
-pub(super) fn chat_about(store: &ThreadStore, folder: &Path) {
+fn chat_about(store: &ThreadStore, folder: &Path) {
     let id = ThreadId::generate();
     let harness = HarnessId::new("claude");
     let mut meta = ThreadMeta::new(id, "Cache the tiles", harness, folder.to_owned());
@@ -76,34 +74,12 @@ pub(super) fn chat_about(store: &ThreadStore, folder: &Path) {
     store.save_meta(&meta).unwrap();
 }
 
-fn changes_of(app: &mut Harnessed) -> Entity<ChangesView> {
-    let (panel, open) = panel_of(app);
-    assert!(open, "the panel is open");
-    let shown = app.cx.update(|cx| panel.read(cx).changes_shown().cloned());
-    shown.expect("the changes are in front")
-}
-
-pub(super) fn paths(cx: &App, view: &Entity<ChangesView>) -> Vec<String> {
-    let changes = view.read(cx).changes();
-    let files = changes.into_iter().flat_map(|changes| &changes.files);
-    files.map(|file| file.path.clone()).collect()
-}
-
-pub(super) fn has_lines(cx: &App, view: &Entity<ChangesView>, path: &str) -> bool {
-    let changes = view.read(cx).changes();
-    let mut files = changes.into_iter().flat_map(|changes| &changes.files);
-    files.any(|file| file.path == path && file.diff.is_some())
-}
-
-#[test]
-fn what_a_chat_changed_is_read_beside_it_and_lines_of_it_go_into_the_chat() {
-    let work = tempfile::tempdir().unwrap();
-    let folder = work.path().join("app");
-    checkout_with_changes(&folder);
+fn open_changes(folder: &Path) -> (Harnessed, Entity<ChangesView>) {
+    checkout_with_changes(folder);
     let mut app = open_workspace_changed(
         vec![Arc::new(Crew::default())],
         SIZE,
-        |store| chat_about(store, &folder),
+        |store| chat_about(store, folder),
         |_| {},
     );
     with_app_keys(&mut app);
@@ -113,118 +89,68 @@ fn what_a_chat_changed_is_read_beside_it_and_lines_of_it_go_into_the_chat() {
             workspace.select(id, window, cx);
         })
         .unwrap();
-    app.press("cmd-j");
-    app.save_snapshot("panel-changes.png", SIZE);
-    app.press("c");
-    let view = changes_of(&mut app);
-    let cache = "src/tiles/cache.rs";
+    app.press("cmd-shift-g");
+    let (panel, open) = panel_of(&mut app);
+    assert!(open, "the panel is open");
+    let view = app.cx.update(|cx| panel.read(cx).changes()).unwrap();
     app.wait_until("the changes are read", |cx| {
-        paths(cx, &view) == ["docs/tiles.md", "notes.txt", cache, "src/tiles/name.rs"]
+        view.read(cx).paths() == ["docs/tiles.md", "notes.txt", CACHE, "src/tiles/name.rs"]
     });
-    app.save_snapshot("changes-closed.png", SIZE);
+    (app, view)
+}
 
-    let toggle = |app: &mut Harnessed, path: &str| {
-        app.cx
-            .update(|cx| view.update(cx, |view, cx| view.toggle(path, cx)));
-    };
-    for path in [cache, "src/tiles/name.rs", "docs/tiles.md"] {
-        toggle(&mut app, path);
-    }
-    app.wait_until("the files are open", |cx| {
-        has_lines(cx, &view, cache) && has_lines(cx, &view, "docs/tiles.md")
-    });
-    toggle(&mut app, "docs/tiles.md");
+fn look_again(app: &mut Harnessed) {
+    app.cx.capture_screenshot(app.window.into()).unwrap();
+    app.cx.run_until_parked();
+    app.cx.advance_clock(LOOK_AGAIN);
+    app.cx.run_until_parked();
+}
+
+fn has_chosen(app: &mut Harnessed, view: &Entity<ChangesView>) -> bool {
+    app.cx.update(|cx| view.read(cx).has_chosen())
+}
+
+#[test]
+fn chosen_lines_of_a_change_go_into_the_chat() {
+    let work = tempfile::tempdir().unwrap();
+    let (mut app, view) = open_changes(&work.path().join("app"));
     app.press("down shift-down shift-down");
     let window = app.window;
     app.cx
         .update(|cx| crate::ui::apply_theme(crate::theme::Scheme::Light, cx));
     app.cx.capture_screenshot(window.into()).unwrap();
-    app.save_snapshot("changes-light.png", SIZE);
+    app.save_snapshot("changes-chosen-light.png", SIZE);
     app.cx
         .update(|cx| crate::ui::apply_theme(crate::theme::Scheme::Dark, cx));
     app.cx.capture_screenshot(window.into()).unwrap();
-    app.save_snapshot("changes.png", SIZE);
+    app.save_snapshot("changes-chosen.png", SIZE);
 
     app.press("cmd-l");
     let text = composer_text(&mut app);
     assert!(
-        text.contains("From the changes in `src/tiles/cache.rs`, lines 6 to 8"),
+        text.contains("From the changes in `docs/tiles.md`, lines 1 to 3"),
         "{text}"
     );
-    assert!(text.contains("```diff\n"), "{text}");
-    let has_chosen = app.cx.update(|cx| view.read(cx).has_chosen());
-    assert!(!has_chosen, "what was added is no longer chosen");
-
-    app.cx.update(|cx| {
-        view.update(cx, |view, cx| view.choose_side(Side::NotCommitted, cx));
-    });
-    app.wait_until("only what is not committed is listed", |cx| {
-        paths(cx, &view) == ["docs/tiles.md", cache]
-    });
-    app.save_snapshot("changes-not-committed.png", SIZE);
-
-    git(&folder, &["add", "--all"]);
-    git(&folder, &["commit", "-q", "-m", "Cache"]);
-    app.cx
-        .update(|cx| view.update(cx, |view, cx| view.look(cx)));
-    app.wait_until("everything is committed", |cx| {
-        view.read(cx).changes().is_some() && paths(cx, &view).is_empty()
-    });
-    app.save_snapshot("changes-none.png", SIZE);
+    assert!(text.contains("```diff\n+# Tiles\n"), "{text}");
+    assert!(!has_chosen(&mut app, &view), "it is in the chat now");
 }
 
 #[test]
 fn chosen_lines_stay_chosen_until_their_file_changes() {
     let work = tempfile::tempdir().unwrap();
     let folder = work.path().join("app");
-    checkout_with_changes(&folder);
-    let mut app = open_workspace_changed(
-        vec![Arc::new(Crew::default())],
-        SIZE,
-        |store| chat_about(store, &folder),
-        |_| {},
-    );
-    with_app_keys(&mut app);
-    app.window
-        .update(&mut app.cx, |workspace, window, cx| {
-            let id = workspace.threads()[0].id.clone();
-            workspace.select(id, window, cx);
-        })
-        .unwrap();
-    app.press("cmd-j c");
-    let view = changes_of(&mut app);
-    let path = "docs/tiles.md";
-    app.cx
-        .update(|cx| view.update(cx, |view, cx| view.toggle(path, cx)));
-    app.wait_until("the file is open", |cx| has_lines(cx, &view, path));
-    let choose = |app: &mut Harnessed, line: usize, extends: bool| {
-        app.cx
-            .update(|cx| view.update(cx, |view, cx| view.choose(path, line, extends, cx)));
-    };
-    let look = |app: &mut Harnessed| {
-        app.cx
-            .update(|cx| view.update(cx, |view, cx| view.look(cx)));
-    };
-    choose(&mut app, 2, false);
-    choose(&mut app, 0, true);
+    let (mut app, view) = open_changes(&folder);
+    app.press("down shift-down");
+    assert!(has_chosen(&mut app, &view));
     fs::write(folder.join("another.txt"), "new\n").unwrap();
-    look(&mut app);
+    look_again(&mut app);
     app.wait_until("another file is listed", |cx| {
-        paths(cx, &view).contains(&"another.txt".to_owned())
+        view.read(cx).paths().contains(&"another.txt".to_owned())
     });
-    assert!(app.cx.update(|cx| view.read(cx).has_chosen()));
-    fs::write(folder.join(path), "# Tiles\n").unwrap();
-    look(&mut app);
+    assert!(has_chosen(&mut app, &view));
+    fs::write(folder.join("docs/tiles.md"), "# Tiles\n").unwrap();
+    look_again(&mut app);
     app.wait_until("nothing is chosen any more", |cx| {
         !view.read(cx).has_chosen()
     });
-
-    fs::remove_dir_all(&folder).unwrap();
-    look(&mut app);
-    app.wait_until("it says what is wrong", |cx| {
-        view.read(cx).problem().is_some()
-    });
-    assert!(!app.cx.update(|cx| paths(cx, &view).is_empty()));
-    app.save_snapshot("changes-problem.png", SIZE);
-    app.cx.advance_clock(PULL_TICK);
 }

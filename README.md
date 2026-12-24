@@ -21,6 +21,23 @@ stop a turn, and pick a conversation back up later. Codex, OpenCode and other
 agents that speak the [Agent Client Protocol](https://agentclientprotocol.com)
 work too, but are newer and less tried.
 
+Beyond that, you can:
+
+- [move a chat to another model or harness](#switching-model-or-harness) halfway
+- [have several agents work at once](#several-agents-at-once), each in a chat you
+  can follow, and let them read your other chats
+- give a chat [a git worktree of its own](#a-worktree-for-one-chat)
+- [run chats on another machine](#chats-on-another-machine), or on whichever has the
+  most room
+- keep [a terminal, a browser, files](#beside-the-chat) and
+  [background work](#background-work) beside the chat
+- [steer or queue messages](#sending-while-the-agent-works) while the agent works,
+  and keep unsent ones as [drafts](#drafts)
+- [dictate](#dictation), with speech turned into text on your Mac
+- [update the harnesses](#updating-claude-code-codex-and-opencode) and see
+  [how much of your plan is left](#usage)
+- [read the Quran](#quran) while you wait
+
 ## Layout
 
 ```
@@ -41,7 +58,13 @@ crates/
   forge/            reads pull requests from GitHub through `gh`
   remote/           chats on another machine: the host that runs there, the
                     protocol, and the connection over ssh
+  terminal/         the terminal beside a chat: the shell and its screen
+  ghostty-sys/      builds Ghostty's libghostty-vt, which the terminal uses
+  browser/          the browser beside a chat, on macOS's WKWebView
   speech/           dictation: the microphone and the speech model
+  quran/            the Quran from quran.com: its text, fonts and recordings
+  releases/         looks up the newest version of each harness
+  scores/           looks up how well each model does at coding
   app/              the GPUI window: sidebar, home screen, transcript, requests,
                     composer
 fixtures/           recorded sessions used by tests and the replay harness
@@ -78,12 +101,17 @@ the old folder and leaves a link in its place, and copies the browser's
 sign-ins. `POLAR_CHAT_DATA_DIR` is no longer read.
 
 The app opens on its home screen, and "New chat" in the sidebar returns to
-it. Type there to start a chat. Under the composer are two menus. The first
-chooses what the chat runs on: the harness, one of its models, how hard the
-model should reason, and any switches the model has (for Claude Code,
-Ultracode and Fast). It always shows the model and level that will really
-be used, and marks which of each the harness uses when you choose nothing.
-The second menu is the permission mode.
+it. Type there to start a chat. The menus under the message box choose:
+
+- **The machine**, once you have added one; see
+  [Chats on another machine](#chats-on-another-machine).
+- **The repo**, and whether the chat gets a new worktree; see
+  [Where chats work](#where-chats-work).
+- **The model**: the harness, one of its models, how hard the model should
+  reason, and any switches the model has (for Claude Code, Ultracode and Fast).
+  The menu always shows the model and level that will really be used, and marks
+  which of each the harness uses when you choose nothing.
+- **The permission mode**; see [Permissions](#permissions).
 
 A new chat starts on the model and reasoning level of your last chat on
 that harness. Switches always start off: Fast may use paid credits and
@@ -95,9 +123,19 @@ and appears in the sidebar, when its first message is sent.
   <img src="docs/screenshots/home-focused-light.png" alt="The home screen with the sidebar hidden">
 </picture>
 
+## Drafts
+
+What you write on the home screen is kept if you leave it without sending. It
+waits under "Drafts" in the sidebar, with its attachments and the repo, model,
+permission mode and other choices you made. Click it to go on writing. It stays,
+also after a restart, until you send it, empty it or discard it. To discard one,
+point at its row and press the cross.
+
+Text you have not sent in an existing chat is not saved as a draft.
+
 ## Switching model or harness
 
-The same menu is under the message box of every chat. Pick another model, or
+The model menu is also under the message box of every chat. Pick another model, or
 another harness from the logos at its left, and go on in the same chat.
 
 A new harness has not seen the chat, so your next message brings it along: what
@@ -124,6 +162,8 @@ They go with your next message, which needs no text of its own.
 
 - **Images** (PNG, JPEG, GIF, WebP) are shown to the model and copied into
   the chat's folder, so the chat still shows them if the original goes.
+  An image you paste into a text you have begun leaves "Image 1" at that place, so
+  the model knows which image you mean where.
 - **Files and folders** are given to the agent by path, not copied, so it
   reads and edits the original. Attaching a file lets the agent read it
   without asking, wherever it is.
@@ -134,7 +174,24 @@ Point at a message you sent to copy it or edit it; you can also drag to
 select part of it. Editing puts the message back in the composer and takes
 the chat back to before it was sent, so the agent forgets it and everything
 after it. Files the agent changed are left as they are. A message cannot be
-edited while the agent is working.
+edited while the agent is working, nor can one that was steered into a turn.
+
+Only Claude Code can go back to any message. With Codex, OpenCode and other
+agents you can edit the first message of a chat, but not later ones unless the
+chat has changed harness.
+
+## Following the agent
+
+While the agent works, the end of the chat says what it is doing now and how long
+the turn has taken. Its steps are gathered under one line that you can open. When
+the turn is done, everything before the answer folds under a line such as "Worked
+for 1m 31s".
+
+For work with several steps, Claude Code can show a checklist of what it means to
+do and which step it is on. The list goes away when the turn ends. The other agents
+do not show one yet.
+
+Point at an answer to copy it as Markdown and to see when it was finished.
 
 ## Sending while the agent works
 
@@ -147,7 +204,8 @@ setting, "Messages while working":
 - **Queue** keeps it until the turn ends, then sends it. Several go one at a
   time, in order.
 
-Return does what the setting says and Cmd+Return does the other. Messages
+Return does what the setting says and Cmd+Return does the other, for that one
+message. So does the button beside Send, "Queue" or "Steer". Messages
 that have not been read yet are listed above the composer, where a queued one
 can be steered, edited or removed. Stopping the agent, an error or a restart
 pauses the queue; sending any message starts it again.
@@ -294,19 +352,47 @@ The app reaches the machine with the `ssh` you already have, your keys and your
 `~/.ssh/config`. Nothing listens on the network for Polar Code. Over Tailscale,
 use the machine's Tailscale name.
 
-1. Make sure `ssh me@pc` works from a terminal without asking for a password.
+1. Make sure you can sign in to the machine with an SSH key. Passwords do not work.
 2. On the machine, install the agents you want, such as Claude Code, and sign in
    with each once.
-3. In this repository, run `scripts/install-host.sh me@pc`. It builds a small
-   program for the machine and puts it in `~/.local/bin/polar-code-host`. It
-   needs Rust through `rustup`, and works for Linux and macOS on x86-64 and ARM.
-4. In the app, open Settings, and under "Machines" add `me@pc` and the folder
-   that holds your repos there.
+3. In the app, open Settings and press "Add a machine…". Pick one from your SSH
+   settings or type `me@pc`.
 
-The home screen then has a menu for the machine. Its repos, harnesses and models
-are the ones of the machine you pick, and so is a new worktree. Chats from every
+The app shows the machine's key if it is new, puts a small program in
+`~/.local/bin/polar-code-host` there, asks which folder holds your repos and says
+which agents it found. It works for Linux and macOS on x86-64 and ARM.
+
+The home screen then has a menu for the machine. Its harnesses and models are the
+ones of the machine you pick, and so is a new worktree. Chats from every
 machine are in one sidebar, each with its machine's name, and search looks
 through all of them.
+
+Pick "Any machine" there if you do not mind where a chat runs. When you send the
+message, the app asks every connected machine how busy it is and starts the chat
+on the one with the most room: the most cores that are not busy, or the most free
+memory at 2 GB a chat, whichever runs out first. A machine is only asked if it has
+the repo you chose, by its name, and the harness and model. "Any machine" never copies
+a repo; pick a machine by its name for that. A chat stays on the machine it started on.
+
+### Your repos there
+
+Pick a repo on this Mac and switch to the other machine: the repo stays picked.
+
+- If the machine does not have it, it is copied there with your first message. If
+  it does, "From this Mac" sends the commits it lacks and starts the chat in a new
+  worktree. The copy there is not touched. It is known by its git remote, whatever
+  its folder is called.
+- Commits you have not pushed come along. They go over SSH from this Mac, so the
+  machine needs git but no sign-in to GitHub.
+- Uncommitted changes and the ignored files your `.worktreeinclude` names go only if
+  you say so. The app asks each time and names them, because they can hold secrets.
+- "Bring back as a branch", in the chat's header and in its menu in the sidebar, gets
+  the chat's commits as a branch in your repo here. It never changes a branch you
+  are on. Ask the agent to commit first: what is not committed stays there.
+- Dependencies, compilers and databases are not copied, and neither are submodules
+  or files in Git LFS. A folder without git cannot be copied.
+
+### Good to know
 
 - Files and images you attach are copied to the machine, up to 30 MB and 2,000
   files for each file or folder. A chat's terminal opens a shell there.
@@ -327,10 +413,15 @@ If the machine restarts, a turn that was running is lost, and the chat can be
 picked up with a new message. Some Linux systems end everything you started when
 you log out; `loginctl enable-linger` on the machine turns that off.
 
-After updating the app, run the install script again. Settings says when a
-machine has another version. The new one takes over as soon as no chat there is
-working. On the machine, `polar-code-host status` says whether it runs and
+After an update of the app, it updates its program on your machines by itself. If
+another Mac has put a different version there, Settings offers "Update" instead. The
+new one takes over as soon as no chat there is working. On the machine, `polar-code-host status` says whether it runs and
 `polar-code-host stop` stops it.
+
+The app carries its program for each kind of machine when it is built with
+`scripts/bundle-macos.sh`. If you run it with `cargo run`, build them once with
+`scripts/build-hosts.sh`, and again after a change; that needs Rust through `rustup`.
+`scripts/install-host.sh me@pc` still installs it by hand.
 
 To remove a machine, press "Remove" in Settings. Its chats stay on it.
 
@@ -344,15 +435,65 @@ and remote images are not loaded.
 A tool call that edits a file shows the edit as a diff, before it runs (so
 you can see what you are approving) and after. An image a tool returns, such
 as a screenshot, is shown under the call and saved in the thread's folder.
+Click any image in a chat to see it as large as the window allows.
 
-## Files beside the chat
+## Beside the chat
 
-The panel at the right of a chat (Cmd+J) can show a file next to the
-conversation, as well as a terminal and a web browser. When the agent writes a
-report or a plan, it can open it there itself. You can also click a file's path
-in a reply, a link to a file, or the path above an edit, or pick one in the
-empty panel: "File" (F) opens any file, and the ones changed in this chat are
-listed below it.
+Cmd+J opens a panel at the right of a chat. It holds [changes](#changes), a web
+browser, files, a terminal, [side chats](#side-chat),
+[background work](#background-work) and [subagents](#several-agents-at-once),
+each in a tab. The `+` beside the tabs opens another. "Add to chat" in the panel puts
+what you are looking at into your next message.
+
+"Fill the window" at the panel's top right shows it in place of the chat, and "Show
+session" brings the chat back.
+
+### Changes
+
+"Changes" (Cmd+Shift+G) shows what a chat's branch changes, file by file, also what is
+new or not committed yet. "Not committed" leaves out what is in a commit already. It
+follows the files while you look, and needs a git repository.
+
+Click a line, drag over several or use the arrow keys with Shift, then press "Add to
+chat" (Cmd+L). The lines go into the message box with their path and numbers, and you
+write under them what should be different.
+
+A chat in a worktree of its own is compared with the branch it started from, at the point
+where it left it, so what came in from there is not shown as the chat's work. Any other
+chat is compared with the repository's default branch, or with its last commit if there
+is nothing else. The app changes nothing here, and asks only git, not the network.
+
+### Terminal
+
+"Terminal" (T) in the empty panel starts your shell in the folder the chat works in.
+The agent does not see it. To show it something, select the text and choose "Add to
+chat" (Cmd+L).
+
+When a reply has a shell command in a block of code, the play button beside the copy
+button runs it in a terminal of its own, in the chat's folder. The agent can read
+that terminal, so you can say "look at the output" instead of copying it, and it
+reads only the terminals its commands were run in. The command runs as you, outside
+the agent's permission mode, so read it before you press.
+
+### Browser
+
+"Browser" (B) opens web pages and local servers. Type an address, such as
+`localhost:3000`, or words to search for on Google. Sign-ins are kept, and every
+chat's browser shares them. "Add to chat" (Cmd+Shift+L) adds a link to the page and
+the text you selected on it.
+
+The agent can use this browser too: open a page, read it, click, type, scroll, take
+a screenshot and read the console. You see it happen in the panel. It has your
+sign-ins there, so in "Ask for approval" the chat may ask you before a tool is used.
+
+### Files
+
+"Files" (Cmd+Shift+F) lists the chat's folder. Click a file to open it, or choose
+"Open another" for one from anywhere on your Mac.
+
+When the agent writes a report or a plan, it can open it in the panel itself. You
+can also click a file's path in a reply, a link to a file, or the path above an
+edit, or pick one of those changed in this chat, which the empty panel lists.
 
 Markdown is shown formatted, with its source one click away. Code and other
 text have line numbers, and images are shown as they are. The view follows the
@@ -363,21 +504,12 @@ whatever you selected in it, into your next message.
 An agent opens a file with a tool, so in "Ask for approval" the chat may ask you
 first.
 
-## Changes
+### Side chat
 
-"Changes" (C) in the empty panel (Cmd+J) shows what a chat's branch changes: every file
-with its added and removed lines, also what is not committed yet. A file opens to its
-diff. "Not committed" leaves out what is in a commit already. The list keeps up while the
-agent works.
-
-Click a line, drag over several or use the arrow keys with Shift, then press "Add to
-chat" (Cmd+L). The lines go into the message box with their path and numbers, and you
-write under them what should be different.
-
-A chat in a worktree of its own is compared with the branch it started from, at the point
-where it left it, so what came in from there is not shown as the chat's work. Any other
-chat is compared with the repository's default branch. The app changes nothing here, and
-asks only git, not the network.
+"Side chat" (Cmd+;) opens a second chat beside the one you are in, for a question
+that should not end up in it. It knows what was said there so far, runs on the same
+model in the same folder, and nothing in it goes back. It is kept as a chat of its
+own once you have sent something, and you can open it on the page.
 
 ## Background work
 
@@ -430,21 +562,20 @@ the modes the chat's harness supports:
 | Approve for me | What the harness judges safe; the rest still asks |
 | Full access | Everything |
 
+Full access does not switch off everything. Claude Code still asks where your own
+Claude settings say so, while it plans, and before it deletes a home or top-level
+folder. Those settings can also forbid the mode. The menu says what is still asked,
+and a chat says so if the harness refuses the mode.
+
 The mode is passed to the harness, which is what enforces it; Polar Code does
 not second-guess it. A change applies to the running session at once, except in
 Codex, where it applies from your next message. OpenCode and other agents over
 the Agent Client Protocol have no such modes: they follow their own
 configuration, and still ask in the chat when it tells them to.
 
-The default for new chats is set in `settings.json`:
-
-```json
-{
-  "permission_mode": "accept_edits"
-}
-```
-
-The values are `ask` (the default), `accept_edits`, `auto` and `full_access`.
+New chats start on "Default permissions" in Settings: one of these modes, or "Last
+used" for the mode of your most recent chat. A mode you pick on the home screen is
+for that chat only.
 
 ## Sidebar
 
@@ -452,18 +583,32 @@ Chats are listed as "Ready" (your turn: finished, failed, stopped or waiting
 for your answer), "Running", "Snoozed" and "Completed". In each, the chat whose
 status changed last is on top; in "Snoozed" it is the next one to wake. Chats that
 an agent started stand under the chat they were started from while they work, need
-you or have something new, and while you have one of them open.
+you or have something new, and while you have one of them open. [Drafts](#drafts)
+have a list of their own.
+
+When you are done with a chat, point at its row and press the check mark to complete
+it. Writing to it brings it back.
 
 To put a chat away until later, point at its row and press the clock, or
 right-click it and choose "Snooze…". It comes back on top at the time you pick,
 or sooner if its harness asks something or fails, or you write to it. The
 harness keeps working in the meantime.
 
+Right-click a chat to rename it or to mark it as unread. An unread chat says so on
+its row until you open it again or write to it.
+
 ## Search
 
 "Search chats" under "New chat" (Cmd+K) finds chats by their title and by
 what was said in them, snoozed and completed ones included. Up, Down and Return
 open a result; Escape, or a click anywhere else, brings the list back.
+
+## Back and forward
+
+The arrows beside "New chat" (Cmd+[ and Cmd+]) go back to the chat or draft you had
+open before, and forward again, as in a web browser. The side buttons of a mouse do
+the same. Chats that are deleted meanwhile are skipped. While the panel's browser has
+the keyboard, the two shortcuts go through its pages instead.
 
 ## Quran
 
@@ -528,12 +673,15 @@ that file as you wrote it.
 - **Appearance** (`theme`): `"system"` (the default), `"light"` or `"dark"`.
 - **Default harness** (`default_harness`): what a new chat starts on. Unset
   means the harness you last started a chat with.
+- **Default permissions** (`permission_mode`): `"ask"` (the default),
+  `"accept_edits"`, `"auto"`, `"full_access"` or `"last_used"`; see "Permissions".
 - **Messages while working** (`follow_up`): `"steer"` (the default) or
   `"queue"`; see "Sending while the agent works".
 - **Title model** (`title_model`): the model that names each new chat from
-  its first message, run on the default harness. Unset means the harness's
+  its first message, from any harness that can name one, whatever the chat runs on:
+  `{"harness": "codex", "model": "…"}`. Unset means the default harness's
   own choice (Haiku at medium for Claude Code); `"off"` keeps the first
-  line of the first message. Naming sends that message to the default
+  line of the first message. Naming sends that message to the chosen
   harness's provider and uses a little quota.
 - **Worktrees of completed chats** (`completed_worktrees`): `"put_away"` (the
   default) or `"keep"`; see "A worktree for one chat".
@@ -541,13 +689,17 @@ that file as you wrote it.
   completes its chat, `"keep"` leaves it open.
 - **Look for harness updates** (`update_checks`): `"on"` (the default) or `"off"`;
   see "Updating Claude Code, Codex and OpenCode".
+- **Coding scores** (`model_scores`): `"on"` (the default) or `"off"`. Shows in the
+  model menu how well each model does as a coding agent, from 0 to 100. The scores are
+  by [Artificial Analysis](https://artificialanalysis.ai), through OpenRouter's public
+  model list, which is asked once a day. Each is the model's best at any reasoning level.
 - **Machines** (`machines`): other computers to run chats on; see "Chats on
   another machine".
 - **Dictation words** (`dictation_words`): names to expect when you dictate,
   as a list. The names of the folders in your working folder are added to it.
 
 Set by the app as you use it: `sidebar_hidden`, `sidebar_width`,
-`panel_width`, `last_machine`, `quran_verse` and `quran_reading`. The
+`panel_width`, `last_machine`, `any_machine`, `quran_verse` and `quran_reading`. The
 sidebar is hidden and shown with the button beside the window buttons or
 Cmd+S; while hidden, moving the pointer to the window's left edge slides it
 out over the chat. Drag its right edge to resize it; double-click the edge
@@ -577,6 +729,31 @@ The Claude mark shown beside the Claude Code harness is a trademark of
 Anthropic, used only to label that harness; see
 `crates/app/assets/icons/NOTICE.md`. Polar Code is not affiliated with
 Anthropic.
+
+## Keyboard shortcuts
+
+| Keys | What they do |
+| --- | --- |
+| Cmd+N | New chat |
+| Cmd+K | Search chats |
+| Cmd+[, Cmd+] | Back and forward through chats and drafts |
+| Cmd+S | Show or hide the sidebar |
+| Cmd+J | Show or hide the panel |
+| Cmd+Shift+D | Start or finish dictating |
+| Cmd+Shift+R | Open or close the Quran |
+| Cmd+Return | Steer instead of queue, or the other way round |
+| Cmd+Shift+G | Changes |
+| Cmd+Shift+B | Browser |
+| Cmd+Shift+F | Files |
+| Cmd+Shift+T | Terminal |
+| Cmd+; | Side chat |
+| C, B, F, T, W, S, P, A | In the empty panel: changes, browser, files, terminal, background work, subagents, pull request, side chat |
+| Cmd+L | In a terminal, a file or the changes: add to chat. In the browser: go to the address |
+| Cmd+Shift+L | In the browser: add to chat |
+| Cmd+R, Cmd+[, Cmd+] | In the browser: reload, back, forward |
+
+Tab and Shift+Tab move between controls, except in a terminal or a web page,
+which get those keys themselves. Controls have names that VoiceOver reads.
 
 ## Development loop
 

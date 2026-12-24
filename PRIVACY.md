@@ -45,21 +45,30 @@ receives under its own policy.
 - **The coding agent you choose**, such as Claude Code, Codex or OpenCode. It
   gets your messages, attachments and what its tools read, including pages it
   opens in the app's browser. It passes these to the model provider you use it
-  with. If you move a chat to another agent, that one gets what was said and done
-  in it so far. An agent can also find and read your other chats, write to them
+  with. When you press the play button beside a command in a reply, the agent of that
+  chat can read the terminal it runs in, with all that is printed there until you
+  close it. It cannot read a terminal you opened yourself. If you move a chat to another agent, that one gets what was said and done
+  in it so far, and so does the agent of a side chat you open beside it. An agent can also find and read your other chats, write to them
   and start other agents, for example when you refer to a chat or ask for
   several agents. What one of your chats holds can this way reach another agent
   and its model provider. Unless you turn titles off, the first message of a chat is also sent to
-  your default agent to name it.
+  your default agent, or the one you chose in Settings, to name it.
   See the policies of [Anthropic](https://www.anthropic.com/legal/privacy) and
   [OpenAI](https://openai.com/policies/privacy-policy/), or of the provider you
   set up.
 - **Other machines of yours**, if you add them in Settings. The app reaches them
   with SSH and your own keys. Chats you start on such a machine are stored there,
   with what you attach to them, and its agents send what they need to their
-  providers, as above. An agent there can show you files of that machine. It can
+  providers, as above. If you start a chat there on a repo of this Mac, the repo's
+  commits are copied to that machine. Uncommitted changes, and ignored files that the
+  repo's `.worktreeinclude` names, are copied only if you agree when asked. To offer
+  machines to add, the app reads the names in your SSH settings. It puts its own
+  program on a machine you add, and adds the machine's key to your list of known hosts
+  when you accept it. An agent there can show you files of that machine. It can
   use the browser on your Mac, with your sign-ins, only if you allow it for that
-  machine.
+  machine. The app also asks such a machine how busy its processor and memory are,
+  to show it in the menu of machines and to choose one for a chat you send to
+  "Any machine". The answer is not saved.
 - **Quran Foundation**, when you use the Quran. It gets your keys, and requests
   for the text, its corrections and the fonts. Once there is a copy, the app
   asks for corrections about once a day while it runs. The page you are on is
@@ -90,6 +99,12 @@ receives under its own policy.
   them, and the agent can read them with a tool of the app, so they reach the agent's model
   provider. See
   [GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
+- **OpenRouter**, when the app starts and about once a day while it runs, for its public
+  list of models, which has the coding scores shown in the model menu. The request is
+  the same for everyone: it does not say which models or agents you use. The list is
+  not saved on your Mac. You can turn this off in Settings.
+  See [its privacy policy](https://openrouter.ai/privacy). The scores are made by
+  Artificial Analysis, which is only contacted if you click its name.
 - **Hugging Face**, once, to download the dictation model when you first use
   dictation. See [its privacy policy](https://huggingface.co/privacy).
 - **Websites you or your agent open** in the app's browser. Words typed in its
@@ -110,6 +125,7 @@ The files are yours to open, copy or correct. To delete:
 - **A chat:** delete it in the app. This removes its folder. The coding agent
   may keep its own history of the chat, on your Mac or with its provider; delete
   that with the agent.
+- **Repos copied to another machine:** delete their folders there.
 - **Chats on another machine:** delete them in the app while it is connected.
   Removing the machine in Settings leaves them there. To delete everything there,
   run `polar-code-host stop` on it, then delete `~/.local/share/Polar Code/host`

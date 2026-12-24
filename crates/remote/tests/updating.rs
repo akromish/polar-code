@@ -100,6 +100,7 @@ impl Pc {
             tools: None,
             forge: Arc::new(FakeForge::default()),
             home: dir.path().to_owned(),
+            load: Arc::new(polar_core::Load::read),
         };
         Self {
             host: Host::start(options).unwrap().0,

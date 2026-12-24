@@ -2,12 +2,13 @@ use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 
 use anyhow::{Context as _, Result, bail};
+use polar_core::carry::{Delivery, Identity};
 use polar_core::changes::Wanted;
 use polar_core::delegation::Outline;
+use polar_core::message::as_base64;
 use polar_core::pulls::{PullChange, Step};
 use polar_core::{
     Excerpt, HarnessId, MergedChats, Message, Model, ThreadId, ThreadMeta, TitleChoice, Version,
-    message,
 };
 use polar_engine::{Acted, Action, Glance, News, Watched};
 use polar_mcp::ToolOutput;
@@ -17,7 +18,7 @@ use serde_json::Value;
 
 use crate::harnesses::HarnessInfo;
 
-pub const PROTOCOL: u32 = 5;
+pub const PROTOCOL: u32 = 7;
 
 pub const BUILD: &str = env!("POLAR_HOST_BUILD");
 
@@ -108,8 +109,9 @@ pub enum Ask {
         chat: ThreadId,
         file: String,
     },
-    Changes(Wanted),
     Read(PathBuf),
+    List(PathBuf),
+    Changes(Wanted),
     Stamp(PathBuf),
     Tail {
         path: PathBuf,
@@ -120,6 +122,23 @@ pub enum Ask {
         links: Vec<String>,
         folders: Vec<PathBuf>,
     },
+    FindRepo {
+        base: PathBuf,
+        name: String,
+        identity: Identity,
+    },
+    MakeRoom {
+        base: PathBuf,
+        name: String,
+        identity: Identity,
+        chat: ThreadId,
+    },
+    Unpack {
+        base: PathBuf,
+        delivery: Delivery,
+    },
+    Outgoing(ThreadId),
+    Load,
 }
 
 impl Ask {
@@ -135,6 +154,8 @@ impl Ask {
                 | Self::Update { .. }
                 | Self::PullStep { .. }
                 | Self::PullChange { .. }
+                | Self::MakeRoom { .. }
+                | Self::Unpack { .. }
         )
     }
 }
@@ -148,22 +169,6 @@ pub struct KeptFile {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Bytes(#[serde(with = "as_base64")] pub Vec<u8>);
-
-mod as_base64 {
-    use serde::de::Error as _;
-    use serde::{Deserialize, Deserializer, Serializer};
-
-    use super::message;
-
-    pub fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&message::encoded(bytes))
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
-        let data = String::deserialize(deserializer)?;
-        message::decoded(&data).map_err(D::Error::custom)
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Listed {

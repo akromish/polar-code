@@ -33,7 +33,8 @@ is above the line keeps one form, whichever harness a chat runs on.
 2. **One light.** The app's own surfaces and ink are neutral grays with a
    trace of blue, never cream or brown, so the window looks crisp and the
    light one airy. Amber is the one strong color
-   the app owns, like a lit window, and it means something wants you. Any
+   the app owns, like a lit window, and it means something wants you. A link is
+   blue, because that is what people know a link by. Any
    other strong color belongs to someone else (a harness's logo, an image a
    tool returned) or reports a status.
 3. **The transcript is the content.** Chrome is muted and narrow so that
@@ -165,6 +166,7 @@ functions in `theme.rs`; never write a hex value in a view.
 | `bubble_selection` | `#6e5526` | `#e2c27c` | Text you selected in your own message, where `selection` would not show. |
 | `accent` | `#f2b84b` | `#865400` | Yours to act on. |
 | `aurora` | `#b4b8f0` | `#5556b0` | The harness's own default. |
+| `link` | `#6cb2ff` | `#0a5fce` | A link in a reply or a document, and a path that opens a file. |
 | `success` | `#8ccb86` | `#2b6e2f` | It worked. A reply not opened yet. Added lines. |
 | `danger` | `#f47f75` | `#b83227` | It failed, was denied, or is risky. Removed lines. |
 | `added` | `#1c2a1a` | `#e6f2df` | Behind an added line. |
@@ -205,7 +207,7 @@ measured over plain white, black, yellow and blue desktops.
 
 - **Accent means "yours".** It marks the one thing waiting on the user or
   chosen by them: the send button, the border of a request, "Needs your
-  answer", "needs approval", the check beside the current choice, a link.
+  answer", "needs approval", the check beside the current choice.
   It is never decoration, and never a heading or an icon at rest.
 - **Aurora means "theirs by default".** It marks what a harness does when
   nothing is chosen: the word "Default" beside a model, and the stop for a
@@ -214,6 +216,9 @@ measured over plain white, black, yellow and blue desktops.
   periwinkle, far from amber, so it cannot be taken for accent. On a fill
   of `text` (the filled part of a slider) use the other palette's aurora,
   `theme::aurora_on_text`, which is the one that shows there.
+- **Link means "this opens something".** It is for words inside text that a
+  model or a file wrote. The app's own controls, such as the title of a chat's
+  parent, are not drawn in it.
 - **One accent fill per screen.** Only the primary round button is filled
   with accent. Everything else that uses accent is a line or a word: a
   switch that is on has an accent outline and knob, not a filled track.
@@ -341,7 +346,7 @@ Fixed measures:
 | Home column | 570 |
 | The user's bubble | 80% of the column at most |
 | Menu | 200 to 300 wide |
-| Menu with a search | 320 by 320, always |
+| Menu with a search | 320 or 380 wide, and as high as the longest list of models |
 | Menu of chats to mention | 360 wide |
 | A subagent's row in the sidebar | 28 high |
 | Modal panel | 80% of the window, 860 by 640 at most |
@@ -400,7 +405,8 @@ larger. Use a dot where a quantity has a few fixed steps.
 
 - Drawn on a 24 grid with a 1.75-unit stroke, round caps and round joins, and
   no fill, apart from a dot where the drawing needs one. Keep the drawing
-  within the middle 16 units.
+  within the middle 16 units. A narrow one, such as the microphone, may be 18
+  high, or it looks smaller than the icons beside it.
 - Three sizes, in real pixels. `theme::ICON_SIZE`, 20, is the usual one:
   alone in a button, or beside 13 or 14 px text with a gap of 8.
   `COMPACT_ICON_SIZE`, 16, is for a 24 px button, a panel tab, a check in a
@@ -436,7 +442,8 @@ larger. Use a dot where a quantity has a few fixed steps.
   both ends. The tip stays still. It appears while a harness
   is working: before what it is doing now at the end of the transcript, and
   beside the word "Diving…" on the chat's row in the sidebar. It also takes the place of a browser tab's
-  icon while the agent is using that page. It is in `muted`, like the word.
+  icon while the agent is using that page, and marks the step a plan is on. It is in
+  `muted`, like the word, but in a plan in `text`, like the step.
   It is not shown while a request is open, because then the harness is
   waiting, not working, and the request's accent border says so.
 - With reduced motion the mark stays still and the word beside it carries
@@ -455,7 +462,12 @@ request is not colored by whether it allows or denies.
 The prominent form is filled with `accent` and its icon is drawn in
 `background`; a screen has one, and it sends. The plain form uses `button`.
 While a harness works, Stop is alone. With something written, Send stands at
-its left, and Stop keeps its place, so it never moves under the pointer.
+its left, and Stop keeps its place, so it never moves under the pointer. Send does
+with the message what the setting says. At its left stands a button with a word, as
+high as the round ones and with round ends, that does the other for this one
+message: "Queue" where messages are steered, "Steer" where they are queued. It is
+there only while a turn runs that can take a message, and its tooltip names
+Cmd+Return.
 
 **Quiet button** (`ui::quiet_icon_button`). An icon and a label in `muted`
 with no fill. Under the pointer it gains the `hover` fill and `text`. For
@@ -474,9 +486,10 @@ The pickers under the composer sit outside its frame, right-aligned.
 
 **Menu with a search** (`search_menu.rs`). What the model and the repo picker
 open: a panel built like a menu, whose size stays the same while it is searched
-or another harness is looked at, so nothing moves. The repo picker's is 320 by
-320. The model picker's is 380 wide and as high as the longest list of models
-any harness has, up to six rows, past which the list scrolls. A 36 px search field,
+or another harness is looked at, so nothing moves. The model picker's is 380 wide
+and as high as the longest list of models any harness has, up to six rows, past
+which the list scrolls. The repo picker's is 320 wide and as high as the model
+picker's, so the two next to each other open alike, and at least three rows high. A 36 px search field,
 "Search models" or "Search repos", stands over a hairline, and the list under
 it takes the room that is left and scrolls. It opens at the current choice with
 the keyboard in the field, which has no accent border because nothing else in
@@ -486,14 +499,47 @@ and Down move the `button` fill, Return picks and closes, Escape closes, and the
 composer has the keyboard again. The model picker has the reasoning slider and
 the model's switches on one line of 36 px under another hairline; the switches go
 on a line of their own when they do not fit. With more than one harness their logos stand in a
-rail at its left, on the home screen and in a chat alike. Looking at another
-harness changes nothing until one of its models is picked.
+rail at its left, on the home screen and in a chat alike. A model's coding score, a
+number from 0 to 100, stands in 12 px `muted` at the right of its row, before the
+check; a model without a known score has nothing there. The row's tooltip says what
+the number means. While any model in the menu has a score, "Coding scores by Artificial
+Analysis" stands in a 24 px line of 12 px `muted` under the list, at the right, and
+opens their site. Looking at another
+harness changes nothing until one of its models is picked. The model that names
+chats is picked in the same menu in Settings: every harness that can name one is in
+the rail, whatever the chats run on, with no reasoning levels or scores, and "Off" stands
+at its foot, under a hairline, with what it means in `muted`.
 
 With other machines in Settings, the machine picker comes before all the others:
-"This Mac", then the machines by name, in `text`. One that cannot be reached says
-why in its row and can still be picked. The line under the greeting then says so
-too, in the interface font and not in mono, since it is no path. Without other
-machines there is no such picker.
+"Any machine", then "This Mac", then the machines by name, in `text`. "Any machine"
+has "Starts where there is the most room." under it. A machine's row says how busy
+it was when the menu opened: "3 of 8 cores busy, 11 GB of memory free." Until that
+is known for the first time it says "Measuring how busy it is…", so that the rows do
+not move under the pointer. One that
+cannot be reached says why instead and can still be picked. The line under the
+greeting then says so too, in the interface font and not in mono, since it is no
+path. "Add a machine…" ends the menu. Without other machines there is no such picker.
+
+With "Any machine" the picker says only that, never the machine it will be, because
+that is settled when the message is sent. The repo picker then offers the repos of
+every connected machine, and the other pickers and the line under the greeting show
+one machine that has the repo. In the menu, a machine that cannot take the chat as
+it is chosen says what is missing instead of how busy it is: "radio is not there."
+While the machines are asked, "Looking for the machine with the most room…" stands
+under the pickers in 13 px `muted`, as "Starting on pc…" does after it.
+
+The picked repo stays when another machine is picked by name. If the other machine lacks it, the
+line under the greeting says "Will be copied to pc". If it has it, a switch, "From
+this Mac", stands where "New worktree" does, and the line says "New worktree from main
+on this Mac". The repo menu lists this Mac's repos that the machine lacks after its
+own, with "Copied from this Mac" beside them in 12 px `muted`. While a repo is copied,
+"Copying radio to pc…" stands under the composer in `muted`, with "Cancel" beside it.
+
+**What goes along.** Asked only if there are uncommitted changes or files that
+`.worktreeinclude` names, in the frame of the other questions: "Send radio to pc?",
+what the machine gets, the files by name, and a switch for each kind. Uncommitted
+changes are off and ignored files on. Nothing is destroyed, so "Send" is an ordinary
+button and not a `danger` one.
 
 On the home screen the repo picker comes first after it: "No repo" in `muted`, or the
 repo's name in `text`. It starts on the last chat's choice. "No repo" tops its
@@ -532,9 +578,18 @@ is attached. With no match there is no menu.
 padding. A row has radius 8 and takes the `button` fill under the pointer.
 The current choice carries an accent check at the right edge. A row may
 have a one-line description in 12 px `muted`, and a menu may have a heading
-in the same style. A risky row has `danger` text. A menu opened by a right
+in the same style. A row may start with a 16 px icon, and end with its shortcut in
+12 px `muted`. A row of another kind than those above it has a hairline over it. A
+risky row has `danger` text. A menu opened by a right
 click has its top-left corner at the pointer. Past 320 high its rows scroll
 under the heading.
+
+**Permission mode.** Each mode has an icon, in its menu and on the picker: a question
+mark for "Ask for approval", a pencil for "Accept edits", a shield for "Approve for
+me", a list of steps for "Plan only" and an open lock for "Full access", which is
+`danger` like its word. The others are `muted`. Where a harness still asks in full
+access, the row's description says when. The home screen says it too, in 12 px
+`muted` under the pickers, once full access is chosen there.
 
 **Confirmation.** Asked before a choice that cannot be undone. A modal: the
 scrim, then a 380 wide panel in `background` with a border, radius 14, a
@@ -556,6 +611,12 @@ repository allows in a segmented control, GitHub's usual one chosen; if there is
 is a line of `muted` text. With a merge queue it asks "Put #42 in the merge queue?", offers
 no method, and its button is "Put in the queue".
 
+**Renaming a chat.** "Rename…" opens the panel of a confirmation, titled "Rename this
+chat". In place of the sentences is a field of one line, 32 high, with the name it has,
+selected. The buttons are "Cancel" and "Rename", neither in `danger`, because nothing
+is lost. Return in the field renames, Escape or a press on the scrim cancels, and with
+an empty field nothing happens.
+
 **Polar scene** (`ui::polar_scene`). The one picture in the app, along the
 bottom of the home screen: a low sun or a crescent moon, a far range, three
 icebergs and still water. It tells the idea above: under the waterline the
@@ -571,7 +632,8 @@ is not the mark, and the mark is never cut from it.
 
 **Segmented control.** A `button` track with radius 10 and 2 of padding. The
 chosen segment is `surface` with `text`; the others are `muted`. For two to
-four exclusive choices that fit on a line.
+four exclusive choices that fit on a line. In a toolbar the segments can be 16 px
+icons with their names in tooltips (`ui::icon_segments`).
 
 **Composer** (`composer::frame`). `surface`, a border, radius 14. The input
 grows with its text up to eight rows. In a chat it starts as a single line,
@@ -587,6 +649,14 @@ a row that wraps; why something could not be attached is a line of `danger`
 text under it. While files are dragged over the page, anywhere on it, the
 frame's border is `accent` and "Drop to attach" in `accent` stands beside
 the paperclip, in place of the text while the composer is one line. Nothing else on the page changes.
+
+**Mark of a pasted image.** An image that is pasted into a text that has already
+begun leaves "Image 1" where the cursor was: one piece in the text, in a hairline
+border, that the cursor steps over and Delete takes out whole. The number is the
+image's place among those attached, and follows when one is taken away. Taking out
+the image takes out its mark; taking out the mark leaves the image. With nothing
+written there is no mark, because the image is then not about a place. In the sent
+message it reads "[Image 1]".
 
 **Dictation.** The microphone (`Icon::Microphone`, `ui::icon_switch`) is a 28
 px switch, not a second round button: `muted` with no fill when off, `accent`
@@ -634,7 +704,8 @@ chat's title as a link to it. The turn it starts is drawn like any other. What
 **Attachment** (`ui::attachment_chip`). A `background` box with a border and
 radius 10: a 38 px square of the image, cropped to fill it, or `Icon::File`
 in `muted`; then the name, and under it the folder it is in, in 12 px
-`muted`, both cut in the middle. A pasted image has no folder. In the
+`muted`, both cut in the middle. A pasted image has no folder; if the
+text has marks of images, each image says there which one it is: "Image 1". In the
 composer a 14 px close mark takes it out again. Another chat is attached the
 same way, with `Icon::Chat`, its title as it is now, and "Chat" under it. In the
 transcript a click on it opens that chat.
@@ -656,8 +727,9 @@ another chat sent has the same bubble, and over it, right-aligned in 13 px
 the column, drawn by `ui::markdown`. A block of code in it is a `surface` box
 with a border and radius 10, in 12 px mono on 16 px lines, with 12 of padding.
 At its top right is a 24 px copy button, always shown, which turns into a
-check for two seconds. A single line stands level with the button, and no
-line runs under it. The language is not named.
+check for two seconds. A block of shell commands has a second one at its left, "Run
+in terminal" (`Icon::Play`). A single line stands level with the buttons, and no
+line runs under them. The language is not named.
 Under a finished turn's answer, at its left edge, is a row like the one under a
 user message: copy, which takes the reply as it was written, in markdown, and
 when the turn ended in 12 px `muted`: "Just now", "5 minutes ago", "3 hours
@@ -685,10 +757,11 @@ turn and does not start again with a step or a reply.
 **Plan** (`plan_card.rs`). While a turn runs, the steps the harness means to take
 stand as a card under the line that says what is happening now, at the very end
 of the transcript: `surface`, a border, radius 10, 14 px text on 20 px lines. A
-step that is done has a 16 px check, the one it is on a filled 8 px dot, and one
-still to come an empty dot, so the state is told by shape and not by color alone.
+step that is done has a 16 px check, the one it is on the working mark at 16, and one
+still to come an empty 8 px dot, so the state is told by shape and not by color alone.
+While a request is open the harness waits, and a filled dot takes the mark's place.
 Only the step it is on is in `text`; the others, their marks too, are `muted`. A long step runs on
-to more lines. Nothing in the card moves or can be pressed. It is there only if the
+to more lines. Nothing else in the card moves, and nothing can be pressed. It is there only if the
 harness sent a plan, stays while a request is open, and goes when the turn ends:
 then the answer is what counts. The call that sent it is not a step of the work.
 
@@ -763,6 +836,12 @@ under the pointer and while dragging, and a double click puts the width
 back to 260. Wherever it holds nothing to press, it is a title bar: a drag
 there moves the window, and a double click does what one on a title bar does.
 
+**Back and forward** (`workspace/visits.rs`). Two 28 px icon buttons at the right of
+the "New chat" row, `Icon::ArrowLeft` and `Icon::ArrowRight`, "Go back" and "Go
+forward", also Cmd+[ and Cmd+]. They go through the chats, drafts and blank pages that were on the
+page, as in a web browser. One that leads nowhere keeps its place, with its icon in
+`border` and no hover, like the browser's own two.
+
 **Search.** Under "New chat", a 32 px field with its icon and text in line
 with that button's, reading "Search chats". At rest it is as quiet as the
 button: no fill, no border, `hover` under the pointer, on glass too, where
@@ -819,7 +898,8 @@ its right. It is empty unless the chat is working, is waiting on an answer,
 or finished a turn while it was not the open chat: then it says "New reply"
 in `success`, or "Failed" in `danger`, until the chat is opened. One whose
 snooze ran out says "Woke up" in `accent`, because you asked for it back, also
-until it is opened. A harness with no logo shows its name there. `hover` under the
+until it is opened. So does one you marked as unread, with "Unread"; if it was open
+then, the word stays until you open it again. A harness with no logo shows its name there. `hover` under the
 pointer, `selected` when open.
 Under the pointer, an open chat's age gives way to a clock (`Icon::Clock`),
 which opens the choices for snoozing it, and "Complete" with a check, in 12 px
@@ -827,9 +907,10 @@ which opens the choices for snoozing it, and "Complete" with a check, in 12 px
 fill, and its word and icon turn `text`: the row under it is already
 `hover`, which in the light palette is the same as `button`, so the button
 needs the darker step to stand apart. A right click opens a menu with
-"Complete", "Snooze…", "Copy link" and "Delete" in `danger`, which asks for confirmation. A
-snoozed chat's has "Wake" first and no "Snooze…"; a completed chat's has
-"Reopen", "Copy link" and "Delete". The keyboard on a row, or on a button in it, shows the
+"Complete", "Snooze…", "Mark as unread", "Rename…", "Copy link" and "Delete" in `danger`,
+which asks for confirmation. A snoozed chat's has "Wake" first and no "Snooze…"; a
+completed chat's has "Reopen", "Rename…", "Copy link" and "Delete". "Mark as unread" is
+left out while the chat works or asks, and when its row already says something new. The keyboard on a row, or on a button in it, shows the
 same buttons as the pointer does. A chat that does nothing itself while its
 subagents do says so on its status line: "2 subagents working", or "A subagent
 needs your answer" in `accent`. A line that would be empty says how the chat's pull
@@ -877,18 +958,29 @@ an error, so it is `muted`. A message that is being sent stands with the queued 
 above the composer, with "sending" in `muted` at its right.
 
 **Machines in Settings.** A `surface` card with radius 10 for each: its name in
-Medium with its ssh name and folder in `muted`, then "Try again" if it cannot be
-reached, and "Remove". Under it is how it stands, in `danger` with the reason when
-there is a problem, and the switch that lets its chats use this Mac's browser. Two
-fields and "Add" stand below the cards.
+Medium with its ssh name and folder in `muted`, then "Install" or "Update" if Polar
+Code there is missing or another version, "Try again" if it cannot be reached, and
+"Remove". Under it is how it stands, in `danger` with the reason when
+there is a problem, and the switch that lets its chats use this Mac's browser. "Add a
+machine…" stands below the cards.
+
+**Add a machine.** A dialog that shows one step at a time, with "Back" beside each
+step's own button. First a field for the ssh name with "Connect", over the machines in
+the user's SSH settings, in a bordered list with radius 10. Then, only where they are
+needed: the machine's key in mono on `surface`, with "Trust and connect", and a
+question before another version there is replaced. While it works, one `muted` line
+says what it does, with "Cancel". Last the folder with the repos: its path in mono, the
+folders in it as rows with a folder icon, the agents found there in `muted`, and "Use
+this folder". A problem is told in `danger` and leads back to the first step.
 
 **Chat header.** The title in Medium, then the chat's machine if it is another
 one, the chat's repo if it has one, the
 branch of its worktree if it has one, how its pull request stands if it has one, and
 the harness's logo and what the chat runs on, all in 13 px `muted`, over a
-hairline. The repo, the branch and the pull request are each cut short at 200. The
-pull request alone has a color, the one of its phrase, takes `hover` under the pointer
-and opens its tab. In a chat that
+hairline. A chat with a repo on a machine that is connected ends it with a download
+icon, "Bring back as a branch". The repo, the branch and the pull request are each cut short
+at 200. The pull request alone has a color, the one of its phrase, takes `hover` under the
+pointer and opens its tab. In a chat that
 another one started, that one's title comes first, in `muted` and cut short at
 200 too, then a 14 px chevron. It turns `text` under the pointer, and a click goes back
 to that chat. The transcript scrolls
@@ -897,26 +989,51 @@ hairline (16 above the row's own 8), and the last row ends 16 above the
 row's own bottom space, so scrolled to the end it clears the composer by
 32. Both gaps belong to the end rows and scroll away with them.
 
+**Moving through a chat.** Once a chat is longer than the page, its header ends
+with two 28 px icon buttons, `Icon::ChevronUp` and `Icon::ChevronDown`, "Your
+previous message" and "Your next message". Each puts one of your own messages at the
+top of the page, counted from what is at the top now. What another chat sent and
+reports are passed over. One with nowhere to go has its icon in `border`. They are
+in the header because there they never cover the transcript. In a chat in the panel
+they stand in its toolbar.
+
+A scrollbar is always shown along the right edge of the transcript. It can be dragged, and
+reaches both ends of a chat however little of it has been drawn. More than 240 above
+the end, a round button with `Icon::ArrowDown`, "Jump to the end", stands centered 8
+above the composer: `surface` with a border. It goes back to the end, which the
+transcript then follows again.
+
 **Panel** (`panel.rs`). What a chat opens beside itself, on the right,
 on the page color behind a hairline. Each chat has its own. The button that
 shows and hides it (`Icon::Panel`, also Cmd+J) sits at the window's top
 right and never moves, so the panel's header and, while it is closed, the
 chat's header leave room for it. Its left edge drags like the sidebar's,
-and a double click puts the width back to 480. Empty, or after the `+`
-at the end of its tabs, it lists what it can open under "Open beside this
+and a double click puts the width back to 480. Empty, it lists what it can open
+under "Open beside this
 chat": a row with the thing's icon, its name, a 12 px detail in `muted`
-(in mono for the folder a terminal starts in) and its key at the right.
+(in mono for the folder a terminal starts in) and its key at the right. The `+` at
+the end of its tabs opens a menu, "New tab", with the same things in the same order
+and the shortcuts that open them from anywhere: "Changes", "Browser", "Files",
+"Terminal", "Background work", "Subagents", "Pull request" and, under a hairline, "Side
+chat". What is in front stays there until something is picked.
 Background work is offered only for a harness that reports it, with how much
 runs and how much has finished. Subagents are offered only in a chat that has
 some, with how they stand: "1 working, 1 done". A pull request is offered in a chat
-that has one, with how it stands, and in one that works in a repo or a worktree, as are
-the changes.
+that has one, with how it stands, and in one that works in a repo or a worktree.
 Under "Changed in this chat" come the files the agent changed last, at most
 five: the name, then its folder in 12 px mono `muted`. The whole list is
 centered and scrolls when it does not fit.
 
+**Panel in place of the chat.** `Icon::Expand` at the header's right, "Fill the
+window", gives the panel the whole page beside the sidebar. The chat is not closed:
+it goes on, and its row in the sidebar stays `selected`. In the button's place then
+stands one with a word, `Icon::Shrink` and "Show session", which brings the chat back
+with the panel at its side, as wide as before. So does choosing the chat in the
+sidebar. Hiding the panel shows the chat alone. "Add to chat" brings the chat back
+too, because that is where the text went. It is not kept from one chat to the next.
+
 **Tabs.** The panel's 48 px header is a row of tabs, one for each thing
-open, then the `+` that shows the list again. A tab is 28 high with radius
+open, then the `+` that opens another. A tab is 28 high with radius
 8: the thing's 16 px icon in `muted`, its name in 13 px cut short with an
 ellipsis at 180 wide, and a 14 px close mark. The current tab is
 `selected` with `text`; the others are `muted`, with `hover` and `text`
@@ -933,7 +1050,33 @@ Colors come from `theme::ansi` and the page's `text` and `background`. The
 cursor is a `text` block while the terminal has the keyboard and an
 outline when it does not. A selection is `selection` behind the text; with
 one, the header offers "Add to chat" (Cmd+L), which puts the text in the
-composer as a fenced block and sends nothing.
+composer as a fenced block and sends nothing. A command from a reply runs in a tab
+of its own, which the chat's next commands use again once it is free. A terminal the
+user opened is never typed into.
+
+**Changes** (`changes_view.rs`). What the chat's branch changes, or, without a branch to
+compare with, how its folder differs from the last commit. A 40 px toolbar says how many
+files and lines, "3 files since main", in 13 px `muted`, with added lines in `success` and
+removed ones in `danger`. With a branch to compare with it has a segmented control,
+"Branch" and "Not committed". Under it is one list: a 36 px row for each file with a
+chevron, its path cut in the middle, "new", "deleted" or "renamed" in 12 px `muted`, its
+lines, and a 24 px button that opens the file where it first changed; then its diff, drawn
+like a step's, with line numbers in `muted`. A file starts open unless more than 400 lines
+changed. What cannot be shown says so in one `muted` line, and so does the whole view:
+"This branch has no changes yet." It follows the files while it is in view and keeps its
+place.
+
+Chosen lines have a 2 px `accent` bar at the left edge, and `selected` under them where the
+diff gives them no color. A click chooses one, a drag or Shift more, within one file; Up and
+Down move the choice and Escape ends it. Then the header offers "Add to chat" (Cmd+L), which
+puts them in the composer as a fenced block with their path and numbers. They stay chosen
+until their own file changes.
+
+**Files** (`files_view.rs`). The chat's folder as a tree, folders first. A row is 28
+high and 16 further in for each folder it is in: a chevron and `Icon::Folder`, or
+`Icon::File`, and the name. A click opens a folder in place and a file in a tab of
+its own. The 40 px toolbar has the folder's path in 12 px mono `muted` and "Open
+another", which picks a file from anywhere.
 
 **Browser** (`browser_view.rs`). A web page, drawn by macOS's own web view
 under the app's content, so menus can still open over it. A 40 px toolbar
@@ -951,15 +1094,21 @@ on its tab without taking the keyboard, and the working mark takes the place of
 the tab's icon while the agent works.
 
 **File** (`file_view.rs`). A file, to be read and not edited. A 40 px toolbar
-like the browser's holds its path in 12 px mono `muted`, cut in the middle and
-written from the chat's folder if it is inside, then "Show in Finder" as a
-quiet button. Markdown also has a segmented control there, "Preview" and
-"Source". Preview is drawn like an assistant message, 24 in from the sides, 12
+like the browser's starts with where it is, in 13 px: the folders in `muted` with
+slashes between them, from the chat's folder if it is inside, then its name in `text`.
+When there is no room the folders are cut in the middle first. At the right are 28
+px icon buttons: "Copy contents" (`Icon::Copy`), which turns into a check for two
+seconds, and "More" (`Icon::More`), a menu with "Copy path", "Copy path in the
+chat’s folder" and "Show in Finder". Markdown has a segmented control of icons before them,
+"Preview" (`Icon::Eye`) and "Source" (`Icon::Code`), and "Outline"
+(`Icon::Outline`) between them if it has headings: a menu of the headings, each
+12 further in than the level above, that puts the one picked at the top in Preview and
+selects its line in Source. Preview is drawn like an assistant message, 24 in from the sides, 12
 from the toolbar and at most 720 wide. Source and every other text are mono 12
 on 16 px lines with line numbers in `muted`. A line that was asked for is
 `selected` from edge to edge and stands in the upper third. A picture is
 centered, 24 in, and never larger than it is. What cannot be shown says why in
-one centered `muted` sentence, and then the toolbar has the path alone. A file
+one centered `muted` sentence, and then the toolbar has only the path and a "More" that copies it. A file
 that changes on disk changes here within a second and keeps its place. "Add to
 chat" (Cmd+L) puts the path in the composer, with the selection under it if
 there is one: a quotation from Preview, a fenced block from Source. When the
@@ -980,25 +1129,6 @@ when it ends; one that had ended before the tab was opened is closed. Work with
 nothing to open has no chevron. The tab never opens by itself. Opened from a chat
 in the panel, it shows that chat's work and is named after it: "Background of
 Parser with Opus 5.6".
-
-**Changes** (`changes_view.rs`). What the chat's branch changes. A 40 px toolbar has a
-segmented control, "Branch" and "Not committed", then "since main" in 12 px `muted`, the
-lines added and removed in all, and "Look again". Without a branch to compare with there is
-no control. Under it one list, in 13 px, 16 in from the edges:
-
-- A file is 28 high: a chevron, its path cut in the middle, "new", "renamed" or "deleted" in
-  `muted`, its lines in 12 px mono, "+12" in `success` and "−31" in `danger`, and a button that
-  opens it as a file. All are closed at first.
-- An open file shows its diff from edge to edge, 12 px mono on 16 px lines, in the colors of
-  a step's diff: the number of the line, its sign, its text. Long lines wrap. A hairline
-  stands where lines are left out. What has no lines says why in a `muted` sentence.
-- Chosen lines have a 2 px `accent` bar at the left edge, and `selected` under them where the
-  diff gives them no color. A click chooses one, a drag or Shift more, within one file; Up and
-  Down move the choice and Escape ends it. Then "Add to chat" (Cmd+L) is there.
-
-It keeps its place when something changes. Lines stay chosen until their own file changes.
-Nothing to show and what cannot be read are one centered `muted` sentence. If something was
-read before, that stays, with the reason in `danger` above it.
 
 **Pull request** (`pull_view.rs`). The chat's pull request, on a tab named by its
 number, or "Pull request" while there is none. A 40 px toolbar has the number and the
@@ -1051,8 +1181,17 @@ the parent is left out, because the parent is in view. Whatever names a subagent
 the chat on the page opens it here, except its row in the sidebar, which opens it on
 the page like any row. The panel never opens on a subagent by itself.
 
+**Side chat.** A chat beside the one on the page, for a question that should not end
+up in it: "What does this flag do?". It starts on the same harness, model and
+permission mode, in the same folder, and is told what was said so far. The chat it
+stands beside hears nothing of it. Empty, it says so in one centered `muted`
+sentence, and is not kept: it gets its row in the sidebar, among the chats and not
+under one, with its first message. Until it has a title its tab and header say "Side
+chat". Its header is the one of any chat in the panel, without the way back to a
+list.
+
 **Path in a reply.** Inline code that names a file that exists is drawn like
-any inline code, in `accent`, and is underlined under the pointer. A click
+any inline code, in `link`, and is underlined under the pointer. A click
 opens the file in the panel, and so does a link to a file on this machine.
 
 **Quran** (`quran_view.rs`). The Quran beside the chat, for reading while a
@@ -1149,6 +1288,10 @@ sidebar"), names what is chosen ("Model"), or gives what the label leaves out, s
 A control with its menu open has none. Shortcuts are read from the key
 bindings, never written out.
 
+**Notice.** What came of something that was asked for and shows nowhere else, such as
+the branch that work was brought back as. It sits where the problem banner does, in
+13 px `muted` with a close icon at its right, and stays until it is closed.
+
 **Problem banner** (`ui::problem_banner`). One line of `danger` text over a
 hairline. No fill and no icon.
 
@@ -1226,7 +1369,7 @@ message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
   background", then "failed" or "stopped". A subagent's is "working", "needs
   your answer", "done", "failed", "stopped" or "cut off". A chat's status, in
   the sidebar or at the end of the transcript, is a short phrase in
-  sentence case: "Diving…", "Needs your answer", "New reply", "Woke up",
+  sentence case: "Diving…", "Needs your answer", "New reply", "Woke up", "Unread",
   "Running in background", "2 subagents working".
 - What the user starts and reads is a "chat", also when an agent started it.
   "Subagent" says how two chats are related, so it is only used where the other
@@ -1251,10 +1394,11 @@ message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
 - Use the ellipsis character, not three full stops. No emoji.
 - Paths, commands and code are shown exactly as they are, in mono.
 - What the panel offers is named for what it is: "Terminal", "Browser",
-  "File", "Background work" ("Background" on its tab), "Changes", "Pull request".
+  "File", "Files", "Changes", "Side chat", "Background work" ("Background" on its tab),
+  "Pull request".
   The panel itself is named only by its button, "Show panel" or "Hide panel",
   and by the menu bar, "Toggle Panel"; the empty panel says "Open beside this
-  chat". The address field says "Search or enter an address".
+  chat". "Show session" is the one place a chat is called a session. The address field says "Search or enter an address".
 
 ## Where the app does not match yet
 
@@ -1268,7 +1412,8 @@ an entry when it is fixed.
    setting while the app runs takes effect the next time it is opened.
 3. **Menus are only half usable from the keyboard.** Tab reaches their rows,
    but the keyboard does not move into a menu when it opens, and Up, Down and
-   Escape do nothing in it, apart from the menus with a search. "Delete"
-   and "Reopen" are only in the menu that a right click opens.
+   Escape do nothing in it, apart from the menus with a search. "Delete",
+   "Reopen", "Rename…" and "Mark as unread" are only in the menu that a right click
+   opens.
 4. **A long screen does not follow the keyboard.** Tab can reach a control that
    is scrolled out of view, in Settings for example.

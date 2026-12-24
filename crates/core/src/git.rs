@@ -1,4 +1,4 @@
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -29,6 +29,7 @@ pub(crate) struct Git {
     folder: PathBuf,
     patience: Option<Duration>,
     cancel: Cancel,
+    variables: Vec<(&'static str, OsString)>,
 }
 
 impl Git {
@@ -37,6 +38,7 @@ impl Git {
             folder: folder.to_owned(),
             patience: Some(PATIENCE),
             cancel: Cancel::default(),
+            variables: Vec::new(),
         }
     }
 
@@ -45,7 +47,13 @@ impl Git {
             folder: folder.to_owned(),
             patience: None,
             cancel: cancel.clone(),
+            variables: Vec::new(),
         }
+    }
+
+    pub fn with(mut self, variable: &'static str, value: impl Into<OsString>) -> Self {
+        self.variables.push((variable, value.into()));
+        self
     }
 
     pub fn run<S: AsRef<OsStr>>(&self, args: impl IntoIterator<Item = S>) -> Result<Vec<u8>> {
@@ -76,6 +84,7 @@ impl Git {
         for name in ABOUT_ANOTHER_REPOSITORY {
             command.env_remove(name);
         }
+        command.envs(self.variables.iter().map(|(name, value)| (name, value)));
         #[cfg(test)]
         command.env("GIT_CONFIG_GLOBAL", "/dev/null");
         let git = Program::new("git", command).until_cancelled(&self.cancel);

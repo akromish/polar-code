@@ -140,7 +140,11 @@ impl Finished {
             .collect();
         let from = said
             .iter()
-            .position(|line| line.starts_with("fatal: ") || line.starts_with("error: "))
+            .position(|line| {
+                ["fatal: ", "error: ", "! ["]
+                    .iter()
+                    .any(|start| line.starts_with(start))
+            })
             .unwrap_or(said.len().saturating_sub(3));
         let short: String = said[from..]
             .join(" ")

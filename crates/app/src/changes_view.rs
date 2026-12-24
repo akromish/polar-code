@@ -1,45 +1,43 @@
-use std::collections::BTreeSet;
+use std::collections::HashMap;
 use std::ops::RangeInclusive;
+use std::rc::Rc;
+use std::time::Duration;
 
+use anyhow::Result;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, KeyDownEvent, ListAlignment, ListOffset,
-    ListState, MouseButton, MouseDownEvent, MouseMoveEvent, Role, SharedString, Subscription,
+    AnyElement, App, Context, Entity, FocusHandle, KeyDownEvent, ListAlignment, ListOffset,
+    ListState, MouseButton, MouseDownEvent, MouseMoveEvent, Role, SharedString, Task, WeakEntity,
     Window, div, list, prelude::*, px,
 };
-use polar_core::changes::{Changed, Changes, Count, Kind, Line, Mark, Seen, Side, Wanted};
-use polar_core::{FileLink, now_millis};
-
-use crate::theme;
-use crate::thread::Thread;
-use crate::ui::{
-    self, Icon, OpenFile, compact_icon_button, disclosure, pane, quiet_icon_button, segments,
+use polar_core::FileLink;
+use polar_core::changes::{
+    ChangedFile, Changes, DiffLine, How, LineKind, Look, Shown, Side, Wanted, lines_of,
 };
 
-pub const CHANGES: &str = "Changes";
-pub const CONTEXT: &str = "ChangesView";
+use crate::panel::WORKTREE_IS_AWAY;
+use crate::theme;
+use crate::thread::Thread;
+use crate::ui::{self, Icon, OpenFile, compact_icon_button, control, pane, segments};
 
-const LOOK_AGAIN: u64 = 30_000;
-const LOOK_AGAIN_AT_WORK: u64 = 4_000;
-const OVERDRAW: f32 = 400.;
-const ROW_HEIGHT: f32 = 28.;
-const LINE_HEIGHT: f32 = 16.;
-const NUMBER_WIDTH: f32 = 40.;
-const MARK_WIDTH: f32 = 14.;
+pub const CONTEXT: &str = "ChangesView";
+pub const LOOK_AGAIN: Duration = Duration::from_secs(2);
+const TIMES_AS_LONG: u32 = 10;
+const OVERDRAW: f32 = 600.;
+const LINES_THAT_START_OPEN: usize = 400;
+const FILE_ROW_HEIGHT: f32 = 36.;
+const LINE_HEIGHT: f32 = 18.;
+const NUMBER_WIDTH: f32 = 44.;
 const CHOSEN_MARK: f32 = 2.;
 const TAB: &str = "    ";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
 enum Row {
     File(usize),
-    Line { file: usize, line: usize },
-    Gap,
-    Note(SharedString),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Place {
-    path: String,
-    line: Option<usize>,
+    Line {
+        file: usize,
+        index: usize,
+        line: DiffLine,
+    },
+    Note(&'static str),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,119 +56,33 @@ impl Chosen {
 pub struct ChangesView {
     thread: Entity<Thread>,
     side: Side,
-    open: BTreeSet<String>,
-    changes: Option<Changes>,
-    print: Option<u64>,
-    problem: Option<SharedString>,
-    is_looking: bool,
-    looks_again: bool,
-    looked_at: Option<u64>,
-    was_at_work: bool,
+    changes: Option<Rc<Changes>>,
+    instead: Option<SharedString>,
+    opened: HashMap<String, bool>,
     rows: Vec<Row>,
     list: ListState,
     chosen: Option<Chosen>,
     is_choosing: bool,
+    is_drawn: bool,
     focus_handle: FocusHandle,
-    _thread: Subscription,
-}
-
-fn rows_of(changes: &Changes, open: &BTreeSet<String>) -> Vec<Row> {
-    let mut rows = Vec::new();
-    for (index, file) in changes.files.iter().enumerate() {
-        rows.push(Row::File(index));
-        if !open.contains(&file.path) {
-            continue;
-        }
-        if let Some(was) = &file.was {
-            rows.push(Row::Note(format!("It was {was}.").into()));
-        }
-        let Some(diff) = &file.diff else {
-            rows.push(Row::Note(match file.count {
-                Some(_) => "Reading\u{2026}".into(),
-                None => file.why_no_lines().into(),
-            }));
-            continue;
-        };
-        if diff.lines.is_empty() {
-            rows.push(Row::Note(file.why_no_lines().into()));
-        }
-        for (line, shown) in diff.lines.iter().enumerate() {
-            if shown.follows_gap {
-                rows.push(Row::Gap);
-            }
-            rows.push(Row::Line { file: index, line });
-        }
-        if diff.hidden > 0 {
-            let more = format!("{} more lines are not shown here.", diff.hidden);
-            rows.push(Row::Note(more.into()));
-        }
-    }
-    if changes.hidden > 0 {
-        let more = format!("{} more files are not shown here.", changes.hidden);
-        rows.push(Row::Note(more.into()));
-    }
-    rows
-}
-
-fn word(kind: Kind) -> Option<&'static str> {
-    match kind {
-        Kind::Added => Some("new"),
-        Kind::Renamed => Some("renamed"),
-        Kind::Deleted => Some("deleted"),
-        Kind::Modified => None,
-    }
-}
-
-fn spoken(file: &Changed) -> String {
-    let word = word(file.kind).unwrap_or("changed");
-    match file.count {
-        Some(Count { added, removed }) => {
-            format!("{}, {word}, {added} added, {removed} removed", file.path)
-        }
-        None => format!("{}, {word}", file.path),
-    }
-}
-
-fn counted(Count { added, removed }: Count) -> Div {
-    let number = |sign: char, count: usize, ink| {
-        (count > 0).then(|| div().text_color(ink).child(format!("{sign}{count}")))
-    };
-    div()
-        .flex_none()
-        .flex()
-        .gap_1p5()
-        .font_family(theme::MONO_FONT)
-        .text_size(px(theme::SMALL_SIZE))
-        .children(number('+', added, theme::success()))
-        .children(number('\u{2212}', removed, theme::danger()))
+    _watch: Task<()>,
 }
 
 impl ChangesView {
     pub fn new(thread: Entity<Thread>, cx: &mut Context<Self>) -> Self {
-        let _thread = cx.observe(&thread, |this, thread, cx| {
-            let is_at_work = thread.read(cx).state().is_busy();
-            if std::mem::replace(&mut this.was_at_work, is_at_work) && !is_at_work {
-                this.looked_at = None;
-            }
-        });
-        let was_at_work = thread.read(cx).state().is_busy();
         Self {
             thread,
             side: Side::default(),
-            open: BTreeSet::new(),
             changes: None,
-            print: None,
-            problem: None,
-            is_looking: false,
-            looks_again: false,
-            looked_at: None,
-            was_at_work,
+            instead: None,
+            opened: HashMap::new(),
             rows: Vec::new(),
             list: ListState::new(0, ListAlignment::Top, px(OVERDRAW)),
             chosen: None,
             is_choosing: false,
+            is_drawn: true,
             focus_handle: cx.focus_handle(),
-            _thread,
+            _watch: cx.spawn(async move |this, cx| watch(this, cx).await),
         }
     }
 
@@ -183,172 +95,199 @@ impl ChangesView {
     }
 
     #[cfg(test)]
-    pub(crate) fn changes(&self) -> Option<&Changes> {
-        self.changes.as_ref()
+    pub(crate) fn told(&self) -> Vec<String> {
+        let row = |row: &Row| match row {
+            Row::File(index) => self
+                .changes
+                .as_ref()
+                .map(|changes| changes.files[*index].path.clone())
+                .unwrap_or_default(),
+            Row::Line { line, .. } => line.text.clone(),
+            Row::Note(note) => (*note).to_owned(),
+        };
+        self.rows.iter().map(row).collect()
     }
 
     #[cfg(test)]
-    pub(crate) fn problem(&self) -> Option<&SharedString> {
-        self.problem.as_ref()
+    pub(crate) fn paths(&self) -> Vec<String> {
+        let files = self.changes.iter().flat_map(|changes| &changes.files);
+        files.map(|file| file.path.clone()).collect()
     }
 
-    pub fn look(&mut self, cx: &mut Context<Self>) {
-        if self.is_looking {
-            self.looks_again = true;
-            return;
-        }
-        self.is_looking = true;
-        self.looked_at = Some(now_millis());
-        let side = self.side;
-        let open = self.open.iter().cloned().collect();
+    #[cfg(test)]
+    pub(crate) fn has_looked(&self) -> bool {
+        self.changes.is_some() || self.instead.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn instead(&self) -> Option<SharedString> {
+        self.instead.clone()
+    }
+
+    fn compare(&mut self, side: Side, cx: &mut Context<Self>) {
+        self.side = side;
+        self.chosen = None;
+        self.look_now(cx);
+    }
+
+    fn look_now(&mut self, cx: &mut Context<Self>) {
+        self._watch = cx.spawn(async move |this, cx| watch(this, cx).await);
+        cx.notify();
+    }
+
+    fn look(&self, cx: &mut Context<Self>) -> Task<Result<Look>> {
         let thread = self.thread.read(cx);
-        let wanted = Wanted::of(thread.state().meta(), side, open, self.print);
+        let seen = self.changes.as_ref().map(|changes| changes.mark());
+        let wanted = Wanted::of(thread.state().meta(), self.side, seen);
         let disk = thread.disk();
-        let looking = cx.background_spawn(async move { disk.changes(wanted).await });
-        cx.spawn(async move |this, cx| {
-            let looked = looking.await;
-            this.update(cx, |this, cx| {
-                this.is_looking = false;
-                if side == this.side {
-                    match looked {
-                        Ok(Ok(seen)) => this.show(seen),
-                        Ok(Err(problem)) => this.problem = Some(problem.to_string().into()),
-                        Err(error) => this.problem = Some(format!("{error:#}").into()),
-                    }
-                }
-                if std::mem::take(&mut this.looks_again) {
-                    this.look(cx);
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+        cx.background_spawn(async move { disk.changes(wanted).await })
     }
 
-    pub fn look_when_due(&mut self, cx: &mut Context<Self>) {
-        let wait = match self.was_at_work {
-            true => LOOK_AGAIN_AT_WORK,
-            false => LOOK_AGAIN,
+    fn saw(&mut self, look: Result<Look>, cx: &mut Context<Self>) {
+        self.is_drawn = false;
+        cx.notify();
+        let instead = match look {
+            Ok(Look::Same) => return,
+            Ok(Look::Changes(changes)) => {
+                self.instead = None;
+                return self.show(Rc::new(changes));
+            }
+            Ok(Look::NotARepository) => {
+                "This chat's folder is not in a git repository, so there is nothing to compare it \
+                 with."
+                    .into()
+            }
+            Ok(Look::Gone) => match self.thread.read(cx).state().meta().worktree.is_some() {
+                true => WORKTREE_IS_AWAY.into(),
+                false => "This chat's folder is not there any more.".into(),
+            },
+            Err(_) if self.changes.is_some() => return,
+            Err(error) => format!("{error:#}").into(),
         };
-        let is_due = |looked: u64| now_millis().saturating_sub(looked) >= wait;
-        if self.looked_at.is_none_or(is_due) {
-            self.look(cx);
-        }
+        self.instead = Some(instead);
+        self.changes = None;
+        self.chosen = None;
+        self.lay_out();
     }
 
-    fn show(&mut self, seen: Seen) {
-        self.problem = None;
-        self.print = Some(seen.print);
-        let Some(changes) = seen.changes else {
-            return;
-        };
-        let place = self.place();
-        let is_still_there = self.chosen.as_ref().is_some_and(|chosen| {
+    fn show(&mut self, changes: Rc<Changes>) {
+        let is_as_it_was = self.chosen.as_ref().is_some_and(|chosen| {
             let diff_in = |changes: &Changes| {
                 let mut files = changes.files.iter();
                 let file = files.find(|file| file.path == chosen.path)?;
-                file.diff.clone()
+                Some(file.shown.clone())
             };
-            let before = self.changes.as_ref().and_then(diff_in);
+            let before = self.changes.as_deref().and_then(diff_in);
             before.is_some() && before == diff_in(&changes)
         });
-        if !is_still_there {
+        if !is_as_it_was {
             self.chosen = None;
         }
+        let place = self.place();
         self.changes = Some(changes);
-        self.lay_out(place);
-    }
-
-    fn place(&self) -> Option<(Place, ListOffset)> {
-        let top = self.list.logical_scroll_top();
-        let changes = self.changes.as_ref()?;
-        let (file, line) = self
-            .rows
-            .get(..=top.item_ix)?
-            .iter()
-            .rev()
-            .find_map(|row| {
-                Some(match row {
-                    Row::File(file) => (*file, None),
-                    Row::Line { file, line } => (*file, Some(*line)),
-                    Row::Gap | Row::Note(_) => return None,
-                })
-            })?;
-        let path = changes.files.get(file)?.path.clone();
-        Some((Place { path, line }, top))
-    }
-
-    fn row_of(&self, place: &Place) -> Option<usize> {
-        let changes = self.changes.as_ref()?;
-        let is_file = |file: &usize| {
-            let file = changes.files.get(*file);
-            file.is_some_and(|file| file.path == place.path)
-        };
-        let is_it = |row: &Row| match (row, place.line) {
-            (Row::Line { file, line }, Some(wanted)) => *line == wanted && is_file(file),
-            (Row::File(file), None) => is_file(file),
-            _ => false,
-        };
-        let heading = |row: &Row| matches!(row, Row::File(file) if is_file(file));
-        let mut rows = self.rows.iter();
-        let found = rows.position(is_it);
-        found.or_else(|| self.rows.iter().position(heading))
-    }
-
-    fn lay_out(&mut self, place: Option<(Place, ListOffset)>) {
-        let changes = self.changes.as_ref();
-        self.rows = changes
-            .map(|changes| rows_of(changes, &self.open))
-            .unwrap_or_default();
-        self.list.reset(self.rows.len());
-        if let Some((place, top)) = place
-            && let Some(row) = self.row_of(&place)
+        self.lay_out();
+        if let Some((path, line, offset_in_item)) = place
+            && let Some(item_ix) = self.row_of(&path, line)
         {
             self.list.scroll_to(ListOffset {
-                item_ix: row,
-                offset_in_item: top.offset_in_item,
+                item_ix,
+                offset_in_item,
             });
         }
     }
 
-    pub(crate) fn toggle(&mut self, path: &str, cx: &mut Context<Self>) {
-        if self.open.remove(path) {
-            if self.chosen.as_ref().is_some_and(|it| it.path == path) {
-                self.chosen = None;
+    fn place(&self) -> Option<(String, Option<usize>, gpui::Pixels)> {
+        let top = self.list.logical_scroll_top();
+        let above = self.rows.get(..=top.item_ix)?;
+        let (file, line) = above.iter().rev().find_map(|row| match row {
+            Row::File(file) => Some((*file, None)),
+            Row::Line { file, index, .. } => Some((*file, Some(*index))),
+            Row::Note(_) => None,
+        })?;
+        let path = self.changes.as_ref()?.files.get(file)?.path.clone();
+        Some((path, line, top.offset_in_item))
+    }
+
+    fn row_of(&self, path: &str, line: Option<usize>) -> Option<usize> {
+        let files = &self.changes.as_ref()?.files;
+        let wanted = files.iter().position(|file| file.path == path)?;
+        let heading = self
+            .rows
+            .iter()
+            .position(|row| matches!(row, Row::File(file) if *file == wanted));
+        let exact = self.rows.iter().position(|row| {
+            matches!(row, Row::Line { file, index, .. } if *file == wanted && Some(*index) == line)
+        });
+        exact.or(heading)
+    }
+
+    fn is_open(&self, file: &ChangedFile) -> bool {
+        let starts_open = file.added + file.removed <= LINES_THAT_START_OPEN;
+        self.opened.get(&file.path).copied().unwrap_or(starts_open)
+    }
+
+    fn lay_out(&mut self) {
+        let mut rows = Vec::new();
+        let files = self.changes.iter().flat_map(|changes| &changes.files);
+        for (index, file) in files.enumerate() {
+            rows.push(Row::File(index));
+            if !self.is_open(file) {
+                continue;
             }
-        } else {
-            self.open.insert(path.to_owned());
-            self.look(cx);
+            match &file.shown {
+                Shown::Diff(diff) if diff.is_empty() => rows.push(Row::Note(match file.how {
+                    How::Renamed => "Only its name changed.",
+                    How::Added | How::Deleted => "It is empty.",
+                    How::Changed => "None of its lines changed.",
+                })),
+                Shown::Diff(diff) => {
+                    let lines = lines_of(diff).into_iter().enumerate();
+                    rows.extend(lines.map(|(line_index, line)| Row::Line {
+                        file: index,
+                        index: line_index,
+                        line,
+                    }));
+                }
+                Shown::NotText => rows.push(Row::Note("It is not text.")),
+                Shown::TooLong => rows.push(Row::Note("Too much changed to show here.")),
+            }
         }
-        let place = self.place();
-        self.lay_out(place);
-        cx.notify();
+        let top = self.list.logical_scroll_top();
+        self.rows = rows;
+        self.list.reset(self.rows.len());
+        self.list.scroll_to(match top.item_ix < self.rows.len() {
+            true => top,
+            false => ListOffset::default(),
+        });
     }
 
-    pub(crate) fn choose_side(&mut self, side: Side, cx: &mut Context<Self>) {
-        if self.side == side {
+    fn toggle(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(changes) = self.changes.clone() else {
             return;
-        }
-        self.side = side;
-        self.chosen = None;
-        self.look(cx);
+        };
+        let Some(file) = changes.files.get(index) else {
+            return;
+        };
+        self.opened.insert(file.path.clone(), !self.is_open(file));
+        self.chosen.take_if(|chosen| chosen.path == file.path);
+        self.lay_out();
         cx.notify();
     }
 
-    pub(crate) fn choose(
-        &mut self,
-        path: &str,
-        line: usize,
-        extends: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let before = self.chosen.take();
-        self.chosen = match before {
+    fn path_of(&self, file: usize) -> Option<&str> {
+        let file = self.changes.as_ref()?.files.get(file)?;
+        Some(&file.path)
+    }
+
+    fn choose(&mut self, file: usize, line: usize, extends: bool, cx: &mut Context<Self>) {
+        let Some(path) = self.path_of(file).map(str::to_owned) else {
+            return;
+        };
+        self.chosen = match self.chosen.take() {
             Some(chosen) if extends && chosen.path == path => Some(Chosen { to: line, ..chosen }),
             Some(chosen) if chosen.path == path && chosen.lines() == (line..=line) => None,
             _ => Some(Chosen {
-                path: path.to_owned(),
+                path,
                 from: line,
                 to: line,
             }),
@@ -356,9 +295,12 @@ impl ChangesView {
         cx.notify();
     }
 
-    fn drag_to(&mut self, path: &str, line: usize, cx: &mut Context<Self>) {
-        let chosen = self.chosen.as_mut().filter(|chosen| chosen.path == path);
-        if let Some(chosen) = chosen.filter(|chosen| chosen.to != line) {
+    fn drag_to(&mut self, file: usize, line: usize, cx: &mut Context<Self>) {
+        let is_same_file = self.chosen.as_ref().map(|chosen| chosen.path.as_str());
+        if is_same_file != self.path_of(file) {
+            return;
+        }
+        if let Some(chosen) = self.chosen.as_mut().filter(|chosen| chosen.to != line) {
             chosen.to = line;
             cx.notify();
         }
@@ -377,38 +319,29 @@ impl ChangesView {
     }
 
     fn step(&mut self, forward: bool, extends: bool, cx: &mut Context<Self>) {
-        let Some(changes) = &self.changes else {
-            return;
-        };
-        let chosen = self.chosen.clone();
-        let is_open_to = |file: usize| {
-            let path = changes.files.get(file).map(|file| &file.path);
-            !extends || chosen.as_ref().is_none_or(|it| Some(&it.path) == path)
-        };
-        let is_line = |row: &usize| match &self.rows[*row] {
-            Row::Line { file, .. } => is_open_to(*file),
+        let chosen = self.chosen.as_ref();
+        let can_be_chosen = |row: &usize| match &self.rows[*row] {
+            Row::Line { file, line, .. } => {
+                let is_within = !extends
+                    || chosen.is_none_or(|chosen| self.path_of(*file) == Some(&chosen.path));
+                line.kind != LineKind::Skipped && is_within
+            }
             _ => false,
         };
-        let current = chosen.as_ref().and_then(|chosen| {
-            self.row_of(&Place {
-                path: chosen.path.clone(),
-                line: Some(chosen.to),
-            })
-        });
+        let current = chosen.and_then(|chosen| self.row_of(&chosen.path, Some(chosen.to)));
         let next = match (current, forward) {
-            (Some(row), true) => (row + 1..self.rows.len()).find(is_line),
-            (Some(row), false) => (0..row).rev().find(is_line),
+            (Some(row), true) => (row + 1..self.rows.len()).find(can_be_chosen),
+            (Some(row), false) => (0..row).rev().find(can_be_chosen),
             (None, _) => {
                 let top = self.list.logical_scroll_top().item_ix;
-                (top..self.rows.len()).find(is_line)
+                (top..self.rows.len()).find(can_be_chosen)
             }
         };
         let Some(row) = next else {
             return;
         };
-        if let Row::Line { file, line } = self.rows[row] {
-            let path = changes.files[file].path.clone();
-            self.choose(&path, line, extends, cx);
+        if let Row::Line { file, index, .. } = self.rows[row] {
+            self.choose(file, index, extends, cx);
             self.list.scroll_to_reveal_item(row);
         }
     }
@@ -430,17 +363,200 @@ impl ChangesView {
         cx.stop_propagation();
     }
 
-    fn render_toolbar(&self, cx: &mut Context<Self>) -> Div {
-        let changes = self.changes.as_ref();
-        let base = changes.and_then(|changes| changes.base.as_ref());
-        let since = match (base, self.side) {
-            (Some(base), Side::Branch) => format!("since {}", base.label()),
-            _ => "since the last commit".to_owned(),
+    fn render_row(&self, row: usize, cx: &mut Context<Self>) -> AnyElement {
+        match self.rows.get(row) {
+            Some(Row::File(index)) => self.render_file(*index, cx),
+            Some(Row::Line { file, index, line }) => self.render_line(*file, *index, line, cx),
+            Some(Row::Note(note)) => div()
+                .px_3()
+                .py_2()
+                .text_size(px(theme::LABEL_SIZE))
+                .text_color(theme::muted())
+                .child(*note)
+                .into_any_element(),
+            None => div().into_any_element(),
+        }
+    }
+
+    fn render_file(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(changes) = self.changes.clone() else {
+            return div().into_any_element();
         };
+        let file = &changes.files[index];
+        let is_open = self.is_open(file);
+        let (name, about) = match (&file.was, file.how) {
+            (Some(was), _) => (format!("{was} \u{2192} {}", file.path), Some("renamed")),
+            (None, How::Added) => (file.path.clone(), Some("new")),
+            (None, How::Deleted) => (file.path.clone(), Some("deleted")),
+            (None, _) => (file.path.clone(), None),
+        };
+        let counts = format!("{} added, {} removed", file.added, file.removed);
+        let said = [Some(name.as_str()), about, Some(&counts)];
+        let said: Vec<&str> = said.into_iter().flatten().collect();
+        let toggle = control("changed-file", Role::DisclosureTriangle, said.join(", "))
+            .aria_expanded(is_open)
+            .aria_value(match is_open {
+                true => "expanded",
+                false => "collapsed",
+            })
+            .covering()
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle(index, cx)));
+        let chevron = match is_open {
+            true => Icon::ChevronDown,
+            false => Icon::ChevronRight,
+        };
+        div()
+            .id(("changed", index))
+            .relative()
+            .w_full()
+            .h(px(FILE_ROW_HEIGHT))
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .when(index > 0, |row| row.border_t_1())
+            .border_color(theme::border())
+            .bg(theme::background())
+            .hover(|row| row.bg(theme::hover()))
+            .text_size(px(theme::LABEL_SIZE))
+            .child(toggle)
+            .child(
+                ui::icon(chevron)
+                    .size(px(theme::SMALL_ICON_SIZE))
+                    .text_color(theme::muted()),
+            )
+            .child(ui::title_text(name).flex_1())
+            .children(about.map(|about| {
+                div()
+                    .flex_none()
+                    .text_size(px(theme::SMALL_SIZE))
+                    .text_color(theme::muted())
+                    .child(about)
+            }))
+            .child(counted(file.added, file.removed))
+            .when(file.how != How::Deleted, |row| {
+                row.child(
+                    compact_icon_button("open-file", Icon::File, "Open the file").on_click(
+                        move |_, window, cx| {
+                            let file = &changes.files[index];
+                            let link = FileLink {
+                                path: changes.root.join(&file.path),
+                                line: file.first_line(),
+                            };
+                            window.dispatch_action(Box::new(OpenFile(link)), cx);
+                        },
+                    ),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn render_line(
+        &self,
+        file: usize,
+        index: usize,
+        line: &DiffLine,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let is_chosen = line.kind != LineKind::Skipped
+            && self.chosen.as_ref().is_some_and(|chosen| {
+                self.path_of(file) == Some(&chosen.path) && chosen.lines().contains(&index)
+            });
+        let row = div()
+            .id(SharedString::from(format!("line-{file}-{index}")))
+            .relative()
+            .w_full()
+            .flex()
+            .pr_3()
+            .font_family(theme::MONO_FONT)
+            .text_size(px(theme::SMALL_SIZE))
+            .line_height(px(LINE_HEIGHT));
+        let number = div()
+            .flex_none()
+            .w(px(NUMBER_WIDTH))
+            .pr_2()
+            .text_right()
+            .text_color(theme::muted());
+        let (row, sign, how) = match line.kind {
+            LineKind::Added => {
+                let row = row.bg(theme::added()).text_color(theme::success());
+                (row, "+", "added")
+            }
+            LineKind::Removed => {
+                let row = row.bg(theme::removed()).text_color(theme::danger());
+                (row, "\u{2212}", "removed")
+            }
+            LineKind::Same => {
+                let row = row.when(is_chosen, |row| row.bg(theme::selected()));
+                (row.text_color(theme::text()), "", "kept")
+            }
+            LineKind::Skipped => {
+                let row = row.py_1().bg(theme::surface());
+                (row.text_color(theme::muted()), "", "")
+            }
+        };
+        let row = match line.number {
+            None => row.child(number.child("\u{22ef}")),
+            Some(place) => row
+                .role(Role::ListItem)
+                .aria_label(format!("Line {place}, {how}: {}", line.text))
+                .aria_selected(is_chosen)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        this.is_choosing = true;
+                        this.choose(file, index, event.modifiers.shift, cx);
+                    }),
+                )
+                .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                    this.is_choosing &= event.dragging();
+                    if this.is_choosing {
+                        this.drag_to(file, index, cx);
+                    }
+                }))
+                .child(number.child(place.to_string())),
+        };
+        row.when(is_chosen, |row| {
+            row.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(CHOSEN_MARK))
+                    .bg(theme::accent()),
+            )
+        })
+        .child(div().flex_none().w_4().child(sign))
+        .child(div().flex_1().min_w_0().child(line.text.replace('\t', TAB)))
+        .into_any_element()
+    }
+
+    fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity();
+        let base = self.changes.as_ref().and_then(|it| it.base.as_ref());
+        let count = self.changes.as_ref().map(|changes| {
+            let files = match changes.files.len() + changes.left_out {
+                1 => "1 file".to_owned(),
+                files => format!("{files} files"),
+            };
+            let words = match base.filter(|_| self.side == Side::Branch) {
+                Some(base) => format!("{files} since {}", base.label()),
+                None => files,
+            };
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(ui::title_text(words))
+                .child(counted(changes.added(), changes.removed()))
+        });
         ui::toolbar()
             .gap_2()
             .pl_3()
+            .text_size(px(theme::LABEL_SIZE))
+            .text_color(theme::muted())
+            .child(div().flex_1().min_w_0().children(count))
             .when(base.is_some(), |toolbar| {
                 toolbar.child(segments(
                     "changes-side",
@@ -450,233 +566,119 @@ impl ChangesView {
                         (Side::NotCommitted, "Not committed"),
                     ],
                     self.side,
-                    move |side, _, cx| this.update(cx, |this, cx| this.choose_side(side, cx)),
+                    move |side, _, cx| this.update(cx, |this, cx| this.compare(side, cx)),
                 ))
             })
-            .child(
-                ui::title_text(since)
-                    .flex_1()
-                    .text_size(px(theme::SMALL_SIZE))
-                    .text_color(theme::muted()),
-            )
-            .children(changes.map(|changes| counted(changes.total)))
-            .child(
-                quiet_icon_button("look-again", Icon::Reload, "Look again")
-                    .flex_none()
-                    .on_click(cx.listener(|this, _, _, cx| this.look(cx))),
-            )
     }
 
-    fn render_file(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let changes = self.changes.as_ref()?;
-        let file = changes.files.get(index)?;
-        let path = file.path.clone();
-        let is_open = self.open.contains(&path);
-        let link = (file.kind != Kind::Deleted).then(|| FileLink {
-            path: changes.root.join(&path),
-            line: file.first_line(),
-        });
-        let id = SharedString::from(format!("changed-{path}"));
-        let toggled = path.clone();
-        let heading = disclosure(id, spoken(file), is_open)
-            .child(ui::title_text(path.clone()).text_color(theme::text()))
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle(&toggled, cx)));
-        Some(
-            div()
-                .h(px(ROW_HEIGHT))
-                .px_4()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(div().flex_1().min_w_0().child(heading))
-                .children(
-                    word(file.kind)
-                        .map(|word| div().flex_none().text_color(theme::muted()).child(word)),
-                )
-                .children(file.count.map(counted))
-                .children(link.map(|link| {
-                    let name = format!("Open {path}");
-                    let id = SharedString::from(format!("open-{path}"));
-                    compact_icon_button(id, Icon::File, name).on_click(move |_, window, cx| {
-                        window.dispatch_action(Box::new(OpenFile(link.clone())), cx);
-                    })
-                }))
-                .into_any_element(),
-        )
-    }
-
-    fn render_line(&self, file: usize, line: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let changed = self.changes.as_ref()?.files.get(file)?;
-        let shown: &Line = changed.diff.as_ref()?.lines.get(line)?;
-        let is_chosen = self
-            .chosen
-            .as_ref()
-            .is_some_and(|it| it.path == changed.path && it.lines().contains(&line));
-        let (ink, ground, how) = match shown.mark {
-            Mark::Added => (theme::success(), Some(theme::added()), "added"),
-            Mark::Removed => (theme::danger(), Some(theme::removed()), "removed"),
-            Mark::Kept => {
-                let ground = is_chosen.then(theme::selected);
-                (theme::muted(), ground, "kept")
-            }
-        };
-        let number = shown.new.or(shown.old).unwrap_or_default();
-        let name = format!("Line {number}, {how}: {}", shown.text);
-        let (pressed, dragged) = (changed.path.clone(), changed.path.clone());
-        let element = div()
-            .id(SharedString::from(format!("line-{line}-{}", changed.path)))
-            .role(Role::ListItem)
-            .aria_label(name)
-            .aria_selected(is_chosen)
-            .relative()
-            .min_h(px(LINE_HEIGHT))
-            .px_4()
-            .flex()
-            .font_family(theme::MONO_FONT)
-            .text_size(px(theme::SMALL_SIZE))
-            .line_height(px(LINE_HEIGHT))
-            .text_color(ink)
-            .when_some(ground, |line, ground| line.bg(ground))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    this.is_choosing = true;
-                    this.choose(&pressed, line, event.modifiers.shift, cx);
-                }),
-            )
-            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                this.is_choosing &= event.dragging();
-                if this.is_choosing {
-                    this.drag_to(&dragged, line, cx);
+    fn nothing(&self) -> Option<SharedString> {
+        let changes = self.changes.as_ref();
+        let words = match (&self.instead, changes) {
+            (Some(instead), _) => instead.clone(),
+            (None, Some(changes)) if changes.files.is_empty() => {
+                match self.side == Side::Branch && changes.base.is_some() {
+                    true => "This branch has no changes yet.".into(),
+                    false => "Nothing has changed since the last commit.".into(),
                 }
-            }))
-            .when(is_chosen, |line| {
-                line.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .bottom_0()
-                        .w(px(CHOSEN_MARK))
-                        .bg(theme::accent()),
-                )
-            })
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(NUMBER_WIDTH))
-                    .pr_2()
-                    .text_right()
-                    .child(number.to_string()),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(MARK_WIDTH))
-                    .child(shown.mark.sign().to_string()),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(shown.text.replace('\t', TAB)),
-            );
-        Some(element.into_any_element())
-    }
-
-    fn render_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
-        let row = match self.rows.get(index) {
-            Some(Row::File(file)) => self.render_file(*file, cx),
-            Some(Row::Line { file, line }) => self.render_line(*file, *line, cx),
-            Some(Row::Gap) => Some(
-                div()
-                    .h(px(LINE_HEIGHT))
-                    .flex()
-                    .items_center()
-                    .child(div().w_full().h(px(1.)).bg(theme::border()))
-                    .into_any_element(),
-            ),
-            Some(Row::Note(text)) => Some(
-                div()
-                    .px_4()
-                    .py_1()
-                    .text_size(px(theme::SMALL_SIZE))
-                    .text_color(theme::muted())
-                    .child(text.clone())
-                    .into_any_element(),
-            ),
-            None => None,
-        };
-        row.unwrap_or_else(|| div().into_any_element())
-    }
-
-    fn render_body(&self, cx: &mut Context<Self>) -> AnyElement {
-        let alone = |text: SharedString| {
-            div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .p_6()
-                .text_center()
-                .text_color(theme::muted())
-                .child(text)
-                .into_any_element()
-        };
-        match (&self.changes, &self.problem) {
-            (None, Some(problem)) => alone(problem.clone()),
-            (None, None) => div().flex_1().into_any_element(),
-            (Some(changes), None) if changes.files.is_empty() => alone(match changes.side {
-                Side::Branch => "This branch has no changes yet.".into(),
-                Side::NotCommitted => "Everything is committed.".into(),
-            }),
-            (Some(_), problem) => {
-                let rows = list(
-                    self.list.clone(),
-                    cx.processor(|this, index: usize, _, cx| this.render_row(index, cx)),
-                );
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .children(problem.clone().map(|problem| {
-                        div()
-                            .flex_none()
-                            .px_4()
-                            .pt_2()
-                            .text_color(theme::danger())
-                            .child(problem)
-                    }))
-                    .child(
-                        div()
-                            .id("changed-files")
-                            .role(Role::List)
-                            .aria_label("Changed files")
-                            .flex_1()
-                            .min_h_0()
-                            .py_2()
-                            .flex()
-                            .flex_col()
-                            .child(rows.flex_1().min_h_0()),
-                    )
-                    .into_any_element()
             }
+            _ => return None,
+        };
+        Some(words)
+    }
+}
+
+async fn watch(this: WeakEntity<ChangesView>, cx: &mut gpui::AsyncApp) {
+    loop {
+        let started = cx.background_executor().now();
+        let Ok(look) = this.update(cx, |this, cx| this.look(cx)) else {
+            return;
+        };
+        let look = look.await;
+        if this.update(cx, |this, cx| this.saw(look, cx)).is_err() {
+            return;
+        }
+        let took = cx.background_executor().now() - started;
+        cx.background_executor()
+            .timer(LOOK_AGAIN.max(took * TIMES_AS_LONG))
+            .await;
+        while let Ok(false) = this.update(cx, |this, _| this.is_drawn) {
+            cx.background_executor().timer(LOOK_AGAIN).await;
         }
     }
 }
 
+fn counted(added: usize, removed: usize) -> impl IntoElement {
+    div()
+        .flex_none()
+        .flex()
+        .gap_1p5()
+        .text_size(px(theme::SMALL_SIZE))
+        .font_family(theme::MONO_FONT)
+        .when(added > 0, |counts| {
+            counts.child(
+                div()
+                    .text_color(theme::success())
+                    .child(format!("+{added}")),
+            )
+        })
+        .when(removed > 0, |counts| {
+            counts.child(
+                div()
+                    .text_color(theme::danger())
+                    .child(format!("\u{2212}{removed}")),
+            )
+        })
+}
+
 impl Render for ChangesView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        pane("changes", Role::Region, CHANGES, &self.focus_handle)
+        self.is_drawn = true;
+        let body = match self.nothing() {
+            Some(words) => ui::centered_words(words)
+                .text_size(px(theme::LABEL_SIZE))
+                .into_any_element(),
+            None => div()
+                .id("changed-files")
+                .role(Role::List)
+                .aria_label("Changed files")
+                .size_full()
+                .child(
+                    list(
+                        self.list.clone(),
+                        cx.processor(|this, row: usize, _, cx| this.render_row(row, cx)),
+                    )
+                    .size_full(),
+                )
+                .into_any_element(),
+        };
+        let has_toolbar = self.changes.is_some();
+        let left_out = self.changes.as_ref().map_or(0, |changes| changes.left_out);
+        pane("changes", Role::Region, "Changes", &self.focus_handle)
             .key_context(CONTEXT)
             .on_key_down(cx.listener(Self::key_down))
-            .size_full()
             .flex()
             .flex_col()
+            .size_full()
             .bg(theme::background())
-            .text_size(px(theme::LABEL_SIZE))
-            .child(self.render_toolbar(cx))
-            .child(self.render_body(cx))
+            .when(has_toolbar, |changes| {
+                changes.child(self.render_toolbar(cx))
+            })
+            .child(div().flex_1().min_h_0().child(body))
+            .when(left_out > 0, |changes| {
+                changes.child(
+                    div()
+                        .flex_none()
+                        .px_3()
+                        .py_2()
+                        .border_t_1()
+                        .border_color(theme::border())
+                        .text_size(px(theme::SMALL_SIZE))
+                        .text_color(theme::muted())
+                        .child(match left_out {
+                            1 => "1 more file is not listed.".to_owned(),
+                            _ => format!("{left_out} more files are not listed."),
+                        }),
+                )
+            })
     }
 }

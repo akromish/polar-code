@@ -110,7 +110,7 @@ Comments are drawn with `ui::markdown`, so they load no images from elsewhere.
 
 ### The Changes tab
 
-In the panel, key C, `changes_view.rs`. A segmented control, "Branch" and "Not
+In the panel, Cmd+Shift+G or key C, `changes_view.rs`. A segmented control, "Branch" and "Not
 committed", over a list of files with their added and removed lines. A file opens to
 its diff. Selecting lines and pressing "Add to chat" (Cmd+L) puts them in the composer
 with their path and line numbers, so a review of the agent's work is one message, in
@@ -235,7 +235,7 @@ app finds the request.
 | Place | What |
 | --- | --- |
 | `core/src/program.rs` | Running a program with a time limit, `Cancel` and its group stopped together. Taken out of `git.rs`, which keeps git's own rules |
-| `core/src/changes.rs` | The base of a branch, its diff, what is not committed. From step 4 committing chosen files and pushing |
+| `core/src/changes.rs` | The base of a branch (`changes/base.rs`), its diff, what is not committed. From step 4 committing chosen files and pushing |
 | `core/src/pulls.rs` | `PullRequest` and `PullLink`; `verdict()`, the table above; `follow_up()`, which takes the last state, the new one and the time, and says what to tell the agent; the messages. No processes and no clock, so all of it is tested as plain functions |
 | `crates/forge` (new) | The `Forge` trait and `GitHub`: runs `gh`, reads its JSON. No GPUI. Knows nothing about chats |
 | `engine/src/pulls.rs` | When to look, what to do with the news, and carrying out a `PullAction`. Written against `Office`, so the app and the host share it |

@@ -311,6 +311,7 @@ pub enum Change {
     Completed(bool),
     Snoozed(Option<Snooze>),
     Seen,
+    Unread,
     Renamed(String),
     ForgetReportTo(ThreadId),
     ReportedTo(ThreadId),
@@ -324,6 +325,7 @@ impl Change {
             Self::Completed(completed) => chat.set_completed(*completed),
             Self::Snoozed(snoozed) => chat.set_snoozed(*snoozed),
             Self::Seen => chat.mark_seen(),
+            Self::Unread => chat.mark_unread(),
             Self::Renamed(title) => chat.rename(title),
             Self::ForgetReportTo(receiver) => chat.forget_report_to(receiver),
             Self::ReportedTo(receiver) => chat.reported_to(receiver),
@@ -337,6 +339,7 @@ impl Change {
             Self::Completed(completed) => meta.set_completed(*completed),
             Self::Snoozed(snoozed) => meta.set_snoozed(*snoozed),
             Self::Seen => meta.mark_seen(now_millis()),
+            Self::Unread => meta.mark_unread(now_millis()),
             Self::Renamed(title) => meta.rename(title),
             Self::ForgetReportTo(receiver) => meta.forget_report_to(receiver),
             Self::ReportedTo(receiver) => meta.reported_to(receiver),
@@ -491,7 +494,8 @@ pub fn name_chat(office: &mut dyn Office, id: &ThreadId, first_message: &str) {
         return;
     };
     let (preferred, choice) = office.title_choice();
-    let Some(harness) = title::harness_for(office.harnesses(), preferred, &meta.harness) else {
+    let harness = title::harness_for(office.harnesses(), choice, preferred, &meta.harness);
+    let Some(harness) = harness else {
         return;
     };
     let models = office.models().get(&harness.id());
