@@ -648,6 +648,17 @@ fn the_model_menu_with_scores() {
             "Sonnet 5.5",
         ],
     );
+    app.tab_to("Best coding score first");
+    app.press("space");
+    app.check(
+        "home, models sorted by score",
+        &[
+            "Fable 5.2, coding score 58",
+            "Haiku 5.5, coding score 30",
+            "Opus 5.5, Default, coding score 58",
+            "Sonnet 5.5",
+        ],
+    );
 }
 
 #[test]

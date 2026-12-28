@@ -66,6 +66,10 @@ impl ListSearch {
         self.input.update(cx, |input, cx| input.focus(window, cx));
     }
 
+    pub fn rest_at_top(&mut self) {
+        self.move_to(0);
+    }
+
     pub fn rest_on<T: Searchable>(&mut self, items: &[T], is_current: impl Fn(&T) -> bool) {
         let at = self.found(items).into_iter().position(is_current);
         self.move_to(at.unwrap_or(0));

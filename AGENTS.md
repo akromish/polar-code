@@ -429,6 +429,10 @@ turns and validates what it emits.
   - Time to first token and speed are left out. OpenRouter gives them only to a caller
     with a key, and they would be those of its own routes and not of the user's plan.
   - With `model_scores` off nothing is asked and nothing is shown.
+  - `CodingScores::best_first` sorts a harness's models. Models with the same score or
+    none keep the harness's order. `KnownScores` holds the `ModelOrder` for all model
+    menus, and the workspace saves it as `model_order`. Only what the menu lists is
+    sorted (`Offer::listed`); `ModelPick` always gets the harness's own list.
   - `cargo test -p polar-scores -- --ignored live` asks the real list. It uses no quota.
 - A harness that can say how much of its plan is used declares `usage` and
   answers `Harness::usage` with its limits (`UsageLimit`). The usage screen
@@ -1367,7 +1371,7 @@ runs it all against an SSH server of its own, in a home of its own. It needs
 - `Programs` looks for the hosts the app carries in `Resources/hosts/<triple>`, and in
   `target/hosts` for `cargo run`. `scripts/build-hosts.sh` builds them.
 
-## Repos that go to another machine and back
+## Repos that go to another machine
 
 `core`'s `carry` module does the git work, `remote`'s `take_along.rs` the order of it,
 `home_view/bringing.rs` what the home screen offers and `workspace/bringing.rs` the
@@ -1386,12 +1390,10 @@ question and the copying. `carry/tests.rs` tests it on real git.
 - `origin` is copied without a password in it.
 - What a machine sends is untrusted: a file that leaves the repository or enters `.git`
   is refused.
-- `bring_back` fetches the chat's commit and puts a branch on it. It never moves a
-  branch that is checked out or that has commits of its own, but takes another name.
 - A shallow clone's refs are pushed one at a time, or git refuses them.
 - `Choices::brings` keeps in a draft that its repo comes from this Mac.
-- Only a repo in this Mac's base folder is offered to go along, and work comes back
-  into the base folder. Without one, bringing back says so.
+- Only a repo in this Mac's base folder is offered to go along. Work comes back by a
+  push from there (decision 70).
 - A chat whose repo is copied starts with no repo. `Arrived::settle` gives it the repo
   that arrived, and it then no longer wants a folder of its own.
 

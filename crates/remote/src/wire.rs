@@ -18,7 +18,7 @@ use serde_json::Value;
 
 use crate::harnesses::HarnessInfo;
 
-pub const PROTOCOL: u32 = 10;
+pub const PROTOCOL: u32 = 11;
 
 pub const BUILD: &str = env!("POLAR_HOST_BUILD");
 
@@ -161,7 +161,6 @@ pub enum Ask {
         base: PathBuf,
         delivery: Delivery,
     },
-    Outgoing(ThreadId),
     Load,
 }
 

@@ -29,9 +29,9 @@ use polar_core::pulls::{Method, Proposal, PullChange};
 use polar_core::{
     Activity, ChatRef, CompletedWorktrees, Direction, Draft, Drafts, Excerpt, Fate, FileLink,
     FollowUp, HarnessId, HarnessRegistry, Machine, Matches, MergedChats, Message, MessageSearch,
-    Model, ModelScores, PermissionChoice, Query, Section, Sections, Settings, Snooze, SnoozeChoice,
-    ThemeChoice, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice, Unseen,
-    UpdateChecks, Visit, Visits, Worktree, age_label, delegation, files, now_millis, paths,
+    Model, ModelOrder, ModelScores, PermissionChoice, Query, Section, Sections, Settings, Snooze,
+    SnoozeChoice, ThemeChoice, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice,
+    Unseen, UpdateChecks, Visit, Visits, Worktree, age_label, delegation, files, now_millis, paths,
     snooze_choices, worktree,
 };
 use polar_engine::office::{self, Change};
@@ -54,7 +54,7 @@ use crate::chat_menu::KnownChats;
 use crate::dictation::Dictation;
 use crate::glass::{self, Glass};
 use crate::home_view::{HomeEvent, HomeView, ThisMac, Turn};
-use crate::known_scores::{FindScores, KnownScores};
+use crate::known_scores::{FindScores, KnownScores, OrderChosen};
 use crate::message_input::MessageInput;
 use crate::panel::{Kind, Opened, Panel, PanelEvent};
 use crate::pull_view::PullView;
@@ -256,6 +256,7 @@ pub struct WorkspaceOptions {
     pub merged_chats: MergedChats,
     pub update_checks: UpdateChecks,
     pub model_scores: ModelScores,
+    pub model_order: ModelOrder,
     pub sidebar_width: Option<f32>,
     pub sidebar_hidden: bool,
     pub panel_width: Option<f32>,
@@ -341,9 +342,7 @@ pub struct Workspace {
     peek_armed: bool,
     peek_timer: Option<Task<()>>,
     problem: Option<SharedString>,
-    notice: Option<SharedString>,
     copying: Option<Copying>,
-    returning: HashMap<ThreadId, Task<()>>,
     hovered_row: Option<ThreadId>,
     row_menu: Option<RowMenu>,
     asking: Option<Question>,
@@ -361,7 +360,7 @@ pub struct Workspace {
     search_focused: bool,
     search: Option<Search>,
     search_scroll: ScrollHandle,
-    _subscriptions: [Subscription; 9],
+    _subscriptions: [Subscription; 10],
 }
 
 struct Search {
@@ -395,7 +394,6 @@ enum RowAction {
     MarkUnread,
     Rename,
     CopyLink,
-    BringBack,
     Delete,
     Discard,
 }
@@ -425,7 +423,6 @@ impl RowAction {
             Self::MarkUnread => "Mark as unread",
             Self::Rename => "Rename\u{2026}",
             Self::CopyLink => "Copy link",
-            Self::BringBack => "Bring back as a branch",
             Self::Delete => "Delete",
             Self::Discard => "Discard",
         }
@@ -578,6 +575,7 @@ impl Workspace {
             merged_chats,
             update_checks,
             model_scores,
+            model_order,
             sidebar_width,
             sidebar_hidden,
             panel_width,
@@ -628,7 +626,13 @@ impl Workspace {
         tidied.sort();
         tidied.dedup();
         let known_chats = cx.new(|_| KnownChats::default());
-        let known_scores = cx.new(|cx| KnownScores::new(find_scores, model_scores, cx));
+        let known_scores =
+            cx.new(|cx| KnownScores::new(find_scores, model_scores, model_order, cx));
+        let order_chosen = cx.subscribe(&known_scores, |this, _, OrderChosen(order), cx| {
+            let saved = Settings::write_one(&this.settings_file, "model_order", order);
+            this.report_save(saved);
+            cx.notify();
+        });
         let home = cx.new(|cx| {
             let (dictation, known_chats) = (dictation.clone(), known_chats.clone());
             let scores = known_scores.clone();
@@ -816,9 +820,7 @@ impl Workspace {
             peek_armed: true,
             peek_timer: None,
             problem: startup_problem.or(list_problem),
-            notice: None,
             copying: None,
-            returning: HashMap::new(),
             hovered_row: None,
             row_focus: HashMap::new(),
             was_beside: None,
@@ -846,6 +848,7 @@ impl Workspace {
                 appearance,
                 search_events,
                 focus_lost,
+                order_chosen,
             ],
         };
         for machine in machines {
@@ -1813,7 +1816,6 @@ impl Workspace {
                 ThreadViewEvent::MenuRequested(position) => {
                     this.open_title_menu(id.clone(), *position, cx);
                 }
-                ThreadViewEvent::BringBack => this.bring_back(&id, cx),
                 ThreadViewEvent::ShowBackground => this.show_background(&id, window, cx),
                 ThreadViewEvent::ShowSubagents => this.show_subagents(window, cx),
                 ThreadViewEvent::ShowPull => this.show_pull(window, cx),
@@ -2217,10 +2219,7 @@ impl Workspace {
         let activity = self.activity(&id, cx);
         let section = meta.section(families.now, families.is_running(&id, activity));
         let can_mark_unread = !activity.is_in_turn() && meta.can_mark_unread(families.now);
-        let mut offered = RowAction::offered_in(section, can_mark_unread);
-        if self.can_bring_back(&id) {
-            offered.insert(offered.len() - 1, RowAction::BringBack);
-        }
+        let offered = RowAction::offered_in(section, can_mark_unread);
         self.row_menu = Some(RowMenu {
             id,
             position,
@@ -2269,7 +2268,6 @@ impl Workspace {
                 Some(RowAction::MarkUnread) => self.change(&id, &Change::Unread, cx),
                 Some(RowAction::Rename) => self.ask_to_rename(id, window, cx),
                 Some(RowAction::CopyLink) => self.copy_link(&id, cx),
-                Some(RowAction::BringBack) => self.bring_back(&id, cx),
                 Some(RowAction::Delete) => self.ask_to_delete(id, window, cx),
                 Some(RowAction::Discard) => self.ask_to_discard(id, window, cx),
                 None => {}
@@ -3864,7 +3862,6 @@ impl Render for Workspace {
                     .when(!fills_window, |row| row.child(main))
                     .children(panel),
             )
-            .children(self.render_notice(cx))
             .children(self.problem.clone().map(problem_banner))
             .when(self.sidebar_hidden, |root| {
                 root.child(self.render_pointer_watch(cx))

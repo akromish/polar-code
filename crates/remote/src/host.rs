@@ -827,13 +827,6 @@ impl Desk {
             Ask::Unpack { base, delivery } => self.in_background(client, id, move || {
                 answered(carry::unpack(&base, &delivery))
             }),
-            Ask::Outgoing(chat) => {
-                let folder = self.engine.meta(&chat).map(|meta| meta.working_dir.clone());
-                self.in_background(client, id, move || {
-                    let folder = folder.context("this chat has been deleted");
-                    answered(folder.and_then(|folder| carry::outgoing(&folder)))
-                })
-            }
             Ask::Load => {
                 let read = self.load.clone();
                 self.in_background(client, id, move || answered(read()))

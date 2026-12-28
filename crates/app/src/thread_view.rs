@@ -10,11 +10,10 @@ use gpui::{
     Window, canvas, div, list, point, prelude::*, px, relative,
 };
 use polar_core::{
-    Activity, Answer, Attachment, ChatState, Choice, CodingScores, DEFAULT_TITLE, Decision,
-    FileChange, FileLink, FollowUp, Group, HarnessId, Headline, Image, Item, ItemKind, Layout,
-    Message, ModelPick, Moment, Now, Origin, PermissionMode, Place, PlanStep, Preparing, Queued,
-    Request, RequestKind, Response, ThreadId, ThreadMeta, ToolStatus, Turn, duration_label, paths,
-    pulls,
+    Activity, Answer, Attachment, ChatState, Choice, DEFAULT_TITLE, Decision, FileChange, FileLink,
+    FollowUp, Group, HarnessId, Headline, Image, Item, ItemKind, Layout, Message, ModelPick,
+    Moment, Now, Origin, PermissionMode, Place, PlanStep, Preparing, Queued, Request, RequestKind,
+    Response, ThreadId, ThreadMeta, ToolStatus, Turn, duration_label, paths, pulls,
 };
 use polar_engine::{ModelLists, Taken};
 
@@ -22,7 +21,7 @@ use crate::chat_menu::KnownChats;
 use crate::composer;
 use crate::dictation::Dictation;
 use crate::family::{self, Family};
-use crate::known_scores::KnownScores;
+use crate::known_scores::{KnownScores, Ranking};
 use crate::message_input::{MessageInput, MessageInputEvent};
 use crate::model_menu::{Change, ModelMenuEvent, ModelPicker, Offer, RailItem};
 use crate::panel::{self, Kind};
@@ -82,7 +81,6 @@ pub enum ThreadViewEvent {
     EditRequested(String),
     StopRequested(ThreadId),
     MenuRequested(Point<Pixels>),
-    BringBack,
     ShowBackground,
     ShowSubagents,
     ShowPull,
@@ -262,6 +260,10 @@ impl ThreadView {
                 pick.set_toggle(&toggle, on);
                 current
             }
+            Change::Order(order) => {
+                self.scores.update(cx, |scores, cx| scores.sort(order, cx));
+                return;
+            }
         };
         let settings = pick.settle(models_of(&harness));
         self.thread
@@ -274,8 +276,8 @@ impl ThreadView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let scores = self.scores.read(cx).scores();
-        let offer = offer(&self.models, scores, self.thread.read(cx).state());
+        let ranking = self.scores.read(cx).ranking();
+        let offer = offer(&self.models, ranking, self.thread.read(cx).state());
         if let Some(change) = self.model_picker.handle(event, &offer, window, cx) {
             self.change_pick(change, cx);
         }
@@ -285,8 +287,8 @@ impl ThreadView {
     pub(crate) fn open_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.model_menu_open = true;
         self.mode_menu_open = false;
-        let scores = self.scores.read(cx).scores();
-        let offer = offer(&self.models, scores, self.thread.read(cx).state());
+        let ranking = self.scores.read(cx).ranking();
+        let offer = offer(&self.models, ranking, self.thread.read(cx).state());
         self.model_picker.open(&offer, window, cx);
         cx.notify();
     }
@@ -304,8 +306,8 @@ impl ThreadView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let scores = self.scores.read(cx).scores();
-        let offer = offer(&self.models, scores, self.thread.read(cx).state());
+        let ranking = self.scores.read(cx).ranking();
+        let offer = offer(&self.models, ranking, self.thread.read(cx).state());
         match self.model_picker.typed(event, &offer) {
             Some(Searched::Chose(change)) => {
                 self.change_pick(change, cx);
@@ -318,8 +320,8 @@ impl ThreadView {
     }
 
     fn render_model_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        let scores = self.scores.read(cx).scores();
-        let offer = offer(&self.models, scores, self.thread.read(cx).state());
+        let ranking = self.scores.read(cx).ranking();
+        let offer = offer(&self.models, ranking, self.thread.read(cx).state());
         offer.has_choices().then(|| {
             self.model_picker.render(
                 &offer,
@@ -1767,7 +1769,7 @@ fn row_on_its_way(text: &str) -> Div {
         .child(div().flex_none().text_color(theme::muted()).child(SENDING))
 }
 
-fn offer<'a>(models: &'a ModelLists, scores: Rc<CodingScores>, runtime: &ChatState) -> Offer<'a> {
+fn offer<'a>(models: &'a ModelLists, ranking: Ranking, runtime: &ChatState) -> Offer<'a> {
     let (current, settings) = runtime.chosen();
     Offer {
         harnesses: runtime.harness_choices().map(RailItem::of).collect(),
@@ -1776,7 +1778,7 @@ fn offer<'a>(models: &'a ModelLists, scores: Rc<CodingScores>, runtime: &ChatSta
         current,
         is_off: false,
         pick: settings.into(),
-        scores,
+        ranking,
     }
 }
 
@@ -1813,8 +1815,6 @@ impl ThreadView {
     fn render_header(&self, window: &Window, cx: &Context<Self>) -> Div {
         let runtime = self.thread.read(cx).state();
         let machine = self.machine_label(cx);
-        let is_reached = machine.is_some() && !self.thread.read(cx).is_offline();
-        let can_bring_back = is_reached && runtime.meta().repo.is_some();
         let repo = runtime.meta().repo.clone().map(SharedString::from);
         let branch = runtime.meta().worktree.as_ref();
         let branch = branch.map(|worktree| SharedString::from(worktree.branch.clone()));
@@ -1881,11 +1881,6 @@ impl ThreadView {
                     .children(logo)
                     .child(running_on),
             )
-            .children(can_bring_back.then(|| {
-                icon_button("bring-back", Icon::Download, "Bring back as a branch")
-                    .on_mouse_down(MouseButton::Left, ui::keep_double_click)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ThreadViewEvent::BringBack)))
-            }))
     }
 
     #[cfg(test)]

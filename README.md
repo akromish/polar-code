@@ -138,7 +138,8 @@ Text you have not sent in an existing chat is not saved as a draft.
 ## Switching model or harness
 
 The model menu is also under the message box of every chat. Pick another model, or
-another harness from the logos at its left, and go on in the same chat.
+another harness from the logos at its left, and go on in the same chat. The button at
+the right of the search field puts the models with the best coding score first.
 
 A new harness has not seen the chat, so your next message brings it along: what
 you and the agent said, with short pieces of the latest tool calls. A long chat
@@ -406,10 +407,8 @@ stays picked.
   machine needs git but no sign-in to GitHub.
 - Uncommitted changes and the ignored files your `.worktreeinclude` names go only if
   you say so. The app asks each time and names them, because they can hold secrets.
-- "Bring back as a branch", in the chat's header and in its menu in the sidebar, gets
-  the chat's commits as a branch in your repo here, which is looked for in your base
-  folder. It never changes a branch you
-  are on. Ask the agent to commit first: what is not committed stays there.
+- To get the work back, ask the agent to push its branch and fetch it here. For that
+  the machine has to be able to push to the repo's remote.
 - Dependencies, compilers and databases are not copied, and neither are submodules
   or files in Git LFS. A folder without git cannot be copied.
 
@@ -745,7 +744,7 @@ and coding scores), "Chats", "Machines" and "Dictation".
   dictate, as a list. The names of the folders in your working folder are added to it.
 
 Set by the app as you use it: `sidebar_hidden`, `sidebar_width`,
-`panel_width`, `last_machine`, `any_machine`, `quran_verse` and `quran_reading`. The
+`panel_width`, `model_order`, `last_machine`, `any_machine`, `quran_verse` and `quran_reading`. The
 sidebar is hidden and shown with the button beside the window buttons or
 Cmd+S; while hidden, moving the pointer to the window's left edge slides it
 out over the chat. Drag its right edge to resize it; double-click the edge

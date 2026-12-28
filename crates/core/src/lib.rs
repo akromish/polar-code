@@ -44,7 +44,7 @@ pub mod worktree;
 pub use background::{
     BackgroundEnd, BackgroundOutcome, BackgroundRun, BackgroundTask, BackgroundWork,
 };
-pub use carry::{Carried, GitRoute, Identity, Luggage, Outgoing, PackedFile};
+pub use carry::{Carried, GitRoute, Identity, Luggage, PackedFile};
 pub use chats::{Activity, CHAT_LINK, ChatRef, Origin, linked_chat, mention_at};
 pub use draft::{Choices, Draft, Folder, Lacks};
 pub use event::{
@@ -74,8 +74,8 @@ pub use runtime::{Prepared, Rewound, Sent, ThreadRuntime, Update};
 pub use scores::{CodingScores, SCORES_BY, SCORES_BY_URL};
 pub use search::{Excerpt, Matches, MessageSearch, Query};
 pub use settings::{
-    AgentCommand, CompletedWorktrees, Machine, MergedChats, ModelScores, PermissionChoice,
-    Settings, ThemeChoice, TitleChoice, UpdateChecks,
+    AgentCommand, CompletedWorktrees, Machine, MergedChats, ModelOrder, ModelScores,
+    PermissionChoice, Settings, ThemeChoice, TitleChoice, UpdateChecks,
 };
 pub use snooze::{Snooze, SnoozeChoice, snooze_choices};
 pub use state::{ChatState, Preparing};
