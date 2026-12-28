@@ -1,0 +1,11 @@
+
+fragment OneJob on CiJob {
+  id
+  name
+  kind
+  status
+  allowFailure
+  finishedAt
+  webPath
+  stage { name }
+}

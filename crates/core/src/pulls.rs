@@ -10,6 +10,7 @@ mod following;
 mod merging;
 mod opening;
 mod publish;
+mod repository;
 mod request;
 mod start;
 
@@ -21,126 +22,11 @@ pub use opening::{
     Attempt, Blocked, Failure, FileToCommit, Material, NewCommit, NewRequest, Opening, Said, Stage,
     Words, ask_for_one, prompt_for,
 };
+pub use repository::{Repository, Site};
 pub use request::{FailedCheck, end_of_log, news_message, quoted, request_for, written};
 pub use start::{PullStart, mentioned};
 
-const OPENS_A_PULL_REQUEST: &str = "gh pr create";
-const LONGEST_NAME: usize = 100;
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct Repository {
-    host: String,
-    owner: String,
-    name: String,
-}
-
-fn is_plain(name: &str) -> bool {
-    let allowed = |letter: char| letter.is_ascii_alphanumeric() || "-_.".contains(letter);
-    !name.is_empty()
-        && name.len() <= LONGEST_NAME
-        && name.chars().all(allowed)
-        && !name.starts_with('-')
-        && !name.chars().all(|letter| letter == '.')
-}
-
-fn known_host(host: &str) -> String {
-    let host = host.to_ascii_lowercase();
-    match host.as_str() {
-        "www.github.com" | "ssh.github.com" => "github.com".to_owned(),
-        _ => host,
-    }
-}
-
-impl Repository {
-    pub fn new(host: &str, owner: &str, name: &str) -> Option<Self> {
-        let is_named = is_plain(host) && is_plain(owner) && is_plain(name);
-        is_named.then(|| Self {
-            host: known_host(host),
-            owner: owner.to_owned(),
-            name: name.to_owned(),
-        })
-    }
-
-    pub fn of_remote(url: &str) -> Option<Self> {
-        let (host, path) = match url.split_once("://") {
-            Some(("https" | "http" | "ssh" | "git", rest)) => {
-                let (place, path) = rest.split_once('/')?;
-                let place = place.rsplit('@').next()?;
-                (place.split(':').next()?, path)
-            }
-            Some(_) => return None,
-            None => {
-                let (place, path) = url.split_once(':')?;
-                (place.rsplit('@').next()?, path)
-            }
-        };
-        let path = path.trim_matches('/');
-        let (owner, name) = path.strip_suffix(".git").unwrap_or(path).split_once('/')?;
-        Self::new(host, owner, name)
-    }
-
-    pub fn host(&self) -> &str {
-        &self.host
-    }
-
-    pub fn owner(&self) -> &str {
-        &self.owner
-    }
-
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    fn on_host(self, host: &str) -> Option<Self> {
-        Self::new(host, &self.owner, &self.name)
-    }
-
-    pub fn is_same(&self, other: &Self) -> bool {
-        self.host == other.host
-            && self.owner.eq_ignore_ascii_case(&other.owner)
-            && self.name.eq_ignore_ascii_case(&other.name)
-    }
-
-    pub fn address(&self, number: u64) -> String {
-        format!("https://{self}/pull/{number}")
-    }
-
-    pub fn pull_in(address: &str) -> Option<(Self, u64)> {
-        let path = address.strip_prefix("https://")?.trim_end_matches('/');
-        let mut parts = path.split('/');
-        let repository = Self::new(parts.next()?, parts.next()?, parts.next()?)?;
-        let is_pull = parts.next() == Some("pull");
-        let number = parts.next()?.parse().ok()?;
-        (is_pull && parts.next().is_none()).then_some((repository, number))
-    }
-}
-
-impl fmt::Display for Repository {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}/{}/{}", self.host, self.owner, self.name)
-    }
-}
-
-impl From<Repository> for String {
-    fn from(repository: Repository) -> Self {
-        repository.to_string()
-    }
-}
-
-impl TryFrom<String> for Repository {
-    type Error = String;
-
-    fn try_from(text: String) -> Result<Self, String> {
-        let mut parts = text.split('/');
-        let mut next = || parts.next().unwrap_or_default();
-        let found = Self::new(next(), next(), next());
-        match (found, parts.next()) {
-            (Some(repository), None) => Ok(repository),
-            _ => Err(format!("{text:?} does not name a repository")),
-        }
-    }
-}
+const OPENS_A_PULL_REQUEST: [&str; 2] = ["gh pr create", "glab mr create"];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -190,9 +76,10 @@ impl PullLink {
     }
 
     pub fn label(&self) -> String {
+        let number = self.repository.numbered(self.number);
         match self.says.is_empty() {
-            true => format!("#{}", self.number),
-            false => format!("#{} {}", self.number, self.says),
+            true => number,
+            false => format!("{number} {}", self.says),
         }
     }
 }
@@ -214,7 +101,8 @@ pub fn opened_by_a_command(items: &[Item]) -> Vec<(Repository, u64)> {
         else {
             continue;
         };
-        if !input.contains(OPENS_A_PULL_REQUEST) {
+        let opens_one = |command: &&str| input.contains(*command);
+        if !OPENS_A_PULL_REQUEST.iter().any(opens_one) {
             continue;
         }
         let last = output.lines().map(str::trim).rfind(|line| !line.is_empty());
@@ -321,6 +209,7 @@ pub struct ReviewThread {
 impl ReviewThread {
     pub fn place(&self) -> String {
         match self.line {
+            _ if self.path.is_empty() => "the whole request".to_owned(),
             Some(line) => format!("{}:{line}", self.path),
             None => self.path.clone(),
         }
@@ -455,6 +344,14 @@ impl PullRequest {
         self.repository.address(self.number)
     }
 
+    pub fn site(&self) -> Site {
+        self.repository.site()
+    }
+
+    pub fn numbered(&self) -> String {
+        self.repository.numbered(self.number)
+    }
+
     fn checks_that_count(&self) -> impl Iterator<Item = &Check> {
         let some_are_required = self.checks.iter().any(|check| check.is_required);
         self.checks
@@ -497,7 +394,7 @@ impl PullRequest {
         let is_running = self
             .checks_that_count()
             .any(|check| check.outcome == Outcome::Running);
-        let base = &self.base;
+        let (site, base) = (self.repository.site(), &self.base);
         let (says, tone, next) = if self.state == State::Merged {
             ("Merged".to_owned(), Tone::Good, None)
         } else if self.state == State::Closed {
@@ -506,7 +403,7 @@ impl PullRequest {
             let says = counted(not_pushed, "commit not pushed", "commits not pushed");
             (says, Tone::Notable, Some(Next::Push))
         } else if self.is_queued {
-            ("In the merge queue".to_owned(), Tone::Quiet, None)
+            (format!("In the {}", site.queue()), Tone::Quiet, None)
         } else if self.gate == Gate::Conflicts {
             let says = format!("Conflicts with {base}");
             (says, Tone::Bad, Some(Next::Ask(Step::ResolveConflicts)))
@@ -536,7 +433,7 @@ impl PullRequest {
                     (format!("Behind {base}"), Tone::Quiet, next)
                 }
                 Gate::Blocked => {
-                    let says = "GitHub does not allow merging yet".to_owned();
+                    let says = format!("{} does not allow merging yet", site.name());
                     (says, Tone::Quiet, None)
                 }
                 Gate::Unknown => ("Checking\u{2026}".to_owned(), Tone::Quiet, None),
@@ -571,17 +468,22 @@ impl PullRequest {
 #[serde(rename_all = "snake_case")]
 pub enum Trouble {
     NoRepository,
-    NotInstalled,
-    SignedOut { host: String },
+    NotInstalled(Site),
+    SignedOut { site: Site, host: String },
     Failed(String),
 }
 
 impl fmt::Display for Trouble {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoRepository => f.write_str("This folder has no remote on GitHub."),
-            Self::NotInstalled => f.write_str("The GitHub CLI, gh, was not found."),
-            Self::SignedOut { host } => write!(f, "gh is not signed in to {host}."),
+            Self::NoRepository => f.write_str("This folder has no remote on GitHub or GitLab."),
+            Self::NotInstalled(site) => {
+                let (name, program) = (site.name(), site.program());
+                write!(f, "The {name} CLI, {program}, was not found.")
+            }
+            Self::SignedOut { site, host } => {
+                write!(f, "{} is not signed in to {host}.", site.program())
+            }
             Self::Failed(problem) => f.write_str(problem),
         }
     }
@@ -592,8 +494,10 @@ impl std::error::Error for Trouble {}
 impl Trouble {
     pub fn remedy(&self) -> Option<String> {
         match self {
-            Self::NotInstalled => Some("brew install gh".to_owned()),
-            Self::SignedOut { host } => Some(format!("gh auth login --hostname {host}")),
+            Self::NotInstalled(site) => Some(format!("brew install {}", site.program())),
+            Self::SignedOut { site, host } => {
+                Some(format!("{} auth login --hostname {host}", site.program()))
+            }
             Self::NoRepository | Self::Failed(_) => None,
         }
     }
@@ -897,7 +801,6 @@ pub(crate) mod tests {
             "/srv/git/app.git",
             "file:///srv/git/app.git",
             "git@github.com:app.git",
-            "https://gitlab.com/group/part/app.git",
             "-oProxyCommand=x:acme/app",
             "https://github.com/acme/..",
         ] {

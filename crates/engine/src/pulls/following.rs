@@ -170,11 +170,11 @@ fn begin(
     if request
         .is_some_and(|request| link.is(&request.repository, request.number) && !request.can_push)
     {
-        return Err(
-            "You cannot push to the branch of this pull request, so nothing that the agent \
-                    fixes would get there."
-                .to_owned(),
-        );
+        return Err(format!(
+            "You cannot push to the branch of this {}, so nothing that the agent fixes would get \
+             there.",
+            link.repository.site().request()
+        ));
     }
     let following = following(&link, now_millis());
     office.change(id, Change::Following(Some(following)));

@@ -45,7 +45,7 @@ pub(super) fn create(
     })?;
     let kept = format!("{FETCHED}/{}", start.number);
     let fetched = fetch(&git, start, remote, &kept)
-        .with_context(|| format!("#{} could not be fetched", start.number));
+        .with_context(|| format!("{} could not be fetched", start.numbered()));
     let claimed = fetched.and_then(|fetched| {
         let worktree = claim(&git, &source, start, remote, named, &fetched)?;
         Ok((worktree, fetched.commit))
@@ -170,13 +170,8 @@ fn claim(
 
 fn address_of(remote: &str, repository: &Repository) -> Option<String> {
     let known = Repository::of_remote(remote)?;
-    let known = format!("{}/{}", known.owner(), known.name());
-    let (before, after) = remote.rsplit_once(&known)?;
-    Some(format!(
-        "{before}{}/{}{after}",
-        repository.owner(),
-        repository.name()
-    ))
+    let (before, after) = remote.rsplit_once(&known.path())?;
+    Some(format!("{before}{}{after}", repository.path()))
 }
 
 impl FromRequest {

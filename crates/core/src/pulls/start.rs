@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::{PullLink, PullRequest, Repository, State, Tone};
+use super::{PullLink, PullRequest, Repository, Site, State, Tone};
 
 const AROUND_AN_ADDRESS: &[char] = &['<', '>', '(', ')', '[', ']', '"', '\'', '`', ',', ';', '.'];
 
@@ -24,7 +24,15 @@ impl PullStart {
     }
 
     pub fn head(&self) -> String {
-        format!("refs/pull/{}/head", self.number)
+        let place = match self.repository.site() {
+            Site::GitHub => "pull",
+            Site::GitLab => "merge-requests",
+        };
+        format!("refs/{place}/{}/head", self.number)
+    }
+
+    pub fn numbered(&self) -> String {
+        self.repository.numbered(self.number)
     }
 
     pub fn is_from_a_fork(&self) -> bool {
@@ -46,13 +54,13 @@ impl PullStart {
     pub fn warning(&self) -> Option<String> {
         let from = match &self.from {
             _ if !self.is_from_a_fork() => return None,
-            Some(from) => format!("the fork {}/{}", from.owner(), from.name()),
+            Some(from) => format!("the fork {}", from.path()),
             None => "a fork that is gone".to_owned(),
         };
         Some(format!(
-            "#{} comes from {from}. Its code can run commands here, and so can the settings an \
+            "{} comes from {from}. Its code can run commands here, and so can the settings an \
              agent reads from it.",
-            self.number
+            self.numbered()
         ))
     }
 }
@@ -65,7 +73,7 @@ impl PullRequest {
             State::Closed => Some("closed"),
         };
         if let Some(says) = says {
-            return Err(format!("#{} is {says} already.", self.number));
+            return Err(format!("{} is {says} already.", self.numbered()));
         }
         Ok(PullStart {
             repository: self.repository.clone(),

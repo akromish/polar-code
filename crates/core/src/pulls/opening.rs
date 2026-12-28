@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::{PullReport, Repository, counted};
+use super::{PullReport, Repository, Site, counted};
 use crate::changes::{ChangedFile, How, Shown};
 use crate::chats::Origin;
 use crate::event::{Item, ItemKind};
@@ -41,11 +41,12 @@ pub enum Blocked {
 }
 
 impl Blocked {
-    pub fn why(&self) -> String {
+    fn why(&self, site: Site) -> String {
         match self {
             Self::NoBranch => "No branch is checked out here.".to_owned(),
             Self::SharedBranch(branch) => {
-                format!("{branch} is checked out here, and a pull request needs its own branch.")
+                let request = site.request();
+                format!("{branch} is checked out here, and a {request} needs its own branch.")
             }
             Self::HalfDone => "A merge in this folder is not finished.".to_owned(),
             Self::SharedFolder => "Other chats may have changed files in this folder too.".into(),
@@ -101,6 +102,11 @@ impl Opening {
         !self.repository.is_same(&self.from)
     }
 
+    pub fn why_blocked(&self) -> Option<String> {
+        let blocked = self.blocked.as_ref()?;
+        Some(blocked.why(self.repository.site()))
+    }
+
     pub fn holds(&self) -> String {
         let commits = counted(self.commits, "commit", "commits");
         format!("{commits} on {}", self.branch)
@@ -116,8 +122,8 @@ impl Opening {
     }
 
     pub fn accepts(&self, new: &NewRequest) -> Result<(), String> {
-        if let Some(blocked) = &self.blocked {
-            return Err(blocked.why());
+        if let Some(why) = self.why_blocked() {
+            return Err(why);
         }
         self.fits(new)?;
         let Some(commit) = &new.commit else {
@@ -133,15 +139,17 @@ impl Opening {
     }
 
     pub fn accepts_from_agent(&self, new: &NewRequest) -> Result<(), String> {
+        let site = self.repository.site();
         if let Some(blocked @ (Blocked::NoBranch | Blocked::SharedBranch(_))) = &self.blocked {
-            return Err(format!("{} Make one first.", blocked.why()));
+            return Err(format!("{} Make one first.", blocked.why(site)));
         }
         self.fits(new)?;
         match self.commits {
             0 => Err(format!(
-                "There are no commits that {} does not have. Commit what belongs into the pull \
-                 request first.",
-                self.base
+                "There are no commits that {} does not have. Commit what belongs into the {} \
+                 first.",
+                self.base,
+                site.request()
             )),
             _ => Ok(()),
         }
@@ -213,12 +221,10 @@ impl Failure {
         match (self.was_stopped, self.stage) {
             (true, Stage::Committing) => "Stopped. Nothing was committed.",
             (true, Stage::Pushing) => "Stopped while pushing. The commits are still here.",
-            (true, Stage::Creating) => "Stopped. The branch is on GitHub, without a pull request.",
+            (true, Stage::Creating) => "Stopped. The branch was pushed, but nothing was opened.",
             (false, Stage::Committing) => "The commit failed. Nothing was pushed.",
             (false, Stage::Pushing) => "The push failed. The commits are still here.",
-            (false, Stage::Creating) => {
-                "The branch is on GitHub, but the pull request was not created."
-            }
+            (false, Stage::Creating) => "The branch was pushed, but nothing was opened.",
         }
     }
 
@@ -265,20 +271,19 @@ pub enum Attempt {
 }
 
 pub fn ask_for_one(opening: &Opening) -> Message {
-    let why = match &opening.blocked {
-        Some(blocked) => format!(" {}", blocked.why()),
-        None => String::new(),
-    };
+    let why = opening.why_blocked();
+    let why = why.map_or_else(String::new, |why| format!(" {why}"));
+    let request = opening.repository.site().request();
     Message {
         text: format!(
-            "Open a pull request into {} for the work of this chat.{why}\n\nCommit only what \
+            "Open a {request} into {} for the work of this chat.{why}\n\nCommit only what \
              belongs to this chat's work. If a file has changes that you did not make, leave it \
              out and say so. If the work is not on a branch of its own yet, make one. Follow the \
-             repository's template for pull requests if it has one. Do not merge it.",
+             repository's template for {request}s if it has one. Do not merge it.",
             opening.base
         ),
         origin: Some(Origin::NewPullRequest {
-            about: "Asked for a pull request".to_owned(),
+            about: format!("Asked for a {request}"),
         }),
         ..Message::default()
     }
@@ -422,8 +427,9 @@ pub fn prompt_for(
         model,
         instructions: INSTRUCTIONS.to_owned(),
         text: format!(
-            "{}Write the pull request from {} into {}.",
+            "{}Write the {} from {} into {}.",
             parts.concat(),
+            opening.repository.site().request(),
             opening.branch,
             opening.base
         ),

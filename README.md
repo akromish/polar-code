@@ -55,7 +55,7 @@ crates/
                     the user's other chats
   engine/           runs many chats at once with no window; the app and the host
                     for other machines both sit on it
-  forge/            reads pull requests from GitHub through `gh`
+  forge/            pull requests through GitHub's `gh` and GitLab's `glab`
   remote/           chats on another machine: the host that runs there, the
                     protocol, and the connection over ssh
   terminal/         the terminal beside a chat: the shell and its screen
@@ -578,13 +578,20 @@ and when the app was restarted. Write to the chat or press "Go on" to let it con
 another machine follows its request there, also while your Mac sleeps. In a repository where you
 cannot push yourself, GitHub does not tell who can, so only checks, conflicts and Apps count.
 
-Under each open review comment are "Reply" and "Resolve". Your reply goes to GitHub as you wrote
-it, under your name, when you press "Send reply" (Cmd+Return).
+Merge requests on GitLab work the same way, on gitlab.com and on a GitLab server of your own, and
+the app then says "merge request" and "!42". A few things differ. A merge train takes the place of
+the merge queue. A branch that has to be rebased is only named: the app does not rebase it, so ask
+the agent. "Follow up" hears no bots, because anybody can make one there, but it knows who can push
+also where you cannot.
+
+Under each open review comment are "Reply" and "Resolve". Your reply goes to GitHub or GitLab as
+you wrote it, under your name, when you press "Send reply" (Cmd+Return).
 
 This uses the [GitHub CLI](https://cli.github.com), with the account you are signed in
-to: `brew install gh`, then `gh auth login`. A chat on another machine uses the `gh`
-there. The app finds the request of a chat's own worktree by its branch, and in a shared
-folder only one that the agent opened with `gh pr create`.
+to: `brew install gh`, then `gh auth login`. For GitLab it is the
+[GitLab CLI](https://gitlab.com/gitlab-org/cli): `brew install glab`, then `glab auth login`, with
+`--hostname` for a server of your own. A chat on another machine uses the program there. The app finds the request of a chat's own worktree by its branch, and in a shared
+folder only one that the agent opened with `gh pr create` or `glab mr create`.
 
 When nothing is in the way, "Merge" asks once more, offers the methods the repository
 allows and names what would be left behind: files that are not committed, commits that
@@ -599,7 +606,7 @@ branch, also after a squash merge.
 The agent can open a request for what it has committed, read it, and follow or merge it when you
 ask for that. Such a merge goes through the chat's permission mode, and is refused where the
 button would be, or if the chat has work that is not in the request. Neither the app
-nor its tools for the agent comment on GitHub.
+nor its tools for the agent comment on GitHub or GitLab.
 
 ## Permissions
 

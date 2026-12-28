@@ -1,0 +1,10 @@
+query Find($path: ID!, $branch: String!) {
+  project(fullPath: $path) {
+    mergeRequests(sourceBranches: [$branch], state: opened, first: 50) {
+      nodes {
+        iid
+        sourceProject { fullPath }
+      }
+    }
+  }
+}

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 
-use super::Repository;
+use super::{Repository, Site};
 use crate::git::Git;
 use crate::program::Program;
 use crate::worktree::nul_paths;
@@ -89,12 +89,24 @@ impl Checkout {
         })
     }
 
-    pub fn keep_hosts(&mut self, is_served: impl Fn(&str) -> bool) {
-        self.repositories
-            .retain(|repository| is_served(repository.host()));
-        let known = &self.repositories;
-        self.remotes
-            .retain(|remote| known.iter().any(|known| known.is_same(&remote.repository)));
+    pub fn keep_hosts(&mut self, site_of: impl Fn(&str) -> Option<Site>) {
+        let on_its_site = |repository: Repository| {
+            let site = site_of(repository.host())?;
+            Some(repository.on(site))
+        };
+        let repositories = std::mem::take(&mut self.repositories).into_iter();
+        self.repositories = repositories.filter_map(on_its_site).collect();
+        let remotes = std::mem::take(&mut self.remotes).into_iter();
+        let on_its_site = |remote: Remote| {
+            let mut known = self.repositories.iter();
+            let known = known.find(|known| known.is_same(&remote.repository))?;
+            let repository = known.clone();
+            Some(Remote {
+                repository,
+                ..remote
+            })
+        };
+        self.remotes = remotes.filter_map(on_its_site).collect();
     }
 
     pub fn name_there(&self) -> Option<&str> {
@@ -187,6 +199,17 @@ mod tests {
         assert_eq!(checkout.repositories, std::slice::from_ref(&origin));
         assert!(checkout.has(&origin));
         assert_eq!(checkout.branch.as_deref(), Some("polar/cache"));
+
+        let mut elsewhere = checkout.clone();
+        let own = Repository::new("git.acme.dev", "acme", "app").unwrap();
+        elsewhere.repositories.push(own.clone());
+        elsewhere.remotes[1].repository = own.clone();
+        elsewhere.keep_hosts(|host| (host == "git.acme.dev").then_some(Site::GitLab));
+        assert_eq!(elsewhere.repositories, [own.on(Site::GitLab)]);
+        let [remote] = &elsewhere.remotes[..] else {
+            panic!("{:?}", elsewhere.remotes);
+        };
+        assert_eq!(remote.repository.site(), Site::GitLab);
 
         let only_here = |commit: &str| checkout.not_pushed("polar/cache", commit);
         assert_eq!(only_here(&first), 0);

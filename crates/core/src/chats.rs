@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::event::{Attachment, Item, ItemKind};
 use crate::handoff::{excerpt, tool_call};
 use crate::paths;
+use crate::pulls::Site;
 use crate::search::Query;
 use crate::thread::{Section, ThreadId, ThreadMeta, Unseen, age_label, title_from};
 
@@ -39,6 +40,8 @@ pub enum Origin {
         chats: Vec<ChatRef>,
     },
     PullRequest {
+        #[serde(default, skip_serializing_if = "Site::is_github")]
+        site: Site,
         number: u64,
         about: String,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -87,7 +90,9 @@ pub(crate) fn sender(origin: Option<&Origin>) -> String {
         None => "user".to_owned(),
         Some(Origin::Chat { chat }) => format!("agent of the chat {chat}"),
         Some(Origin::Reports { .. }) => "reports of other chats".to_owned(),
-        Some(Origin::PullRequest { number, .. }) => format!("news of pull request #{number}"),
+        Some(Origin::PullRequest { site, number, .. }) => {
+            format!("news of {} {}", site.request(), site.numbered(*number))
+        }
         Some(Origin::NewPullRequest { .. }) => "request about a new pull request".to_owned(),
     }
 }

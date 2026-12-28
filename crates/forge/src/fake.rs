@@ -2,7 +2,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use polar_core::pulls::{
-    Comment, Gate, Merging, Method, NewRequest, PullChange, Review, State, Trouble,
+    Comment, Gate, Merging, Method, NewRequest, PullChange, Review, Site, State, Trouble,
 };
 use polar_core::{PullRequest, Repository};
 
@@ -30,6 +30,7 @@ struct Inner {
 
 impl FakeForge {
     pub const HOST: &str = "github.com";
+    pub const GITLAB: &str = "gitlab.com";
     pub const YOU: &str = "you";
 
     pub fn request() -> PullRequest {
@@ -63,6 +64,21 @@ impl FakeForge {
             threads: Vec::new(),
             remarks: Vec::new(),
             commits: Vec::new(),
+        }
+    }
+
+    pub fn merge_request() -> PullRequest {
+        let shop = Repository::new(Self::GITLAB, "acme/web", "shop");
+        let request = Self::request();
+        PullRequest {
+            id: "gid://gitlab/MergeRequest/42".into(),
+            repository: shop.clone().expect("a plain name"),
+            from: shop,
+            merging: Merging {
+                can_update_branch: false,
+                ..request.merging.clone()
+            },
+            ..request
         }
     }
 
@@ -122,8 +138,12 @@ impl FakeForge {
 }
 
 impl Forge for FakeForge {
-    fn serves(&self, host: &str) -> bool {
-        host == Self::HOST
+    fn serves(&self, host: &str) -> Option<Site> {
+        match host {
+            Self::HOST => Some(Site::GitHub),
+            Self::GITLAB => Some(Site::GitLab),
+            _ => None,
+        }
     }
 
     fn find(&self, repository: &Repository, branch: &str) -> Result<Vec<Found>, Trouble> {

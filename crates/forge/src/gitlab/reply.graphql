@@ -1,0 +1,5 @@
+mutation Reply($input: CreateNoteInput!) {
+  changed: createNote(input: $input) {
+    errors
+  }
+}

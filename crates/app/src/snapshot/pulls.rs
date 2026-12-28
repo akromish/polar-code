@@ -2,7 +2,7 @@ use std::path::Path;
 
 use polar_core::pulls::{
     Check, Comment, Commit, Follow, Gate, Method, Next, Outcome, Paused, PullChange, Remark,
-    Review, ReviewThread, Step, Trouble,
+    Review, ReviewThread, Site, Step, Trouble,
 };
 use polar_core::{PullReport, PullRequest};
 use polar_forge::FakeForge;
@@ -243,8 +243,10 @@ fn what_keeps_a_pull_request_from_being_read_is_said_with_what_to_do() {
     let folder = work.path().join("app");
     checkout(&folder);
     let forge = Arc::new(FakeForge::default());
-    let host = FakeForge::HOST.to_owned();
-    forge.fail_with(Some(Trouble::SignedOut { host }));
+    forge.fail_with(Some(Trouble::SignedOut {
+        site: Site::GitHub,
+        host: FakeForge::HOST.to_owned(),
+    }));
     let mut app = open_workspace_changed(
         vec![Arc::new(Crew::default())],
         SIZE,
@@ -304,6 +306,9 @@ fn with_open_ends() -> PullRequest {
 
 fn open_request(forge: &Arc<FakeForge>, folder: &Path, request: &PullRequest) -> Harnessed {
     checkout(folder);
+    let repository = &request.repository;
+    let remote = format!("git@{}:{}.git", repository.host(), repository.path());
+    git(folder, &["remote", "set-url", "origin", &remote]);
     forge.put(request.clone());
     let mut app = open_workspace_changed(
         vec![Arc::new(Crew::default())],
@@ -396,6 +401,47 @@ fn a_pull_request_is_merged_after_a_question_and_its_chat_is_completed() {
         app.cx.run_until_parked();
         thread::sleep(Duration::from_millis(2));
     }
+}
+
+#[test]
+fn a_merge_request_on_gitlab_is_shown_and_merged_in_gitlabs_words() {
+    let work = tempfile::tempdir().unwrap();
+    let forge = Arc::new(FakeForge::default());
+    let on_gitlab = FakeForge::merge_request();
+    let mut request = PullRequest {
+        id: on_gitlab.id,
+        repository: on_gitlab.repository,
+        from: on_gitlab.from,
+        merging: on_gitlab.merging,
+        ..with_open_ends()
+    };
+    request.threads.push(ReviewThread {
+        id: "thread-2".into(),
+        path: String::new(),
+        line: None,
+        comments: vec![comment(
+            "kim",
+            "Please say in the text how long tiles live.",
+        )],
+        ..request.threads[0].clone()
+    });
+    let mut app = open_request(&forge, &work.path().join("app"), &request);
+    let view = pull_of(&mut app);
+    app.wait_until("the request is read", |cx| {
+        says(cx, &view, "2 open comments")
+    });
+    assert_eq!(status_of(&mut app), "!42 2 open comments");
+    save_both(&mut app, "merge-request");
+
+    request.threads.clear();
+    request.gate = Gate::Blocked;
+    forge.put(request);
+    app.cx
+        .update(|cx| view.update(cx, |view, cx| view.look(true, cx)));
+    app.wait_until("something else is in the way", |cx| {
+        says(cx, &view, "GitLab does not allow merging yet")
+    });
+    app.save_snapshot("merge-request-blocked.png", SIZE);
 }
 
 #[test]

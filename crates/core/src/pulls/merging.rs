@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::{Gate, Next, PullReport, PullRequest, ReviewThread, State, counted};
+use super::{Gate, Next, PullReport, PullRequest, ReviewThread, Site, State, counted};
 
 const SHORT_COMMIT: usize = 7;
 
@@ -10,16 +10,18 @@ pub enum Method {
     Merge,
     Squash,
     Rebase,
+    FastForward,
 }
 
 impl Method {
-    pub const ALL: [Self; 3] = [Self::Merge, Self::Squash, Self::Rebase];
+    pub const ALL: [Self; 4] = [Self::Merge, Self::Squash, Self::Rebase, Self::FastForward];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Merge => "Merge commit",
             Self::Squash => "Squash",
             Self::Rebase => "Rebase",
+            Self::FastForward => "Fast-forward",
         }
     }
 
@@ -28,6 +30,7 @@ impl Method {
             Self::Merge => "merge",
             Self::Squash => "squash",
             Self::Rebase => "rebase",
+            Self::FastForward => "fast-forward",
         }
     }
 
@@ -132,18 +135,21 @@ impl ReviewThread {
         last.is_some_and(|last| last.text.trim() == text.trim())
     }
 
-    fn allows(&self, change: &PullChange) -> Result<(), &'static str> {
+    fn allows(&self, change: &PullChange, site: Site) -> Result<(), String> {
+        let site = site.name();
         match change {
-            PullChange::Reply { text, .. } if text.trim().is_empty() => Err("The reply is empty."),
-            PullChange::Reply { text, .. } if self.ends_with(text) => {
-                Err("Nothing was sent, because the thread already ends with these words.")
+            PullChange::Reply { text, .. } if text.trim().is_empty() => {
+                Err("The reply is empty.".to_owned())
             }
-            PullChange::Reply { .. } if !self.can_reply => {
-                Err("Nothing was sent, because GitHub does not let you reply here.")
-            }
-            PullChange::Resolve { .. } if !self.can_resolve => {
-                Err("Nothing was changed, because GitHub does not let you resolve this.")
-            }
+            PullChange::Reply { text, .. } if self.ends_with(text) => Err(
+                "Nothing was sent, because the thread already ends with these words.".to_owned(),
+            ),
+            PullChange::Reply { .. } if !self.can_reply => Err(format!(
+                "Nothing was sent, because {site} does not let you reply here."
+            )),
+            PullChange::Resolve { .. } if !self.can_resolve => Err(format!(
+                "Nothing was changed, because {site} does not let you resolve this."
+            )),
             _ => Ok(()),
         }
     }
@@ -230,16 +236,17 @@ impl PullReport {
             .request
             .as_ref()
             .filter(|request| request.can_be_merged())?;
-        let (number, base, commit) = (request.number, &request.base, request.short_commit());
+        let (number, base, commit) = (request.numbered(), &request.base, request.short_commit());
+        let (site, queue) = (request.site().name(), request.site().queue());
         let (question, consequence, methods) = match request.merging.has_queue {
             true => (
-                format!("Put #{number} in the merge queue?"),
-                format!("GitHub merges commit {commit} into {base} when its turn comes."),
+                format!("Put {number} in the {queue}?"),
+                format!("{site} merges commit {commit} into {base} when its turn comes."),
                 Vec::new(),
             ),
             false => (
-                format!("Merge #{number} into {base}?"),
-                format!("GitHub merges it at commit {commit}. This cannot be undone here."),
+                format!("Merge {number} into {base}?"),
+                format!("{site} merges it at commit {commit}. This cannot be undone here."),
                 request.merging.methods.clone(),
             ),
         };
@@ -262,7 +269,7 @@ impl PullReport {
             let thread = request.thread(thread);
             thread
                 .ok_or("Nothing was sent, because this thread is no longer open.")?
-                .allows(change)?;
+                .allows(change, request.site())?;
             return Ok(request);
         }
         let says = self.says().unwrap_or_default();
@@ -300,8 +307,9 @@ impl PullReport {
         match is_possible {
             true => Ok(request),
             false => Err(format!(
-                "Nothing was changed, because that is not possible right now. The pull request \
-                 says \"{says}\"."
+                "Nothing was changed, because that is not possible right now. The {} says \
+                 \"{says}\".",
+                request.site().request()
             )),
         }
     }
@@ -402,7 +410,7 @@ mod tests {
         let refused = moved.allows(&merge(Method::Squash)).unwrap_err();
         assert!(refused.contains(&"b".repeat(40)), "{refused}");
         let mut unread = report(|_| {});
-        unread.trouble = Some(Trouble::NotInstalled);
+        unread.trouble = Some(Trouble::NotInstalled(Site::GitHub));
         assert!(unread.allows(&merge(Method::Squash)).is_err());
         assert!(
             PullReport::default()

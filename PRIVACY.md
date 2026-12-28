@@ -108,6 +108,11 @@ receives under its own policy.
   them, "Follow up" does so by itself for as long as it is on, and the agent can read them with a tool of the app, so they reach the agent's model
   provider. See
   [GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
+- **GitLab**, or a GitLab server of your own, in the same way and for the same reasons, about the
+  merge requests of your chats, if a chat's repository is there and you have its `glab` program.
+  Whether somebody who commented can push is asked of the list of the project's members. The app
+  tells `glab` not to look for updates and not to send GitLab its usage data when the app runs it. See
+  [GitLab's privacy statement](https://about.gitlab.com/privacy/).
 - **OpenRouter**, when the app starts and about once a day while it runs, for its public
   list of models, which has the coding scores shown in the model menu. The request is
   the same for everyone: it does not say which models or agents you use. The list is

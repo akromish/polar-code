@@ -325,8 +325,8 @@ fn complete(original: &Path, worktree: &Worktree, cancel: &Cancel) -> Result<Vec
     if worktree.is_from_a_fork() {
         if original.join(INCLUDE_FILE).is_file() {
             problems.push(format!(
-                "The files in {INCLUDE_FILE} were not copied, because this pull request comes \
-                 from a fork."
+                "The files in {INCLUDE_FILE} were not copied, because the request comes from a \
+                 fork."
             ));
         }
         return Ok(problems);

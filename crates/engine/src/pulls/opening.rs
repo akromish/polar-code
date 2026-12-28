@@ -87,7 +87,7 @@ fn open_one(forge: &dyn Forge, opening: &Opening) -> Result<Option<u64>, Trouble
 }
 
 impl Errand {
-    fn checkout_on_github(&self) -> Result<Checkout, String> {
+    fn checkout_on_a_site(&self) -> Result<Checkout, String> {
         let checkout = self
             .checkout()
             .ok_or("The chat's folder is not there, or is not in a git repository.")?;
@@ -106,7 +106,7 @@ impl Errand {
 
 impl Worker {
     fn run(self, task: Task) -> Result<(Looked, bool), Refused> {
-        let checkout = self.errand.checkout_on_github()?;
+        let checkout = self.errand.checkout_on_a_site()?;
         let (new, opening) = match task {
             Task::Push => {
                 let link = pulls::shown(&self.errand.links);
@@ -378,15 +378,16 @@ pub(super) fn open_for_agent(
 
 fn what_was_opened(report: &PullReport, was_there: bool) -> String {
     let Some(request) = &report.request else {
-        return "It is open, but it could not be read back from GitHub yet.".to_owned();
+        return "It is open, but it could not be read back yet.".to_owned();
     };
-    let (number, address, base) = (request.number, request.address(), &request.base);
+    let (number, address, base) = (request.numbered(), request.address(), &request.base);
     let mut told = match was_there {
         true => format!(
-            "This branch already has a pull request, #{number} into {base}: {address}. The \
-             branch was pushed. Its title and text were left as they are."
+            "This branch already has a {}, {number} into {base}: {address}. The branch was \
+             pushed. Its title and text were left as they are.",
+            request.site().request()
         ),
-        false => format!("Opened #{number} into {base}: {address}"),
+        false => format!("Opened {number} into {base}: {address}"),
     };
     for warning in report.warnings() {
         told.push(' ');

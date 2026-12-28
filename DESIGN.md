@@ -1113,7 +1113,7 @@ Where the branch could become a pull request, a line over a hairline at the bott
 pull request" at its right. Where the app cannot do it, it says why, "main is checked out here,
 and a pull request needs its own branch.", and the button is "Ask for a pull request", which
 gives way to "The agent was asked" until the chat is at rest. There is no line while the branch
-has an open request, or without a repository on GitHub.
+has an open request, or without a repository on GitHub or GitLab.
 
 **New pull request** (`pull_form.rs`). The form that "Create pull request" opens in place of the
 list. Its 40 px toolbar has "New pull request" in Medium and "Back to changes" in `muted`, which
@@ -1137,6 +1137,11 @@ in `muted` over it:
 
 The form opens at once. A model's words fill the fields that are still empty when they come.
 Afterwards the Pull request tab opens in its place.
+
+**Words of GitLab.** Once the repository is known to be on GitLab, the app says "merge request",
+"!42", "merge train" and "GitLab" wherever this guide has "pull request", "#42", "merge queue" and
+"GitHub". The words come from `core`'s `Site`, never from the view. Where no repository is known,
+as in the empty panel, on the tab without a request and in Settings, it stays "pull request".
 
 What went wrong stands over the button: in `danger` how far it came, "The commit failed. Nothing
 was pushed.", then what was printed in a mono card at most 240 high, then "Fix with the agent",
@@ -1228,7 +1233,7 @@ Under it, 16 in from the edges and all in 13 px but for the first line:
   `surface` card with the end of its log, 12 px `muted` mono, at most 240 high. All
   others are one line, "14 passed, 2 skipped", which opens to the list.
 - **Comments.** Each open thread is a `surface` card: its file and line in 12 px mono
-  `accent`, which opens the file, "outdated" if the code has changed since, and "Add to chat";
+  `accent`, which opens the file, or "On the whole request" if it is about no line, "outdated" if the code has changed since, and "Add to chat";
   then under a hairline what was said, each with its author in Medium and its age. At its lower
   right stand "Reply" and "Resolve", each only where GitHub allows it. "Reply" opens a field
   there with "Cancel" and, once something is written, "Send reply" (Cmd+Return). While one of them

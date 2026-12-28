@@ -20,9 +20,10 @@ impl PullView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let site = self.site().name();
         let field = cx.new(|cx| {
-            TextInput::document("Seen by everybody on GitHub", REPLY_ROWS, window, cx)
-                .named("Reply")
+            let seen = format!("Seen by everybody on {site}");
+            TextInput::document(seen, REPLY_ROWS, window, cx).named("Reply")
         });
         field.update(cx, |field, cx| field.focus(window, cx));
         let about = thread.to_owned();
@@ -105,7 +106,7 @@ impl PullView {
             .changing
             .as_ref()
             .filter(|change| change.thread() == Some(&thread.id))
-            .map(under_way);
+            .map(|change| under_way(change, self.site()));
         let is_free = self.changing.is_none();
         let answer = |id: &'static str, label: &'static str| button((id, index), label);
         let about = thread.id.clone();

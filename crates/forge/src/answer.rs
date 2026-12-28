@@ -54,17 +54,17 @@ struct RateLimit {
 }
 
 #[derive(Deserialize)]
-struct Nodes<T> {
+pub struct Nodes<T> {
     nodes: Option<Vec<Option<T>>>,
 }
 
 impl<T> Nodes<T> {
-    fn all(self) -> impl Iterator<Item = T> {
+    pub fn all(self) -> impl Iterator<Item = T> {
         self.nodes.into_iter().flatten().flatten()
     }
 }
 
-fn all<T>(nodes: Option<Nodes<T>>) -> impl Iterator<Item = T> {
+pub fn all<T>(nodes: Option<Nodes<T>>) -> impl Iterator<Item = T> {
     nodes.into_iter().flat_map(Nodes::all)
 }
 
@@ -194,9 +194,15 @@ struct Contexts {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct PageInfo {
+pub struct PageInfo {
     has_next_page: bool,
     end_cursor: Option<String>,
+}
+
+impl PageInfo {
+    pub fn next(self) -> Option<String> {
+        self.end_cursor.filter(|_| self.has_next_page)
+    }
 }
 
 #[derive(Deserialize)]
@@ -280,7 +286,7 @@ struct Submitted {
     is_minimized: bool,
 }
 
-fn millis(time: &str) -> Option<u64> {
+pub fn millis(time: &str) -> Option<u64> {
     let time: jiff::Timestamp = time.parse().ok()?;
     time.as_millisecond().try_into().ok()
 }
@@ -389,7 +395,7 @@ pub struct Checks {
 impl From<Rollup> for Checks {
     fn from(rollup: Rollup) -> Self {
         let Contexts { page_info, nodes } = rollup.contexts;
-        let next = page_info.end_cursor.filter(|_| page_info.has_next_page);
+        let next = page_info.next();
         let nodes = nodes.into_iter().flatten().flatten();
         Self {
             checks: nodes.map(Check::from).collect(),
@@ -435,6 +441,7 @@ fn allowed_methods(found: &ToMerge) -> Vec<Method> {
         Method::Merge => found.merge_commit_allowed,
         Method::Squash => found.squash_merge_allowed,
         Method::Rebase => found.rebase_merge_allowed,
+        Method::FastForward => false,
     };
     let usual = found.viewer_default_merge_method.as_deref();
     let mut methods: Vec<Method> = Method::ALL.into_iter().filter(is_allowed).collect();
@@ -444,7 +451,7 @@ fn allowed_methods(found: &ToMerge) -> Vec<Method> {
 
 fn on_github(method: Method) -> &'static str {
     match method {
-        Method::Merge => "MERGE",
+        Method::Merge | Method::FastForward => "MERGE",
         Method::Squash => "SQUASH",
         Method::Rebase => "REBASE",
     }

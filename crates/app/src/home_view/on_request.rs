@@ -122,28 +122,26 @@ impl HomeView {
 
     pub(super) fn place_of_request(&self) -> Option<SharedString> {
         if let Some(asking) = &self.asking {
-            return Some(format!("Reading #{}\u{2026}", asking.named.1).into());
+            let (repository, number) = &asking.named;
+            return Some(format!("Reading {}\u{2026}", repository.numbered(*number)).into());
         }
         let start = self.site.draft.starts_on()?;
-        let PullStart {
-            number,
-            title,
-            author,
-            ..
-        } = start;
-        Some(format!("New worktree from #{number} {title} by {author}").into())
+        let PullStart { title, author, .. } = start;
+        let number = start.numbered();
+        Some(format!("New worktree from {number} {title} by {author}").into())
     }
 
     pub(super) fn render_request(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let (_, number) = self.offered_request()?;
+        let (repository, number) = self.offered_request()?;
+        let (request, number) = (repository.site().request(), repository.numbered(*number));
         let is_on = self.asking.is_some() || self.site.draft.starts_on().is_some();
         let hint = match is_on {
-            true => "Start without the pull request\u{2019}s commits",
-            false => "Start in a new worktree with the pull request\u{2019}s commits",
+            true => format!("Start without the {request}\u{2019}s commits"),
+            false => format!("Start in a new worktree with the {request}\u{2019}s commits"),
         };
         Some(
             div().px_1().child(
-                switch("start-on-request", format!("Start on #{number}"), is_on)
+                switch("start-on-request", format!("Start on {number}"), is_on)
                     .hint(hint)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_request(cx))),
             ),

@@ -1,19 +1,14 @@
-use std::collections::HashMap;
-use std::env;
 use std::path::PathBuf;
-use std::process::Command;
-use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant};
 
-use polar_core::program::{Finished, Program};
-use polar_core::pulls::{NewRequest, PullChange, Trouble};
+use polar_core::program::Finished;
+use polar_core::pulls::{NewRequest, PullChange, Site, Trouble};
 use polar_core::{PullRequest, Repository};
 use serde_json::{Value, json};
 
 use crate::answer::{self, Checks};
+use crate::cli::Cli;
 use crate::{Forge, Found, Read};
 
-const PATIENCE: Duration = Duration::from_secs(30);
 const GITHUB: &str = "github.com";
 const GITHUB_ENTERPRISE_CLOUD: &str = ".ghe.com";
 const SIGNED_OUT: i32 = 4;
@@ -21,26 +16,19 @@ const BAD_CREDENTIALS: &str = "(HTTP 401)";
 const NOT_FOUND: &str = "(HTTP 404)";
 const FORBIDDEN: &str = "(HTTP 403)";
 const TOO_MANY_QUESTIONS: &str = "rate limit";
-const PERMISSION_HOLDS_FOR: Duration = Duration::from_secs(60 * 60);
 const MOST_PAGES_OF_CHECKS: usize = 10;
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct GitHub {
-    program: Option<PathBuf>,
-    signed_in: Mutex<HashMap<String, bool>>,
-    can_push: Mutex<HashMap<(String, String), (bool, Instant)>>,
+    gh: Cli,
 }
 
-fn installed() -> Option<PathBuf> {
-    let on_path = env::var_os("PATH");
-    let on_path = on_path.iter().flat_map(env::split_paths);
-    let usual = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from);
-    let own = dirs::home_dir().map(|home| home.join(".local/bin"));
-    on_path
-        .chain(own)
-        .chain(usual)
-        .map(|folder| folder.join("gh"))
-        .find(|program| program.is_file())
+impl Default for GitHub {
+    fn default() -> Self {
+        Self {
+            gh: Cli::new(Site::GitHub, None),
+        }
+    }
 }
 
 fn is_no(said: &str) -> bool {
@@ -51,41 +39,13 @@ fn is_no(said: &str) -> bool {
 impl GitHub {
     pub fn at(program: PathBuf) -> Self {
         Self {
-            program: Some(program),
-            ..Self::default()
+            gh: Cli::new(Site::GitHub, Some(program)),
         }
-    }
-
-    fn command(&self, args: &[&str]) -> Result<Command, Trouble> {
-        let program = self.program.clone().or_else(installed);
-        let mut command = Command::new(program.ok_or(Trouble::NotInstalled)?);
-        command
-            .args(args)
-            .env("GH_PROMPT_DISABLED", "1")
-            .env("GH_NO_UPDATE_NOTIFIER", "1")
-            .env("NO_COLOR", "1")
-            .env_remove("GH_DEBUG");
-        Ok(command)
-    }
-
-    fn is_signed_in(&self, host: &str) -> bool {
-        let Ok(command) = self.command(&["auth", "status", "--hostname", host]) else {
-            return false;
-        };
-        let done = Program::new("gh", command).within(PATIENCE).run();
-        done.is_ok_and(|done| done.status.success())
     }
 
     fn ask(&self, host: &str, args: &[&str], input: Option<&Value>) -> Result<Vec<u8>, Trouble> {
-        let mut command = self.command(&["api", "--hostname", host])?;
-        command.args(args);
-        let mut gh = Program::new("gh", command).within(PATIENCE);
-        if let Some(input) = input {
-            gh = gh.reading(input.to_string().into_bytes());
-        }
-        let done = gh
-            .run()
-            .map_err(|error| Trouble::Failed(format!("{error:#}")))?;
+        let args = [&["api", "--hostname", host], args].concat();
+        let done = self.gh.run(&args, input)?;
         self.checked(host, done, input.is_some())
     }
 
@@ -95,8 +55,7 @@ impl GitHub {
         }
         let said = done.said();
         if done.status.code() == Some(SIGNED_OUT) || said.contains(BAD_CREDENTIALS) {
-            let host = host.to_owned();
-            return Err(Trouble::SignedOut { host });
+            return Err(self.gh.signed_out(host));
         }
         match is_query && done.output.starts_with(b"{") {
             true => Ok(done.output),
@@ -135,22 +94,9 @@ impl GitHub {
 }
 
 impl Forge for GitHub {
-    fn serves(&self, host: &str) -> bool {
-        if host == GITHUB || host.ends_with(GITHUB_ENTERPRISE_CLOUD) {
-            return true;
-        }
-        let known = |known: &HashMap<String, bool>| known.get(host).copied();
-        let signed_in = || {
-            self.signed_in
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-        };
-        if let Some(is_signed_in) = known(&signed_in()) {
-            return is_signed_in;
-        }
-        let is_signed_in = self.is_signed_in(host);
-        signed_in().insert(host.to_owned(), is_signed_in);
-        is_signed_in
+    fn serves(&self, host: &str) -> Option<Site> {
+        let is_known = host == GITHUB || host.ends_with(GITHUB_ENTERPRISE_CLOUD);
+        (is_known || self.gh.knows(host)).then_some(Site::GitHub)
     }
 
     fn find(&self, repository: &Repository, branch: &str) -> Result<Vec<Found>, Trouble> {
@@ -187,22 +133,15 @@ impl Forge for GitHub {
         if login.is_empty() || !login.chars().all(is_plain) {
             return Ok(false);
         }
-        let known = || self.can_push.lock().unwrap_or_else(PoisonError::into_inner);
-        let key = (repository.to_string(), login.to_owned());
-        if let Some((can_push, asked)) = known().get(&key)
-            && asked.elapsed() < PERMISSION_HOLDS_FOR
-        {
-            return Ok(*can_push);
-        }
-        let (owner, name) = (repository.owner(), repository.name());
-        let path = format!("repos/{owner}/{name}/collaborators/{login}/permission");
-        let can_push = match self.ask(repository.host(), &[&path], None) {
-            Ok(text) => answer::may_push(&text)?,
-            Err(Trouble::Failed(said)) if is_no(&said) => false,
-            Err(trouble) => return Err(trouble),
-        };
-        known().insert(key, (can_push, Instant::now()));
-        Ok(can_push)
+        self.gh.can_push(repository, login, || {
+            let (owner, name) = (repository.owner(), repository.name());
+            let path = format!("repos/{owner}/{name}/collaborators/{login}/permission");
+            match self.ask(repository.host(), &[&path], None) {
+                Ok(text) => answer::may_push(&text),
+                Err(Trouble::Failed(said)) if is_no(&said) => Ok(false),
+                Err(trouble) => Err(trouble),
+            }
+        })
     }
 
     fn create(&self, new: &NewRequest, from: &Repository) -> Result<u64, Trouble> {

@@ -2,7 +2,7 @@ use std::os::unix::fs::PermissionsExt;
 
 use super::*;
 
-const NOT_COPIED: &str = "were not copied, because this pull request comes from a fork";
+const NOT_COPIED: &str = "were not copied, because the request comes from a fork";
 
 struct Hub {
     desk: Desk,
@@ -57,7 +57,8 @@ impl Hub {
             false => "acme",
         };
         let there = format!("HEAD:refs/heads/{}", start.branch);
-        let place = format!("git@github.com:{owner}/app.git");
+        let host = start.repository.host();
+        let place = format!("git@{host}:{owner}/app.git");
         git(&app, &["push", "-q", &place, &there]);
         let request = format!("HEAD:{}", start.head());
         git(&app, &["push", "-q", "origin", &request]);
@@ -240,4 +241,30 @@ fn a_request_that_cannot_be_fetched_leaves_nothing_behind() {
         error.to_string(),
         "app has no remote for github.com/acme/app"
     );
+}
+
+#[test]
+fn a_merge_request_is_fetched_from_where_gitlab_keeps_it() {
+    let hub = Hub::new();
+    let app = hub.app();
+    let bare = hub.desk.root.join("hub/acme/web/app.git");
+    fs::create_dir_all(&bare).unwrap();
+    git(&bare, &["init", "-q", "--bare", "-b", "main"]);
+    let origin = "git@gitlab.com:acme/web/app.git";
+    git(&app, &["remote", "set-url", "origin", origin]);
+    let start = PullStart {
+        repository: Repository::new("gitlab.com", "acme/web", "app").unwrap(),
+        from: Repository::new("gitlab.com", "sam", "app"),
+        ..start()
+    };
+    assert_eq!(start.head(), "refs/merge-requests/42/head");
+    let commit_there = hub.propose(&start, &[("cache.rs", "")]);
+    git(&app, &["push", "-q", "origin", "main"]);
+
+    let made = hub.create(&start);
+    assert_eq!(head(&made.worktree.path).1, commit_there);
+    commit(&made.worktree.path, &[("more.rs", "")]);
+    pushed(&made.worktree.path);
+    let theirs = hub.head_of("sam", "cache");
+    assert_eq!(theirs, head(&made.worktree.path).1);
 }

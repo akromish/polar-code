@@ -33,7 +33,8 @@
   playing a word's recording. No GPUI.
 - `crates/releases`: asks each harness's release feed for its newest version. The
   only part of updating that uses the network itself. No GPUI.
-- `crates/forge`: reads pull requests from GitHub with the user's own `gh`. It knows
+- `crates/forge`: reads pull requests from GitHub with the user's own `gh`, and merge
+  requests from GitLab with `glab`. It knows
   nothing about chats. No GPUI, and nothing that uses the network itself.
 - `crates/scores`: asks OpenRouter's public model list for how well each model does
   as a coding agent. No GPUI.
@@ -1386,7 +1387,7 @@ question and the copying. `carry/tests.rs` tests it on real git.
 
 ## Pull requests
 
-`docs/pull-requests.md` is the plan; its first four steps are built. `core`'s `pulls`
+`docs/pull-requests.md` is the plan; all of it is built. `core`'s `pulls`
 module holds the rules, `crates/forge` asks GitHub, `engine`'s `pulls.rs` decides when to
 look and carries a step out, and `pull_view.rs` draws the tab.
 `engine/tests/pulls.rs` and `snapshot/pulls.rs` test them.
@@ -1451,6 +1452,33 @@ look and carries a step out, and `pull_view.rs` draws the tab.
 - `POLAR_CODE_PULL_REQUEST=<address> cargo test -p polar-forge -- --ignored live` reads one
   real request with the user's `gh`. It changes nothing.
 
+### GitLab
+
+`core`'s `pulls/repository.rs` holds `Site` and `Repository`, and `crates/forge`'s `gitlab.rs` asks
+through `glab`. `Forges` sends each question to the site of its repository, and `cli.rs` is what both
+share. `forge/tests/gitlab.rs` tests it.
+
+- What the user reads says "merge request" and "!42" there. Take the words from `Site`, through
+  `PullRequest::site` and `numbered`, and never write "GitHub", "#" or "pull request" into a text about a
+  request that is known.
+- A host that nobody is signed in to is asked about again after ten minutes (`Cli::knows`).
+- The host's name only suggests the site (`Site::guess`). `Forge::serves` decides it, and
+  `Checkout::keep_hosts` writes it into every repository of the checkout. It is saved only where it is not
+  what the name suggests, as `gitlab:git.acme.dev/web/shop`.
+- `Repository::owner` may be several groups, `acme/web`. Compare with `is_same` and take paths from `path`.
+- `glab` without a sign-in asks as nobody, and a private project then looks like one that is not there.
+  `or_unseen` asks `glab auth status` before it says which of the two it is.
+- A mutation's `errors` stand in a good answer, so `answer::changed` has to read them.
+- GitLab merges in the background after it has answered. `wait_for_the_merge` looks until that is over, or
+  the second reading would still find the request open.
+- GitLab looks at an `UNCHECKED` request only when REST is asked for it (`have_it_checked`).
+- `can_update_branch` is always false: a rebase on GitLab rewrites the commits this checkout has.
+- `is_by_an_app` is always false: anybody can make a bot there. `can_push` asks the project's members.
+- `without_commands` takes the effect from lines such as `/merge` in all that the app sends. Text from a model
+  must not get around the merge tool that way.
+- The fixtures are made up from GitLab's published schema. `POLAR_CODE_PULL_REQUEST` and the `live` test read a
+  merge request too.
+
 ### Following one up
 
 `core`'s `pulls/following.rs` holds the rules, with no clock and no process; `engine`'s
@@ -1497,7 +1525,7 @@ wrong. `publish/tests.rs`, `engine/tests/pulls/opening.rs` and `snapshot/opening
   the user's index as it was, also after a failure. Hooks run, and nothing goes around one.
 - It pushes only the branch that is checked out, under its own name, and never by force. "Push"
   refuses if another branch than the request's is checked out.
-- The request goes to the remote that `gh repo set-default` names, else to `upstream`, else to
+- The request goes to the remote that `gh repo set-default` names or `glab` was told to use, else to `upstream`, else to
   where the branch is pushed. The form names it if it is another repository than the branch's.
 - Everything is looked at again before the first step, and refused if it is no longer what the form
   showed. `Forge::find` is asked before anything is committed, so a missing sign-in costs
@@ -1531,7 +1559,7 @@ draws the switch. `worktree/on_request/tests.rs`, `engine/tests/pulls/starting.r
   only if the link's repository is a remote of the picked repo (`Source::has`). Nothing is asked of
   GitHub before it is switched on, and taking the link out of the message switches it off.
 - `starts_on` in a new chat's `meta.json` says which request its worktree is still to be made from. git
-  alone fetches it, from `refs/pull/<number>/head`, so what the chat starts from is the request as it is
+  alone fetches it, from `refs/pull/<number>/head`, or `refs/merge-requests/<number>/head` on GitLab, so what the chat starts from is the request as it is
   then. `work_in` then links the request, so the chat has it from the first moment.
 - `Worktree::base` is where the request left its base, so that the Changes tab shows the whole request.
 - The branch has the name it has there, or another one if that is taken here or is the base's. The

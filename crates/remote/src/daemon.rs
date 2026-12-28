@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, Result, bail};
 use polar_core::{Environment, Load, Settings, ThreadStore, paths};
 use polar_engine::AppTools;
-use polar_forge::GitHub;
+use polar_forge::Forges;
 use rustix::fs::{FlockOperation, flock};
 
 use crate::harnesses::installed_harnesses;
@@ -164,7 +164,7 @@ impl Place {
                 installed_harnesses(&settings)
             }),
             tools: Some(AppTools::start_at(self.folder.join("tools.sock"), program)?),
-            forge: Arc::new(GitHub::default()),
+            forge: Arc::new(Forges::default()),
             home: paths::expand_home("~".as_ref()),
             load: Arc::new(Load::read),
         })?;

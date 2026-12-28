@@ -1,0 +1,5 @@
+[0Ksection_start:1798113600:step_script[0K[0K[36;1mExecuting "step_script" stage of the job script[0;m[0;m
+[32;1m$ cargo test[0;m
+panicked at src/main.rs
+[0Ksection_end:1798113660:step_script[0K[31;1mERROR: Job failed: exit code 101
+[0;m

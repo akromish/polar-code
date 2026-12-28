@@ -1,8 +1,7 @@
 # Pull requests in Polar Code
 
-A plan, written 2026-12-24. The first five of its [steps](#steps) are built: seeing a request,
-handing what is wrong with it to the agent, merging it, the Changes tab, opening one and
-following it up. Where the two differ, `AGENTS.md` says how it is.
+A plan, written 2026-12-24. All of its [steps](#steps) are built. Where the two differ,
+`AGENTS.md` says how it is.
 
 ## The idea
 
@@ -40,7 +39,7 @@ Read on 2026-12-24: the source of T3 Code (`4305791`), Orca (`1b9df96`) and Herd
 2. **GitHub first, through `gh`.** The app uses the sign-in you have and stores no
    token, as it does with the harnesses. The host program stays free of TLS and C
    code. All reads and writes go through `gh api`, which answers in JSON. GitLab
-   can follow behind the same trait.
+   followed behind the same trait, through `glab api`.
 3. **You merge, and so can an agent you ask.** Agents get a merge tool, which goes through
    the chat's permission mode like any other. It is held to the same rules as the button:
    it names the commit it read, and merges nothing GitHub would not. News about a request
@@ -126,6 +125,20 @@ Somebody else's request often needs a chat: to review it, to fix it, to take it 
 GitHub's job. You put its link in the first message, and "Start on #42" offers a worktree with its
 commits. The chat then has that request like one of its own. A request from a fork comes with a
 warning, because its code runs on your machine as soon as the agent runs anything in it.
+
+### On GitLab
+
+The same, in GitLab's words: "merge request", "!42", "merge train". What it does differently:
+
+- A pipeline's jobs are the checks. One that is allowed to fail is optional.
+- The merge button goes through GitLab's own check of the commit. A project that merges only by
+  fast-forward offers "Fast-forward" and "Squash".
+- The app does not offer to update a branch. GitLab rebases it, which gives every commit a new id,
+  and the chat's worktree would no longer fit. The agent can do it.
+- "Follow up" hears the members of the project who can push, and no bots: anybody can make a bot on
+  GitLab, so the word beside the name proves nothing.
+- A line that begins with a command of GitLab's, such as `/merge`, is sent as text and does nothing.
+  Otherwise a description that a model wrote could merge its own request.
 
 ### Opening a request
 
@@ -247,12 +260,12 @@ app finds the request.
 | `core/src/pulls/publish.rs`, `opening.rs` | What there is to open, committing chosen files, pushing; the form's rules, the prompt for its words, the stages and what a failure says |
 | `core/src/login.rs` | The environment of a login shell, for hooks |
 | `core/src/pulls.rs` | `PullRequest` and `PullLink`; `verdict()`, the table above; `news()` in `pulls/following.rs`, which takes what the agent was told, the new state and the time, and says what to tell it; the messages. No processes and no clock, so all of it is tested as plain functions |
-| `crates/forge` (new) | The `Forge` trait and `GitHub`: runs `gh`, reads its JSON. No GPUI. Knows nothing about chats |
+| `crates/forge` (new) | The `Forge` trait with `GitHub` and `GitLab`: runs `gh` or `glab`, reads its JSON. No GPUI. Knows nothing about chats |
 | `engine/src/pulls.rs` | When to look, what to do with the news, and carrying out a `PullAction`. Written against `Office`, so the app and the host share it |
 | `app` | `pull_view.rs`, `changes_view.rs`, `pull_form.rs`, `pull_attempt.rs`, and the words in the header and the sidebar. They only draw |
 
 The `Forge` trait has `serves`, `find`, `read`, `log`, `create` and `change`. `change` takes one of merge, auto-merge on or off, mark as ready and update the
-branch. GitLab, if it comes, needs its own words, "merge request" and "!". The UI is to ask
+branch. GitLab's own words come from `Site`, which every `Repository` carries. The UI asks
 the request what it allows, never which host it is on.
 
 ### Finding a chat's request
@@ -331,7 +344,7 @@ logs are not saved, apart from what is sent to the agent, which is in the log li
 - **An agent's push can start paid or risky workflows.** The switch's hint says that it pushes.
 - **A signed commit may need a touch or a password.** There is no time limit on a commit or a
   push, and Stop ends it.
-- **`gh` missing or signed out.** The tab says so, with the command to run and "Try again".
+- **`gh` or `glab` missing or signed out.** The tab says so, with the command to run and "Try again".
   Changes works without it.
 - **No remote, or one the app does not know.** Changes works, and there is no "Create pull
   request".
@@ -354,7 +367,7 @@ Each is useful alone, works for chats on other machines, and comes with its test
 4. **Open it.** The form, the draft by the model, commit and push, "Push" beside "2 commits not
    pushed", and `pull_request_create`.
 5. **Follow it.** The switch, its limits, and `pull_request_follow`.
-6. **Later, if wanted.** Reply and resolve, a chat started on somebody else's request, and
+6. **What was left for later.** Reply and resolve, a chat started on somebody else's request, and
    GitLab.
 
 Seeing comes first because agents already open requests with `gh` today. Merging comes second
@@ -389,3 +402,7 @@ because it closes the loop for those.
   `cargo test -p polar-code snapshot` on a Mac: `pull-request*.png`, `changes-*.png` and
   `panel-pull-request.png`.
 - Opening a request on the real GitHub. It was only tried against a stand-in.
+- GitLab with an account. The queries were checked against its published schema, and reading was
+  tried on a public merge request of gitlab.com without a sign-in. Nothing was ever merged, opened,
+  answered or resolved there, no log was read, and `glab` itself was a stand-in. Merge trains and
+  servers of one's own were only tried with made-up answers.

@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use polar_core::pulls::{
-    Check, Gate, Method, Outcome, PullChange, ReviewThread, State, Step, Trouble,
+    Check, Gate, Method, Outcome, PullChange, ReviewThread, Site, State, Step, Trouble,
 };
 use polar_core::{
     HarnessId, HarnessRegistry, ItemKind, MergedChats, Message, Origin, PullLink, PullReport,
@@ -393,11 +393,43 @@ fn the_agent_is_given_the_failed_checks_with_their_logs() {
     assert_eq!(
         *origin,
         Origin::PullRequest {
+            site: Site::GitHub,
             number: 42,
             about,
             is_news: false
         }
     );
+}
+
+#[test]
+fn a_merge_request_on_gitlab_is_found_told_of_and_merged_in_gitlabs_words() {
+    let mut rig = rig(TALKS);
+    let remote = "git@gitlab.com:acme/web/shop.git";
+    let set = ["remote", "set-url", "origin", remote];
+    git(&rig.folder(), &set);
+    let request = FakeForge::merge_request();
+    rig.forge.put(request.clone());
+    let id = rig.start(true);
+    rig.until_idle(&id);
+    rig.look(&id);
+    assert_eq!(rig.says(&id), ["!42 Ready to merge"]);
+    assert_eq!(
+        rig.links(&id)[0].repository.to_string(),
+        "gitlab.com/acme/web/shop"
+    );
+
+    let read = rig.call(&id, PullTool::Read);
+    let read = text(&read);
+    assert!(read.starts_with("Merge request !42 of this chat"), "{read}");
+    assert!(read.contains("<from_gitlab>"), "{read}");
+    let merge = PullTool::Merge {
+        commit: request.commit,
+        method: None,
+        when_ready: false,
+    };
+    let merged = rig.call(&id, merge);
+    let merged = text(&merged);
+    assert!(merged.starts_with("Merged !42 into main."), "{merged}");
 }
 
 #[test]

@@ -764,16 +764,17 @@ impl ChangesView {
     fn render_opening(&self, opening: &Opening, cx: &mut Context<Self>) -> Div {
         let was_asked = self.was_asked || self.asking.read(cx).is_asking();
         let words = |words: String| div().flex_1().min_w_0().child(words);
-        let (words, step) = match &opening.blocked {
+        let request = opening.repository.site().request();
+        let (words, step) = match opening.why_blocked() {
             Some(_) if was_asked => (words("The agent was asked".to_owned()), None),
-            Some(blocked) => {
-                let ask = button("ask-for-a-pull-request", "Ask for a pull request");
+            Some(why) => {
+                let ask = button("ask-for-a-pull-request", format!("Ask for a {request}"));
                 let ask =
                     ask.on_click(cx.listener(|this, _, _, cx| this.ask_for_a_pull_request(cx)));
-                (words(blocked.why()), Some(ask))
+                (words(why), Some(ask))
             }
             None => {
-                let create = button("new-pull-request", "Create pull request")
+                let create = button("new-pull-request", format!("Create {request}"))
                     .on_click(cx.listener(|this, _, window, cx| this.open_form(window, cx)));
                 (words(opening.summary()), Some(create))
             }

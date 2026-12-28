@@ -1,0 +1,55 @@
+query Read($path: ID!, $number: String!, $after: String) {
+  project(fullPath: $path) {
+    fullPath
+    mergeRequestsFfOnlyEnabled
+    mergeRequest(iid: $number) {
+      id
+      iid
+      title
+      description
+      state
+      draft
+      autoMergeEnabled
+      autoMergeStrategy
+      availableAutoMergeStrategies
+      squashOnMerge
+      squashReadOnly
+      author { username bot }
+      sourceBranch
+      sourceProject { fullPath }
+      targetBranch
+      diffHeadSha
+      conflicts
+      detailedMergeStatus
+      mergeOngoing
+      userPermissions {
+        canMerge
+        createNote
+        pushToSourceBranch
+        updateMergeRequest
+      }
+      approvedBy(first: 1) { nodes { username } }
+      commits(first: 50) { nodes { sha title } }
+      headPipeline {
+        jobs(retried: false, first: 100, after: $after) {
+          pageInfo { hasNextPage endCursor }
+          nodes { ...OneJob }
+        }
+      }
+      notes(filter: ONLY_COMMENTS, last: 100) {
+        nodes {
+          id
+          body
+          system
+          createdAt
+          resolvable
+          resolved
+          author { username bot }
+          discussion { id }
+          position { newPath oldPath newLine oldLine }
+          userPermissions { resolveNote }
+        }
+      }
+    }
+  }
+}

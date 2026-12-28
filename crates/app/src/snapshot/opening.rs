@@ -326,6 +326,18 @@ fn where_the_app_cannot_tell_what_belongs_to_the_chat_the_agent_is_asked() {
 }
 
 #[test]
+fn a_merge_request_is_opened_for_a_repository_on_gitlab() {
+    let work = tempfile::tempdir().unwrap();
+    let folder = checkout_to_open(work.path());
+    let remote = "git@gitlab.com:acme/web/shop.git";
+    git(&folder, &["remote", "set-url", "origin", remote]);
+    let mut rig = Rig::open(&folder, true);
+    save_both(&mut rig.app, "changes-open-a-merge-request");
+    rig.form();
+    rig.app.save_snapshot("merge-request-form.png", SIZE);
+}
+
+#[test]
 fn commits_that_are_only_here_are_pushed_from_the_pull_request() {
     let work = tempfile::tempdir().unwrap();
     let folder = checkout_to_open(work.path());

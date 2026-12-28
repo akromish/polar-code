@@ -10,7 +10,7 @@ pub fn find_start(
     number: u64,
 ) -> Result<PullStart, String> {
     let checkout = Checkout::of(folder).map_err(|error| format!("{error:#}"))?;
-    if !checkout.has(repository) || !forge.serves(repository.host()) {
+    if !checkout.has(repository) || forge.serves(repository.host()).is_none() {
         return Err(format!("This repo has no remote for {repository}."));
     }
     let read = forge.read(repository, number);

@@ -643,7 +643,8 @@ fn message_for(step: Step, report: &PullReport, forge: &dyn Forge) -> Result<Mes
     let verdict = request.verdict(report.not_pushed);
     if verdict.next != Some(Next::Ask(step)) {
         return Err(format!(
-            "Nothing was sent, because the pull request has changed. It now says \"{}\".",
+            "Nothing was sent, because the {} has changed. It now says \"{}\".",
+            request.site().request(),
             verdict.says
         ));
     }
@@ -777,8 +778,7 @@ pub fn answer_pull_tool(office: &mut dyn Office, call: Call, id: &ThreadId, tool
                 if !only_here.is_empty() {
                     return Err(format!(
                         "Nothing was merged, because this checkout has work that is not in the \
-                         pull request: {}. Commit and push it if it belongs there, or ask the \
-                         user.",
+                         request: {}. Commit and push it if it belongs there, or ask the user.",
                         only_here.join(" and ")
                     ));
                 }
@@ -804,15 +804,15 @@ fn what_became_of_it(report: &PullReport) -> String {
     let Some(request) = &report.request else {
         return "Done.".to_owned();
     };
-    let (number, base) = (request.number, &request.base);
+    let (site, number, base) = (request.site().name(), request.numbered(), &request.base);
     let says = report.says().unwrap_or_default();
     let mut told = match request.waits_to_merge() {
         true => format!(
-            "Not merged yet. GitHub merges #{number} into {base} by itself once nothing is in \
+            "Not merged yet. {site} merges {number} into {base} by itself once nothing is in \
              the way. It now says \"{says}\". Do not wait for it."
         ),
-        false if request.state == State::Merged => format!("Merged #{number} into {base}."),
-        false => format!("GitHub took it. #{number} now says \"{says}\"."),
+        false if request.state == State::Merged => format!("Merged {number} into {base}."),
+        false => format!("{site} took it. {number} now says \"{says}\"."),
     };
     for warning in report.warnings() {
         told.push(' ');
