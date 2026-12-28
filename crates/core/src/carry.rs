@@ -383,6 +383,11 @@ fn snapshot(folder: &Path, commit: &str, cancel: &Cancel) -> Result<String> {
     let current = plain.line(["rev-parse", "--path-format=absolute", "--git-path", "index"])?;
     if Path::new(&current).is_file() {
         fs::copy(&current, &index)?;
+        let written = fs::metadata(&current)?.modified()?;
+        OpenOptions::new()
+            .write(true)
+            .open(&index)?
+            .set_modified(written)?;
     }
     let mut git = Git::until_cancelled(folder, cancel).with("GIT_INDEX_FILE", &index);
     for name in ["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"] {

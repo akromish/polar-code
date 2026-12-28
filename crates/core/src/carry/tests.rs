@@ -214,6 +214,31 @@ fn uncommitted_changes_go_along_only_when_asked_and_change_nothing_here() {
 }
 
 #[test]
+fn an_edit_as_long_as_the_text_it_replaces_goes_along_right_after_a_commit() {
+    let machines = Machines::new();
+    let radio = machines.radio();
+    git(&radio, &["config", "core.trustctime", "false"]);
+    let moment = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let at_that_moment = |name: &str| {
+        let file = OpenOptions::new().write(true).open(radio.join(name));
+        file.unwrap().set_modified(moment).unwrap();
+    };
+    write(&radio, "tune.txt", "19 MHz\n");
+    at_that_moment("tune.txt");
+    git(&radio, &["commit", "-q", "-a", "-m", "Change"]);
+    at_that_moment(".git/index");
+    write(&radio, "tune.txt", "23 MHz\n");
+    at_that_moment("tune.txt");
+
+    let head = git(&radio, &["rev-parse", "HEAD"]);
+    let taken = snapshot(&radio, &head, &Cancel::default()).unwrap();
+    assert_eq!(
+        git(&radio, &["show", &format!("{taken}:tune.txt")]),
+        "23 MHz"
+    );
+}
+
+#[test]
 fn a_repository_that_is_there_gets_a_worktree_and_its_checkout_is_left_alone() {
     let machines = Machines::new();
     let radio = machines.radio();
