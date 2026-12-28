@@ -26,6 +26,7 @@ pub enum LineInputEvent {
 pub struct LineInput {
     state: Entity<InputState>,
     placeholder: SharedString,
+    name: SharedString,
     placeholder_ink: fn() -> Rgba,
     _events: Subscription,
 }
@@ -49,6 +50,11 @@ impl LineInput {
     ) -> Self {
         let state = cx.new(|cx| InputState::new(window, cx).masked(true));
         Self::of(state, placeholder.into(), window, cx)
+    }
+
+    pub fn named(mut self, name: impl Into<SharedString>) -> Self {
+        self.name = name.into();
+        self
     }
 
     pub fn placeholder_ink(mut self, ink: fn() -> Rgba) -> Self {
@@ -82,6 +88,7 @@ impl LineInput {
         });
         Self {
             state,
+            name: placeholder.clone(),
             placeholder,
             placeholder_ink: theme::muted,
             _events,
@@ -142,7 +149,7 @@ impl Render for LineInput {
                     .appearance(false)
                     .bordered(false)
                     .text_size(px(theme::LABEL_SIZE))
-                    .aria_label(self.placeholder.clone()),
+                    .aria_label(self.name.clone()),
             )
     }
 }

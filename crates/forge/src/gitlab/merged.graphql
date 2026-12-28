@@ -1,0 +1,9 @@
+query Merged($path: ID!, $number: String!) {
+  project(fullPath: $path) {
+    mergeRequest(iid: $number) {
+      state
+      mergeOngoing
+      mergeError
+    }
+  }
+}

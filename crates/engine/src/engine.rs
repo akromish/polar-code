@@ -6,16 +6,18 @@ use anyhow::{Context as _, Result};
 use polar_core::delegation::Outline;
 use polar_core::runtime::SessionEvents;
 use polar_core::{
-    Activity, ChatState, Created, Fate, Harness, HarnessId, HarnessRegistry, Message, Model, Order,
-    Patch, Publisher, Snapshot, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice,
-    Worktree, paths,
+    Activity, ChatState, Created, Fate, Harness, HarnessId, HarnessRegistry, MergedChats, Message,
+    Model, Order, Patch, Publisher, Snapshot, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore,
+    TitleChoice, Worktree, moving, now_millis, paths,
 };
+use polar_forge::Forge;
 use polar_mcp::{AppTool, Call, ToolOutput};
 use serde::{Deserialize, Serialize};
 
 use crate::app_tools::AppTools;
 use crate::chat::{Acted, Action, Chat, Effect};
 use crate::office::{self, Change, ModelLists, Office, Then, Work};
+use crate::pulls::{self, Pulls, Which};
 
 const PLAN_SHOWN: &str = "The user sees the list.";
 
@@ -27,6 +29,7 @@ pub struct EngineOptions {
     pub store: ThreadStore,
     pub harnesses: HarnessRegistry,
     pub tools: Option<AppTools>,
+    pub forge: Arc<dyn Forge>,
     pub post: Post,
 }
 
@@ -43,6 +46,7 @@ pub struct Engine {
     glances: HashMap<ThreadId, (ThreadMeta, Glance)>,
     after: VecDeque<After>,
     notices: Vec<Notice>,
+    pulls: Pulls,
 }
 
 struct Open {
@@ -129,6 +133,7 @@ impl Engine {
             open: HashMap::new(),
             after: VecDeque::new(),
             notices: Vec::new(),
+            pulls: Pulls::new(options.forge),
         })
     }
 
@@ -186,10 +191,12 @@ impl Engine {
     }
 
     pub fn is_idle(&self) -> bool {
-        self.open.values().all(|open| {
+        let mut open = self.open.values();
+        let is_at_rest = open.all(|open| {
             let state = open.chat.state();
             !state.is_busy() && state.background().is_idle()
-        })
+        });
+        is_at_rest && !self.pulls.is_at_work()
     }
 
     pub fn meta(&self, id: &ThreadId) -> Option<&ThreadMeta> {
@@ -253,6 +260,7 @@ impl Engine {
             Action::SetCompleted(completed) => Change::Completed(completed),
             Action::SetSnoozed(snoozed) => Change::Snoozed(snoozed),
             Action::MarkSeen => Change::Seen,
+            Action::MarkUnread => Change::Unread,
             Action::Rename(title) => Change::Renamed(title),
             action => {
                 Office::open(self, id)?;
@@ -298,6 +306,20 @@ impl Engine {
         Ok(())
     }
 
+    pub fn let_go(&mut self, id: &ThreadId, last_item: &str) -> Result<()> {
+        office::may_let_go(self, id, last_item)?;
+        let worktree = moving::worktree_left_by(id, &self.threads);
+        self.delete(id, worktree.is_some())
+    }
+
+    pub fn adopt(&mut self, meta: ThreadMeta) {
+        let id = meta.id.clone();
+        self.threads.insert(0, meta);
+        self.threads
+            .sort_by_key(|meta| std::cmp::Reverse(meta.updated_at));
+        self.announce(&id);
+    }
+
     fn remove_worktree(&self, worktree: Worktree) {
         let post = self.post.clone();
         thread::spawn(move || {
@@ -311,6 +333,14 @@ impl Engine {
             };
             post(Box::new(move |engine| engine.report(problem)));
         });
+    }
+
+    pub fn after_a_merge(&mut self, choice: MergedChats) {
+        self.pulls.after_a_merge(choice);
+    }
+
+    pub fn look_at_pull_requests(&mut self, which: Which) {
+        pulls::look_at_what_is_due(self, now_millis(), which);
     }
 
     pub fn answer_tool_call(&mut self, call: Call) {
@@ -327,7 +357,8 @@ impl Engine {
         }
         match AppTool::parse(&request.tool, &request.arguments) {
             Ok(AppTool::Chat(tool)) => office::answer_chat_tool(self, call, id, tool),
-            Ok(AppTool::Browser(_) | AppTool::OpenFile { .. }) => {
+            Ok(AppTool::Pull(tool)) => pulls::answer_pull_tool(self, call, &id, tool),
+            Ok(AppTool::Browser(_) | AppTool::OpenFile { .. } | AppTool::ReadTerminal) => {
                 self.notices.push(Notice::Panel { chat: id, call });
             }
             Ok(AppTool::UpdatePlan(_)) => call.answer(ToolOutput::text(PLAN_SHOWN)),
@@ -568,5 +599,9 @@ impl Office for Engine {
 
     fn report(&mut self, problem: String) {
         self.notices.push(Notice::Problem(problem));
+    }
+
+    fn pulls(&mut self) -> &mut Pulls {
+        &mut self.pulls
     }
 }

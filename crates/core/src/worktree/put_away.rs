@@ -28,7 +28,7 @@ pub struct LeftAt {
     pub branch: Option<String>,
 }
 
-enum Start {
+pub(super) enum Start {
     Branch(String),
     NewBranch { name: String, commit: String },
     Commit(String),
@@ -97,18 +97,24 @@ impl Worktree {
         if fs::read_dir(&self.path).is_ok_and(|mut found| found.next().is_some()) {
             bail!("something else is in that folder now");
         }
-        let git = Git::until_cancelled(&self.source, cancel);
+        let git = self.careful(Git::until_cancelled(&self.source, cancel));
         let registered = self.registration(&git)?;
         let start = self.start(&git, registered.as_ref())?;
         self.unregister(&git, None)?;
         if let Start::NewBranch { name, commit } = &start {
             git.run(["branch", "--no-track", "--", name, commit])?;
+            if *name == self.branch {
+                self.mark_branch(&git)?;
+            }
         }
         let filled = self.check_out(&git, &start).and_then(|()| {
             let problems = complete(&self.source, self, cancel)?;
             cancel.check()?;
             Ok(problems)
         });
+        if filled.is_ok() {
+            self.forget_merged(&git).ok();
+        }
         filled.inspect_err(|_| {
             self.clear();
             if let Start::NewBranch { name, commit } = &start {
@@ -140,7 +146,7 @@ impl Worktree {
             .map(drop)
     }
 
-    fn start(&self, git: &Git, registered: Option<&Registered>) -> Result<Start> {
+    pub(super) fn start(&self, git: &Git, registered: Option<&Registered>) -> Result<Start> {
         let has_branch = |name: &str| {
             let name = format!("{HEADS}{name}");
             git.succeeds(["show-ref", "--verify", "--quiet", "--", &name])

@@ -2,9 +2,14 @@ use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 
 use anyhow::{Context as _, Result, bail};
+use polar_core::carry::{Delivery, Identity};
+use polar_core::changes::Wanted;
 use polar_core::delegation::Outline;
+use polar_core::message::as_base64;
+use polar_core::moving::{Arrival, Luggage};
+use polar_core::pulls::{Follow, NewRequest, PullChange, Repository, Step};
 use polar_core::{
-    Excerpt, HarnessId, Message, Model, ThreadId, ThreadMeta, TitleChoice, Version, message,
+    Excerpt, HarnessId, MergedChats, Message, Model, ThreadId, ThreadMeta, TitleChoice, Version,
 };
 use polar_engine::{Acted, Action, Glance, News, Watched};
 use polar_mcp::ToolOutput;
@@ -14,7 +19,7 @@ use serde_json::Value;
 
 use crate::harnesses::HarnessInfo;
 
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 13;
 
 pub const BUILD: &str = env!("POLAR_HOST_BUILD");
 
@@ -71,6 +76,7 @@ pub enum Ask {
         files: Vec<KeptFile>,
     },
     NameWith(Naming),
+    AfterAMerge(MergedChats),
     Fate(ThreadId),
     Folders(PathBuf),
     Source(PathBuf),
@@ -81,6 +87,52 @@ pub enum Ask {
         harness: HarnessId,
         wanted: Version,
     },
+    Pull {
+        chat: ThreadId,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        refresh: bool,
+    },
+    PullStep {
+        chat: ThreadId,
+        step: Step,
+    },
+    PullChange {
+        chat: ThreadId,
+        change: PullChange,
+    },
+    PullFollow {
+        chat: ThreadId,
+        how: Follow,
+    },
+    PullLog {
+        chat: ThreadId,
+        job: u64,
+    },
+    PullOpening {
+        chat: ThreadId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<String>,
+    },
+    PullDraft {
+        chat: ThreadId,
+        base: String,
+    },
+    PullOpen {
+        chat: ThreadId,
+        new: NewRequest,
+    },
+    PullStart {
+        folder: PathBuf,
+        repository: Repository,
+        number: u64,
+    },
+    PullPush(ThreadId),
+    PullStage(ThreadId),
+    PullStop(ThreadId),
+    PullTell {
+        chat: ThreadId,
+        message: Message,
+    },
     Models(HarnessId),
     Search(String),
     Image {
@@ -88,6 +140,8 @@ pub enum Ask {
         file: String,
     },
     Read(PathBuf),
+    List(PathBuf),
+    Changes(Wanted),
     Stamp(PathBuf),
     Tail {
         path: PathBuf,
@@ -97,6 +151,47 @@ pub enum Ask {
     Locate {
         links: Vec<String>,
         folders: Vec<PathBuf>,
+    },
+    FindRepo {
+        base: PathBuf,
+        name: String,
+        identity: Identity,
+    },
+    MakeRoom {
+        base: PathBuf,
+        name: String,
+        identity: Identity,
+        chat: ThreadId,
+    },
+    Unpack {
+        base: PathBuf,
+        delivery: Delivery,
+    },
+    Load,
+    HistoryOf(ThreadId),
+    RepoWith {
+        history: Vec<String>,
+        base: PathBuf,
+        likely: String,
+    },
+    CommitsIn(PathBuf),
+    Pack {
+        chat: ThreadId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        known: Option<Vec<String>>,
+    },
+    KeepImage {
+        chat: ThreadId,
+        file: String,
+        bytes: Bytes,
+    },
+    Land {
+        luggage: Box<Luggage>,
+        arrival: Arrival,
+    },
+    LetGo {
+        chat: ThreadId,
+        last_item: String,
     },
 }
 
@@ -111,6 +206,18 @@ impl Ask {
                 | Self::TakeReturned(_)
                 | Self::Keep { .. }
                 | Self::Update { .. }
+                | Self::PullStep { .. }
+                | Self::PullChange { .. }
+                | Self::PullFollow { .. }
+                | Self::PullOpen { .. }
+                | Self::PullPush(_)
+                | Self::PullStop(_)
+                | Self::PullTell { .. }
+                | Self::MakeRoom { .. }
+                | Self::Unpack { .. }
+                | Self::KeepImage { .. }
+                | Self::Land { .. }
+                | Self::LetGo { .. }
         )
     }
 }
@@ -124,22 +231,6 @@ pub struct KeptFile {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Bytes(#[serde(with = "as_base64")] pub Vec<u8>);
-
-mod as_base64 {
-    use serde::de::Error as _;
-    use serde::{Deserialize, Deserializer, Serializer};
-
-    use super::message;
-
-    pub fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&message::encoded(bytes))
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
-        let data = String::deserialize(deserializer)?;
-        message::decoded(&data).map_err(D::Error::custom)
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Listed {
@@ -212,6 +303,8 @@ pub struct ActReply {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
 }
+
+pub type LetGo = std::result::Result<(), String>;
 
 pub type FoundMessages = Vec<(ThreadId, Excerpt)>;
 

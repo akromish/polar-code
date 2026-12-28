@@ -1,0 +1,26 @@
+{
+  "data": {
+    "project": {
+      "mergeRequests": {
+        "nodes": [
+          {
+            "iid": "42",
+            "sourceProject": {
+              "fullPath": "acme/web/shop"
+            }
+          },
+          {
+            "iid": "41",
+            "sourceProject": {
+              "fullPath": "kim/shop"
+            }
+          },
+          {
+            "iid": "40",
+            "sourceProject": null
+          }
+        ]
+      }
+    }
+  }
+}

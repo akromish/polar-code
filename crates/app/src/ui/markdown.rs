@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
 use gpui::{
@@ -10,21 +10,22 @@ use gpui::{
     ListOffset, MouseButton, Role, SharedString, SharedUri, StyleRefinement, Task, Window, div,
     prelude::*, px, rems,
 };
+use gpui_base::text::editor_host::{BlockNode, Paragraph, parse_markdown};
 use gpui_component::text::{
     FrontmatterPlugin, InlineElement, InlineRenderContext, MarkdownExtensions, MarkdownNode,
     MarkdownParseContext, MarkdownPlugin, TextView, TextViewState, TextViewStyle,
     markdown_ast::Node,
 };
-use polar_core::{CHAT_LINK, FileLink, ThreadId, linked_chat, paths};
+use polar_core::{CHAT_LINK, FileLink, ThreadId, linked_chat, paths, runnable};
 
-use super::{Icon, compact_icon_button, control, open_image};
+use super::{Control, Icon, compact_icon_button, control, open_image};
 use crate::theme;
 
 pub const COPIED_FOR: Duration = Duration::from_secs(2);
 
 const CODE_SIZE: f32 = 12.;
 const CODE_LINE_HEIGHT: f32 = 16.;
-const COPY_BUTTON_ROOM: f32 = 40.;
+const BUTTONS_ROOM: f32 = 68.;
 const MENTION: &str = "file-mention";
 const LOCAL_IMAGE: &str = "local-image";
 const MENTION_SCALE: f32 = 0.875;
@@ -46,6 +47,13 @@ pub struct OpenChat(pub ThreadId);
 pub struct FollowLink {
     pub url: String,
     pub folders: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Action)]
+#[action(namespace = chats, no_json)]
+pub struct RunCommand {
+    pub command: String,
+    pub chat: ThreadId,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -111,6 +119,33 @@ pub fn markdown(
     folders: &Folders,
 ) -> AnyElement {
     dressed(TextView::markdown(id, text), Place::Reply, folders).into_any_element()
+}
+
+pub fn reply(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    folders: &Folders,
+    chat: ThreadId,
+) -> AnyElement {
+    dressed(TextView::markdown(id, text), Place::Reply, folders)
+        .code_block_actions(move |block, _, _| {
+            let language = block.lang().unwrap_or_default();
+            let run = runnable(&language, &block.code()).map(|command| RunCommand {
+                command,
+                chat: chat.clone(),
+            });
+            div()
+                .flex()
+                .children(run.map(run_button))
+                .child(CopyButton { text: block.code() })
+        })
+        .into_any_element()
+}
+
+fn run_button(run: RunCommand) -> Control {
+    compact_icon_button("run", Icon::Play, "Run in the terminal").on_click(move |_, window, cx| {
+        window.dispatch_action(Box::new(run.clone()), cx);
+    })
 }
 
 fn dressed(view: TextView, place: Place, folders: &Folders) -> TextView {
@@ -218,7 +253,7 @@ impl MarkdownPlugin for FileMentions {
                 .font_family(theme::MONO_FONT)
                 .text_size(size)
                 .line_height(height)
-                .text_color(theme::accent())
+                .text_color(theme::link())
                 .hover(|mention| mention.underline())
                 .on_click(move |event, window, cx| {
                     if follows(event) {
@@ -276,10 +311,48 @@ impl MarkdownPlugin for LocalImages {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Heading {
+    pub title: SharedString,
+    pub level: u8,
+    pub line: u32,
+    block: usize,
+}
+
+fn words(paragraph: &Paragraph) -> String {
+    let words = paragraph.children().iter().map(|part| part.text());
+    words.collect::<String>().trim().to_owned()
+}
+
+fn headings(text: &str, extensions: MarkdownExtensions) -> Vec<Heading> {
+    let blocks = parse_markdown(text, Arc::new(extensions)).unwrap_or_default();
+    let found = blocks.iter().enumerate().filter_map(|(block, node)| {
+        let BlockNode::Heading {
+            level,
+            children,
+            span,
+        } = node
+        else {
+            return None;
+        };
+        let before = text.get(..span.as_ref()?.start)?;
+        let title = words(children);
+        (!title.is_empty()).then(|| Heading {
+            title: title.into(),
+            level: *level,
+            line: before.matches('\n').count() as u32 + 1,
+            block,
+        })
+    });
+    found.collect()
+}
+
 pub struct Document {
     state: Entity<TextViewState>,
     folders: Folders,
     place: Rc<Cell<Option<ListOffset>>>,
+    headings: Vec<Heading>,
+    _outline: Task<()>,
 }
 
 #[derive(IntoElement)]
@@ -304,9 +377,41 @@ impl Document {
     pub fn new(text: &str, folders: Folders, cx: &mut Context<Self>) -> Self {
         Self {
             state: cx.new(|cx| TextViewState::markdown(text, cx)),
+            _outline: Self::read_headings(text, &folders, cx),
             folders,
             place: Rc::default(),
+            headings: Vec::new(),
         }
+    }
+
+    fn read_headings(text: &str, folders: &Folders, cx: &Context<Self>) -> Task<()> {
+        let text = text.to_owned();
+        let extensions = extensions(Place::Document, folders);
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_spawn(async move { headings(&text, extensions) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.headings = found;
+                cx.notify();
+            })
+            .ok();
+        })
+    }
+
+    pub fn headings(&self) -> &[Heading] {
+        &self.headings
+    }
+
+    pub fn show_heading(&mut self, heading: &Heading, cx: &mut Context<Self>) {
+        self.place.take();
+        let list = self.state.read(cx).list_state().clone();
+        list.scroll_to(ListOffset {
+            item_ix: heading.block,
+            offset_in_item: px(0.),
+        });
+        self.state.update(cx, |_, cx| cx.notify());
+        cx.notify();
     }
 
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -314,6 +419,7 @@ impl Document {
             let place = self.state.read(cx).list_state().logical_scroll_top();
             self.place.set(Some(place));
         }
+        self._outline = Self::read_headings(text, &self.folders, cx);
         self.state.update(cx, |state, cx| state.set_text(text, cx));
     }
 
@@ -358,7 +464,7 @@ fn code_block_style() -> StyleRefinement {
     StyleRefinement::default()
         .py_3()
         .pl_3()
-        .pr(px(COPY_BUTTON_ROOM))
+        .pr(px(BUTTONS_ROOM))
         .rounded(px(theme::CARD_RADIUS))
         .text_size(px(CODE_SIZE))
         .line_height(px(CODE_LINE_HEIGHT))
@@ -409,6 +515,20 @@ mod tests {
 
     fn resolve(uri: &str) -> Option<PathBuf> {
         local_image(&SharedUri::from(uri.to_owned()), Path::new("/work"))
+    }
+
+    #[test]
+    fn an_outline_has_the_headings_of_the_text_itself() {
+        let text = "---\ntitle: x\n---\n\n# One `code`\n\ntext\n\n```sh\n# not one\n```\n\n> # quoted\n\nTwo\n---\n\n###\n";
+        let found = headings(
+            text,
+            extensions(Place::Document, &Folders::Here(Vec::new())),
+        );
+        let found: Vec<_> = found
+            .iter()
+            .map(|heading| (heading.title.as_ref(), heading.level, heading.line))
+            .collect();
+        assert_eq!(found, [("One code", 1, 5), ("Two", 2, 15)]);
     }
 
     #[test]

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::event::{Attachment, Item, ItemKind};
 use crate::handoff::{excerpt, tool_call};
 use crate::paths;
+use crate::pulls::Site;
 use crate::search::Query;
 use crate::thread::{Section, ThreadId, ThreadMeta, Unseen, age_label, title_from};
 
@@ -32,8 +33,23 @@ pub struct ChatRef {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Origin {
-    Chat { chat: ChatRef },
-    Reports { chats: Vec<ChatRef> },
+    Chat {
+        chat: ChatRef,
+    },
+    Reports {
+        chats: Vec<ChatRef>,
+    },
+    PullRequest {
+        #[serde(default, skip_serializing_if = "Site::is_github")]
+        site: Site,
+        number: u64,
+        about: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        is_news: bool,
+    },
+    NewPullRequest {
+        about: String,
+    },
 }
 
 impl ChatRef {
@@ -74,6 +90,10 @@ pub(crate) fn sender(origin: Option<&Origin>) -> String {
         None => "user".to_owned(),
         Some(Origin::Chat { chat }) => format!("agent of the chat {chat}"),
         Some(Origin::Reports { .. }) => "reports of other chats".to_owned(),
+        Some(Origin::PullRequest { site, number, .. }) => {
+            format!("news of {} {}", site.request(), site.numbered(*number))
+        }
+        Some(Origin::NewPullRequest { .. }) => "request about a new pull request".to_owned(),
     }
 }
 
@@ -354,6 +374,7 @@ fn entry(item: &Item, most: usize, whole_steps: bool) -> Option<String> {
         }
         ItemKind::Error { message } => Some(format!("[error] {message}")),
         ItemKind::HarnessSwitched { from, to } => Some(format!("[moved from {from} to {to}]")),
+        ItemKind::MachineChanged { .. } => Some("[moved to another machine]".to_owned()),
         ItemKind::Reasoning { .. } | ItemKind::TurnTime { .. } => None,
     }
 }

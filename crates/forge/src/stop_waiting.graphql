@@ -1,0 +1,3 @@
+mutation StopWaiting($input: DisablePullRequestAutoMergeInput!) {
+  disablePullRequestAutoMerge(input: $input) { clientMutationId }
+}

@@ -1,10 +1,14 @@
 mod beside;
+mod bringing;
 mod desk;
 mod drafts;
 mod families;
 mod machines;
+mod moving;
+mod pulls;
 mod roster;
 mod updates;
+mod visits;
 mod worktrees;
 
 use std::collections::HashMap;
@@ -17,47 +21,59 @@ use anyhow::Context as _;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, ClickEvent, ClipboardItem, Context, DispatchPhase,
     Div, ElementId, Entity, FocusHandle, FontWeight, HighlightStyle, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Rgba, Role,
-    ScrollHandle, SharedString, Stateful, StyledText, Subscription, Task, Window, canvas, div,
-    ease_in_out, prelude::*, px, relative,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels,
+    Point, Rgba, Role, ScrollHandle, SharedString, Stateful, StyledText, Subscription, Task,
+    WeakEntity, Window, canvas, div, ease_in_out, prelude::*, px, relative,
 };
 use polar_core::delegation::Outline;
+use polar_core::pulls::{Method, Proposal, PullChange};
 use polar_core::{
-    Activity, ChatRef, CompletedWorktrees, Draft, Drafts, Excerpt, Fate, FileLink, FollowUp,
-    HarnessId, HarnessRegistry, Machine, Matches, Message, MessageSearch, Model, PermissionChoice,
-    Query, Section, Sections, Settings, Snooze, SnoozeChoice, ThemeChoice, ThreadId, ThreadMeta,
-    ThreadRuntime, ThreadStore, TitleChoice, Unseen, UpdateChecks, Worktree, age_label, delegation,
-    files, now_millis, paths, snooze_choices, title, worktree,
+    Activity, ChatRef, CompletedWorktrees, Direction, Draft, Drafts, Excerpt, Fate, FileLink,
+    FollowUp, HarnessId, HarnessRegistry, Machine, Matches, MergedChats, Message, MessageSearch,
+    Model, ModelOrder, ModelScores, PermissionChoice, Query, Section, Sections, Settings, Snooze,
+    SnoozeChoice, ThemeChoice, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice,
+    Unseen, UpdateChecks, Visit, Visits, Worktree, age_label, delegation, files, now_millis, paths,
+    snooze_choices, worktree,
 };
 use polar_engine::office::{self, Change};
+use polar_engine::pulls::{self as following, Pulls, Surroundings};
 use polar_engine::{AppTools, ModelLists, Office};
+use polar_forge::Forge;
 use polar_mcp::{AppTool, BrowserTool, Call, ToolOutput};
 use polar_quran::QuranSource;
+use polar_remote::{ReadLoad, SetUp};
 use polar_speech::Dictate;
 use polar_terminal::Command;
 
+use self::beside::see_news;
+use self::bringing::{Copying, Packing};
 use self::families::Families;
-use self::machines::Connection;
+use self::machines::{AddingMachine, Connection, Consent};
 pub use self::machines::{Connect, over_ssh};
 use self::roster::Roster;
 use crate::chat_menu::KnownChats;
 use crate::dictation::Dictation;
 use crate::glass::{self, Glass};
-use crate::home_view::{HomeEvent, HomeView, Turn};
+use crate::home_view::{FindStart, HomeEvent, HomeView, ThisMac, Turn};
+use crate::known_scores::{FindScores, KnownScores, OrderChosen};
 use crate::message_input::MessageInput;
-use crate::panel::{Opened, Panel, PanelEvent};
+use crate::panel::{Kind, Opened, Panel, PanelEvent};
+use crate::pull_view::PullView;
 use crate::quran_view::{LOOK_AGAIN, QuranEvent, QuranView};
 use crate::settings_view::{SavedChoices, SettingsEvent, SettingsView};
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
-use crate::thread_view::{self, ThreadView, ThreadViewEvent};
+use crate::thread_view::{self, ThreadView, ThreadViewEvent, machine_in_words};
 use crate::ui::{
-    self, Choice, Control, Icon, LineInput, LineInputEvent, Placement, button, control,
+    self, Choice, Control, Icon, LineInput, LineInputEvent, Placement, RunCommand, button, control,
     danger_button, disclosure_in, icon, icon_button, icon_button_in, icon_control, menu, popup,
     problem_banner, quiet_icon_button_in, shortcut_on_hover, small_icon_button, title_bar,
 };
 use crate::updates_view::{FindOffer, UpdatesEvent, UpdatesView};
 use crate::usage_view::{UsageClosed, UsageView};
+
+#[cfg(test)]
+pub(crate) use self::pulls::TICK as PULL_TICK;
 
 const SIDEBAR_WIDTH: f32 = 260.;
 const MACHINE_MAX_WIDTH: f32 = 96.;
@@ -131,6 +147,7 @@ const ATTACHED_FILES_STAY: &str = "Attached files stay where they are.";
 const CHAT_IS_GONE: &str = "That chat has been deleted.";
 
 const NOT_OPEN: &str = "This chat is not open in Polar Code.";
+const NOTHING_WAS_RUN: &str = "The user has not run a command from this chat's replies, or has closed the terminal it ran in.";
 
 const NEW_CHAT: &str = "new-chat";
 const SEARCH_CHATS: &str = "search-chats";
@@ -230,13 +247,17 @@ pub struct WorkspaceOptions {
     pub drafts: Drafts,
     pub harnesses: HarnessRegistry,
     pub default_harness: Option<HarnessId>,
-    pub working_dir: PathBuf,
+    pub working_dir: Option<PathBuf>,
+    pub chat_folders: PathBuf,
     pub permission_mode: PermissionChoice,
     pub theme: ThemeChoice,
     pub follow_up: FollowUp,
     pub title_model: TitleChoice,
     pub completed_worktrees: CompletedWorktrees,
+    pub merged_chats: MergedChats,
     pub update_checks: UpdateChecks,
+    pub model_scores: ModelScores,
+    pub model_order: ModelOrder,
     pub sidebar_width: Option<f32>,
     pub sidebar_hidden: bool,
     pub panel_width: Option<f32>,
@@ -249,9 +270,15 @@ pub struct WorkspaceOptions {
     pub dictation_words: Vec<String>,
     pub machines: Vec<Machine>,
     pub last_machine: Option<String>,
+    pub any_machine: bool,
+    pub read_load: ReadLoad,
     pub machines_dir: PathBuf,
     pub connect: Connect,
+    pub set_up: Arc<dyn SetUp>,
     pub find_offer: FindOffer,
+    pub forge: Arc<dyn Forge>,
+    pub surroundings: Surroundings,
+    pub find_scores: FindScores,
     pub settings_file: PathBuf,
     pub startup_problem: Option<SharedString>,
 }
@@ -261,6 +288,7 @@ pub(crate) enum Dialog {
     Settings,
     Usage,
     Updates,
+    AddMachine,
     Quran,
     Image(ui::ShowImage),
 }
@@ -271,24 +299,32 @@ pub struct Workspace {
     threads: Roster,
     open: HashMap<ThreadId, OpenThread>,
     active: Option<ThreadId>,
+    visits: Visits,
     home: Entity<HomeView>,
     dictation: Entity<Dictation>,
     known_chats: Entity<KnownChats>,
+    known_scores: Entity<KnownScores>,
     settings: Entity<SettingsView>,
     usage: Entity<UsageView>,
     updates: Entity<UpdatesView>,
     dialog: Option<Dialog>,
+    adding_machine: Option<AddingMachine>,
     settings_file: PathBuf,
     machines: Vec<Connection>,
     last_machine: Option<String>,
+    any_machine: bool,
     machines_dir: PathBuf,
     connect: Connect,
+    pulls: Pulls,
+    set_up: Arc<dyn SetUp>,
+    base: Option<PathBuf>,
     theme: ThemeChoice,
     default_harness: Option<HarnessId>,
     permission_choice: PermissionChoice,
     follow_up: FollowUp,
     title_choice: TitleChoice,
     completed_worktrees: CompletedWorktrees,
+    merged_chats: MergedChats,
     models: Rc<ModelLists>,
     sidebar_width: f32,
     sidebar_hidden: bool,
@@ -307,9 +343,12 @@ pub struct Workspace {
     peek_armed: bool,
     peek_timer: Option<Task<()>>,
     problem: Option<SharedString>,
+    copying: Option<Copying>,
     hovered_row: Option<ThreadId>,
     row_menu: Option<RowMenu>,
     asking: Option<Question>,
+    chat_folders: PathBuf,
+    moving: HashMap<ThreadId, Option<String>>,
     prompt_focus: FocusHandle,
     image_focus: FocusHandle,
     quran_focus: FocusHandle,
@@ -324,7 +363,7 @@ pub struct Workspace {
     search_focused: bool,
     search: Option<Search>,
     search_scroll: ScrollHandle,
-    _subscriptions: [Subscription; 9],
+    _subscriptions: [Subscription; 10],
 }
 
 struct Search {
@@ -340,11 +379,12 @@ struct RowMenu {
     id: ThreadId,
     position: Point<Pixels>,
     offers: Offers,
+    under_title: bool,
 }
 
 #[derive(Clone)]
 enum Offers {
-    Actions(&'static [RowAction]),
+    Actions(Vec<RowAction>),
     Snoozes(Vec<SnoozeChoice>),
 }
 
@@ -354,6 +394,8 @@ enum RowAction {
     Reopen,
     Snooze,
     Wake,
+    MarkUnread,
+    Rename,
     CopyLink,
     Delete,
     Discard,
@@ -364,14 +406,15 @@ impl RowAction {
         matches!(self, Self::Delete | Self::Discard)
     }
 
-    fn offered_in(section: Section) -> &'static [Self] {
-        match section {
-            Section::Ready | Section::Running => {
-                &[Self::Complete, Self::Snooze, Self::CopyLink, Self::Delete]
-            }
-            Section::Snoozed => &[Self::Wake, Self::Complete, Self::CopyLink, Self::Delete],
-            Section::Completed => &[Self::Reopen, Self::CopyLink, Self::Delete],
-        }
+    fn offered_in(section: Section, can_mark_unread: bool) -> Vec<Self> {
+        let first: &[Self] = match section {
+            Section::Ready | Section::Running => &[Self::Complete, Self::Snooze],
+            Section::Snoozed => &[Self::Wake, Self::Complete],
+            Section::Completed => &[Self::Reopen],
+        };
+        let mark = can_mark_unread.then_some(Self::MarkUnread);
+        let rest = [Self::Rename, Self::CopyLink, Self::Delete];
+        first.iter().copied().chain(mark).chain(rest).collect()
     }
 
     fn label(self) -> &'static str {
@@ -380,6 +423,8 @@ impl RowAction {
             Self::Reopen => "Reopen",
             Self::Snooze => "Snooze\u{2026}",
             Self::Wake => "Wake",
+            Self::MarkUnread => "Mark as unread",
+            Self::Rename => "Rename\u{2026}",
             Self::CopyLink => "Copy link",
             Self::Delete => "Delete",
             Self::Discard => "Discard",
@@ -398,6 +443,21 @@ enum Question {
     },
     Discard {
         draft: ThreadId,
+    },
+    Move {
+        chat: ThreadId,
+        to: Option<String>,
+    },
+    Merge {
+        view: WeakEntity<PullView>,
+        proposal: Proposal,
+        method: Option<Method>,
+    },
+    Bring(Box<Packing>),
+    Rename {
+        chat: ThreadId,
+        name: Entity<LineInput>,
+        _submitted: Subscription,
     },
 }
 
@@ -456,7 +516,7 @@ impl Doomed {
 
 struct RowStatus {
     label: SharedString,
-    brief: Option<&'static str>,
+    brief: Option<SharedString>,
     color: Rgba,
     working: bool,
 }
@@ -471,9 +531,9 @@ impl RowStatus {
         }
     }
 
-    fn briefly(self, brief: &'static str) -> Self {
+    fn briefly(self, brief: impl Into<SharedString>) -> Self {
         Self {
-            brief: Some(brief),
+            brief: Some(brief.into()),
             ..self
         }
     }
@@ -491,6 +551,7 @@ struct OpenThread {
     view: Entity<ThreadView>,
     panel: Entity<Panel>,
     panel_open: bool,
+    panel_full: bool,
     _events: [Subscription; 3],
 }
 
@@ -512,12 +573,16 @@ impl Workspace {
             harnesses,
             default_harness,
             working_dir,
+            chat_folders,
             permission_mode,
             theme,
             follow_up,
             title_model,
             completed_worktrees,
+            merged_chats,
             update_checks,
+            model_scores,
+            model_order,
             sidebar_width,
             sidebar_hidden,
             panel_width,
@@ -530,9 +595,15 @@ impl Workspace {
             dictation_words,
             machines,
             last_machine,
+            any_machine,
+            read_load,
             machines_dir,
             connect,
+            set_up,
             find_offer,
+            forge,
+            surroundings,
+            find_scores,
             settings_file,
             startup_problem,
         } = options;
@@ -546,24 +617,46 @@ impl Workspace {
         let draft = Draft::new(
             harnesses.clone(),
             &threads,
+            working_dir.as_deref(),
             default_harness.clone(),
             permission_mode.resolve(&threads),
         );
         let dictation =
-            cx.new(|_| Dictation::new(dictation, dictation_words.clone(), &working_dir));
+            cx.new(|_| Dictation::new(dictation, dictation_words.clone(), working_dir.as_deref()));
         let base = working_dir.clone();
+        let repositories = threads.iter().filter_map(|meta| meta.worktree.as_ref());
+        let mut tidied: Vec<PathBuf> = working_dir
+            .iter()
+            .cloned()
+            .chain(repositories.map(|worktree| worktree.source.clone()))
+            .collect();
+        tidied.sort();
+        tidied.dedup();
         let known_chats = cx.new(|_| KnownChats::default());
+        let known_scores =
+            cx.new(|cx| KnownScores::new(find_scores, model_scores, model_order, cx));
+        let order_chosen = cx.subscribe(&known_scores, |this, _, OrderChosen(order), cx| {
+            let saved = Settings::write_one(&this.settings_file, "model_order", order);
+            this.report_save(saved);
+            cx.notify();
+        });
+        let find_start: FindStart = Arc::new({
+            let forge = forge.clone();
+            move |folder, repository, number| {
+                following::find_start(&*forge, folder, repository, number)
+            }
+        });
         let home = cx.new(|cx| {
             let (dictation, known_chats) = (dictation.clone(), known_chats.clone());
-            HomeView::new(
+            let scores = known_scores.clone();
+            let here = ThisMac {
                 draft,
-                drafts,
-                working_dir,
-                dictation,
-                known_chats,
-                window,
-                cx,
-            )
+                base: working_dir,
+                own_folders: chat_folders.clone(),
+                read_load,
+                find_start,
+            };
+            HomeView::new(here, drafts, dictation, known_chats, scores, window, cx)
         });
         for harness in harnesses.iter() {
             Self::load_models(harness, cx);
@@ -572,10 +665,29 @@ impl Workspace {
             &home,
             window,
             |this, _, event: &HomeEvent, window, cx| match event {
-                HomeEvent::Started { meta, message } => {
-                    this.start_chat(*meta.clone(), message.clone(), window, cx)
+                HomeEvent::Started {
+                    meta,
+                    message,
+                    bring,
+                } => {
+                    this.remember_any_machine(false);
+                    match bring {
+                        Some(from) => {
+                            this.pack(*meta.clone(), message.clone(), from.clone(), window, cx)
+                        }
+                        None => this.start_chat(*meta.clone(), message.clone(), window, cx),
+                    }
+                }
+                HomeEvent::RoomFound {
+                    candidates,
+                    message,
+                } => {
+                    this.remember_any_machine(true);
+                    this.start_where_there_is_room(candidates, message.clone(), window, cx);
                 }
                 HomeEvent::DraftsChanged => cx.notify(),
+                HomeEvent::CopyCancelled => this.stop_copying(cx),
+                HomeEvent::MachineWanted => this.open_add_machine(window, cx),
             },
         );
 
@@ -588,7 +700,9 @@ impl Workspace {
                     follow_up,
                     title_choice: title_model.clone(),
                     completed_worktrees,
+                    merged_chats,
                     update_checks,
+                    model_scores,
                     dictation_words,
                 },
                 &harnesses,
@@ -623,7 +737,12 @@ impl Workspace {
             window,
             |this, _, event: &LineInputEvent, window, cx| this.handle_search(event, window, cx),
         );
-        let activation = cx.observe_window_activation(window, |_, _, cx| cx.notify());
+        let activation = cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.pulls.look_soon(now_millis());
+            }
+            cx.notify();
+        });
         let appearance = cx.observe_window_appearance(window, |this, window, cx| {
             this.apply_theme(window, cx);
         });
@@ -658,30 +777,41 @@ impl Workspace {
             })
             .detach();
         }
+        let mut pulls = Pulls::new(forge);
+        pulls.after_a_merge(merged_chats);
+        pulls.work_in(surroundings);
         let mut workspace = Self {
             store,
             harnesses,
             threads: Roster::new(threads),
             open: HashMap::new(),
             active: None,
+            visits: Visits::default(),
             home,
             dictation,
             known_chats,
+            known_scores,
             settings,
             usage,
             updates,
             dialog: None,
+            adding_machine: None,
             settings_file,
             machines: Vec::new(),
             last_machine: last_machine.clone(),
+            any_machine,
             machines_dir,
             connect,
+            pulls,
+            set_up,
+            base,
             theme,
             default_harness,
             permission_choice: permission_mode,
             follow_up,
             title_choice: title_model,
             completed_worktrees,
+            merged_chats,
             models: Rc::default(),
             sidebar_width: sidebar_width
                 .filter(|width| width.is_finite())
@@ -704,6 +834,7 @@ impl Workspace {
             peek_armed: true,
             peek_timer: None,
             problem: startup_problem.or(list_problem),
+            copying: None,
             hovered_row: None,
             row_focus: HashMap::new(),
             was_beside: None,
@@ -711,6 +842,8 @@ impl Workspace {
             subagents_clock: None,
             row_menu: None,
             asking: None,
+            chat_folders: chat_folders.clone(),
+            moving: HashMap::new(),
             prompt_focus: cx.focus_handle(),
             image_focus: cx.focus_handle(),
             quran_focus: cx.focus_handle(),
@@ -731,6 +864,7 @@ impl Workspace {
                 appearance,
                 search_events,
                 focus_lost,
+                order_chosen,
             ],
         };
         for machine in machines {
@@ -740,15 +874,24 @@ impl Workspace {
             }
         }
         workspace.home.update(cx, |home, cx| {
-            home.select_machine(last_machine.as_deref(), cx)
+            home.begin_on(last_machine.as_deref(), cx);
+            if any_machine {
+                home.select_any_machine(cx);
+            }
         });
         workspace.keep_quran_current(cx);
-        workspace.keep_worktrees_tidy(base, cx);
+        workspace.keep_worktrees_tidy(tidied, cx);
         workspace.keep_updates_known(cx);
+        workspace.keep_pulls_known(window, cx);
         workspace.apply_theme(window, cx);
         workspace.focus_home(window, cx);
         workspace.refresh_title_source(cx);
         workspace
+    }
+
+    #[cfg(test)]
+    pub(crate) fn known_scores(&self) -> Entity<KnownScores> {
+        self.known_scores.clone()
     }
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -1012,6 +1155,7 @@ impl Workspace {
             return;
         };
         open.panel_open = !open.panel_open;
+        open.panel_full = false;
         let panel_open = open.panel_open;
         let (view, panel) = (open.view.clone(), open.panel.clone());
         view.update(cx, |view, cx| view.set_panel_open(panel_open, cx));
@@ -1049,8 +1193,16 @@ impl Workspace {
                 office::answer_chat_tool(&mut self.desk(window, cx), call, id, tool);
                 return;
             }
+            Ok(AppTool::Pull(tool)) => {
+                following::answer_pull_tool(&mut self.desk(window, cx), call, &id, tool);
+                return;
+            }
             Ok(AppTool::OpenFile { path, line }) => {
                 self.open_file_for_agent(call, id, path, line, window, cx);
+                return;
+            }
+            Ok(AppTool::ReadTerminal) => {
+                call.answer(self.read_terminal(&id, cx));
                 return;
             }
             Ok(AppTool::UpdatePlan(_)) => {
@@ -1142,6 +1294,36 @@ impl Workspace {
         .detach();
     }
 
+    pub(super) fn read_terminal(&self, chat: &ThreadId, cx: &App) -> ToolOutput {
+        let read = |open: &OpenThread| open.panel.read(cx).read_for(chat, cx);
+        match self.open.values().find_map(read) {
+            Some(text) => ToolOutput::text(text),
+            None => ToolOutput::error(NOTHING_WAS_RUN),
+        }
+    }
+
+    pub fn run_command(&mut self, run: RunCommand, window: &mut Window, cx: &mut Context<Self>) {
+        let RunCommand { command, chat } = run;
+        let Some(thread) = self.open.get(&chat).map(|open| open.thread.clone()) else {
+            return;
+        };
+        self.open_in_panel(window, cx, |panel, window, cx| {
+            panel.run_command(command, thread, window, cx);
+        });
+    }
+
+    pub fn show_in_panel(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog.is_some() || self.asking.is_some() || self.active.is_none() {
+            return;
+        }
+        match kind {
+            Kind::SideChat => self.open_side_chat(window, cx),
+            _ => self.open_in_panel(window, cx, |panel, window, cx| {
+                panel.show(kind, window, cx);
+            }),
+        }
+    }
+
     pub fn open_file(&mut self, link: FileLink, window: &mut Window, cx: &mut Context<Self>) {
         self.open_in_panel(window, cx, |panel, window, cx| {
             panel.open_file(link, window, cx);
@@ -1189,6 +1371,11 @@ impl Workspace {
     }
 
     #[cfg(test)]
+    pub(crate) fn panel_is_in_place_of_the_chat(&self) -> bool {
+        self.panel_fills_window()
+    }
+
+    #[cfg(test)]
     pub(crate) fn open_quran(&self) -> Option<Entity<QuranView>> {
         let (quran, _) = self.quran.as_ref()?;
         self.quran_open.then(|| quran.clone())
@@ -1227,20 +1414,9 @@ impl Workspace {
 
     fn refresh_title_source(&self, cx: &mut Context<Self>) {
         let chat_harness = self.home.read(cx).harness_id();
-        let harness = chat_harness.and_then(|chat_harness| {
-            title::harness_for(
-                &self.harnesses,
-                self.default_harness.as_ref(),
-                &chat_harness,
-            )
-        });
-        let models = harness
-            .as_ref()
-            .and_then(|harness| self.models.get(&harness.id()))
-            .cloned()
-            .unwrap_or_default();
+        let models = self.models.clone();
         self.settings.update(cx, |settings, cx| {
-            settings.set_title_source(harness, models, cx)
+            settings.set_title_source(chat_harness, models, cx)
         });
     }
 
@@ -1302,8 +1478,18 @@ impl Workspace {
         cx.notify();
     }
 
+    #[cfg(test)]
+    pub(crate) fn adding_machine(&self) -> Option<Entity<crate::add_machine_view::AddMachineView>> {
+        Some(self.adding_machine.as_ref()?.view.clone())
+    }
+
     pub(crate) fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let closed = self.dialog.take();
+        let adding = self.adding_machine.take();
+        let was_adding = closed == Some(Dialog::AddMachine);
+        if was_adding && adding.is_some_and(|adding| adding.from_settings) {
+            return self.open_settings(window, cx);
+        }
         match (closed, &self.quran) {
             (Some(Dialog::Quran), Some((quran, _))) => {
                 quran.update(cx, |quran, cx| quran.focus(window, cx))
@@ -1357,18 +1543,31 @@ impl Workspace {
                 self.choose_completed_worktrees(*choice, cx);
                 Settings::write_one(&self.settings_file, "completed_worktrees", choice)
             }
+            SettingsEvent::MergedChatsChosen(choice) => {
+                self.choose_merged_chats(*choice);
+                Settings::write_one(&self.settings_file, "merged_chats", choice)
+            }
             SettingsEvent::UpdateChecksChosen(choice) => {
                 self.updates
                     .update(cx, |updates, cx| updates.choose_checks(*choice, cx));
                 Settings::write_one(&self.settings_file, "update_checks", choice)
+            }
+            SettingsEvent::ModelScoresChosen(choice) => {
+                self.known_scores
+                    .update(cx, |scores, cx| scores.choose(*choice, cx));
+                Settings::write_one(&self.settings_file, "model_scores", choice)
             }
             SettingsEvent::DictationWordsChosen(words) => {
                 self.dictation
                     .update(cx, |dictation, _| dictation.set_words(words.clone()));
                 Settings::write_one(&self.settings_file, "dictation_words", words)
             }
-            SettingsEvent::MachineAdded { ssh, folder } => {
-                self.add_machine(ssh, folder, window, cx);
+            SettingsEvent::MachineWanted => {
+                self.open_add_machine(window, cx);
+                Ok(())
+            }
+            SettingsEvent::MachineUpdated(name) => {
+                self.update_host(name, Consent::Given, cx);
                 Ok(())
             }
             SettingsEvent::MachineRemoved(name) => {
@@ -1424,6 +1623,12 @@ impl Workspace {
         if self.dialog.is_some() || self.asking.is_some() {
             return;
         }
+        self.note_page_left(cx);
+        self.show_blank(window, cx);
+        self.visits.add(Visit::Blank);
+    }
+
+    fn show_blank(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mode = self.permission_choice.resolve(&self.threads);
         self.show_home(Turn::ToBlank(mode), window, cx);
         self.home.update(cx, |home, cx| {
@@ -1483,6 +1688,7 @@ impl Workspace {
         self.remember_machine(&id);
         office::name_chat(&mut self.desk(window, cx), &id, &described);
         if !moved_on {
+            self.note_page_became(&id);
             self.clear_search(window, cx);
             self.select(id, window, cx);
         }
@@ -1527,9 +1733,15 @@ impl Workspace {
             Some(name) => {
                 let known = self.machine(&name).context("Its machine was removed.")?;
                 let is_online = !self.is_offline(&meta);
-                known.place.link.watch(id.clone());
-                let place = known.place.clone();
-                Thread::there(meta, place, known.harnesses.clone()).online(is_online)
+                let (place, harnesses) = (known.place.clone(), known.harnesses.clone());
+                let thread = match meta.beside.is_some() && self.threads.get(&id).is_none() {
+                    true => Thread::not_started_there(meta, place, harnesses),
+                    false => {
+                        place.link.watch(id.clone());
+                        Thread::there(meta, place, harnesses)
+                    }
+                };
+                thread.online(is_online)
             }
         };
         let thread = cx.new(|_| thread);
@@ -1566,7 +1778,9 @@ impl Workspace {
         let follow_up = self.follow_up;
         let view = cx.new(|cx| {
             let (dictation, known_chats) = (self.dictation.clone(), self.known_chats.clone());
-            let mut view = ThreadView::new(thread.clone(), dictation, known_chats, window, cx);
+            let scores = self.known_scores.clone();
+            let mut view =
+                ThreadView::new(thread.clone(), dictation, known_chats, scores, window, cx);
             view.set_models(models, cx);
             view.set_follow_up(follow_up);
             view.set_sidebar_hidden(sidebar_hidden, cx);
@@ -1583,7 +1797,7 @@ impl Workspace {
                 }
                 if let ThreadEvent::MetaChanged = event {
                     if this.is_on_screen(&thread.read(cx).state().meta().id, cx) {
-                        thread.update(cx, |thread, cx| thread.mark_seen(cx));
+                        see_news(thread, cx);
                     }
                     let meta = thread.read(cx).state().meta().clone();
                     if let Some(open) = this.open.get(&meta.id) {
@@ -1593,6 +1807,7 @@ impl Workspace {
                     }
                     let (id, is_here) = (meta.id.clone(), meta.machine.is_none());
                     this.threads.update(meta);
+                    this.list_once_started(&id, window, cx);
                     if is_here {
                         office::look_for_reports(&mut this.desk(window, cx), &id);
                     }
@@ -1614,22 +1829,49 @@ impl Workspace {
                 ThreadViewEvent::StopRequested(subagent) => {
                     this.stop_chat(subagent, window, cx);
                 }
+                ThreadViewEvent::MenuRequested(position) => {
+                    this.open_title_menu(id.clone(), *position, cx);
+                }
                 ThreadViewEvent::ShowBackground => this.show_background(&id, window, cx),
                 ThreadViewEvent::ShowSubagents => this.show_subagents(window, cx),
+                ThreadViewEvent::ShowPull => this.show_pull(window, cx),
                 ThreadViewEvent::OpenOnPage => this.select(id.clone(), window, cx),
+                ThreadViewEvent::MoveRequested(to) => {
+                    this.ask_to_move(&id, to.clone(), window, cx);
+                }
             },
         );
         let panel = cx.new(|cx| Panel::new(thread.clone(), self.terminal_command.clone(), cx));
         let panel_events = cx.subscribe_in(&panel, window, {
-            let view = view.downgrade();
+            let (view, thread) = (view.downgrade(), thread.downgrade());
             move |this, _, event: &PanelEvent, window, cx| match event {
                 PanelEvent::AddToChat(block) => {
+                    if this.panel_fills_window() {
+                        this.show_session(window, cx);
+                    }
                     view.update(cx, |view, cx| view.add_to_composer(block, window, cx))
                         .ok();
                 }
                 PanelEvent::StopRequested(subagent) => {
                     this.stop_chat(subagent, window, cx);
                 }
+                PanelEvent::Pull(ask) => {
+                    let id = thread.read_with(cx, |thread, _| thread.state().meta().id.clone());
+                    if let Ok(id) = id {
+                        this.answer_pull(&id, ask, window, cx);
+                    }
+                }
+                PanelEvent::Propose { to, proposal } => {
+                    let question = Question::Merge {
+                        view: to.clone(),
+                        method: proposal.methods.first().copied(),
+                        proposal: proposal.clone(),
+                    };
+                    this.ask(question, window, cx);
+                }
+                PanelEvent::SideChatRequested => this.open_side_chat(window, cx),
+                PanelEvent::FillWindow => this.fill_window(window, cx),
+                PanelEvent::ShowSession => this.show_session(window, cx),
             }
         });
         Ok(OpenThread {
@@ -1637,6 +1879,7 @@ impl Workspace {
             view,
             panel,
             panel_open: false,
+            panel_full: false,
             _events: [thread_events, view_events, panel_events],
         })
     }
@@ -1662,15 +1905,23 @@ impl Workspace {
     }
 
     pub(crate) fn select(&mut self, id: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        self.note_page_left(cx);
+        if self.show_chat(id.clone(), window, cx) {
+            self.visits.add(Visit::Chat(id));
+        }
+    }
+
+    fn show_chat(&mut self, id: ThreadId, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self.threads.iter().any(|meta| meta.id == id) {
-            return;
+            return false;
         }
         if let Err(error) = self.ensure_open(&id, window, cx) {
             self.problem = Some(format!("{error:#}").into());
             cx.notify();
-            return;
+            return false;
         }
-        if let Some(open) = self.open.get(&id) {
+        if let Some(open) = self.open.get_mut(&id) {
+            open.panel_full = false;
             open.thread.update(cx, |thread, cx| thread.mark_seen(cx));
             open.view
                 .update(cx, |view, cx| view.focus_input(window, cx));
@@ -1686,6 +1937,7 @@ impl Workspace {
         self.problem.take_if(|problem| problem == CHAT_IS_GONE);
         self.active = Some(id);
         cx.notify();
+        true
     }
 
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1920,6 +2172,9 @@ impl Workspace {
 
     fn focus_current(&self, window: &mut Window, cx: &mut Context<Self>) {
         match self.active_open() {
+            Some(open) if self.panel_fills_window() => {
+                open.panel.update(cx, |panel, cx| panel.focus(window, cx));
+            }
             Some(open) => open
                 .view
                 .update(cx, |view, cx| view.focus_input(window, cx)),
@@ -1958,12 +2213,20 @@ impl Workspace {
         self.change(id, &Change::Snoozed(snoozed), cx);
     }
 
+    fn open_title_menu(&mut self, id: ThreadId, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.open_row_menu(id, position, cx);
+        if let Some(menu) = &mut self.row_menu {
+            menu.under_title = true;
+        }
+    }
+
     fn open_row_menu(&mut self, id: ThreadId, position: Point<Pixels>, cx: &mut Context<Self>) {
         if self.is_draft(&id, cx) {
             self.row_menu = Some(RowMenu {
                 id,
                 position,
-                offers: Offers::Actions(&[RowAction::Discard]),
+                offers: Offers::Actions(vec![RowAction::Discard]),
+                under_title: false,
             });
             cx.notify();
             return;
@@ -1972,12 +2235,15 @@ impl Workspace {
             return;
         };
         let families = self.families(cx);
-        let is_running = families.is_running(&id, self.activity(&id, cx));
-        let section = meta.section(families.now, is_running);
+        let activity = self.activity(&id, cx);
+        let section = meta.section(families.now, families.is_running(&id, activity));
+        let can_mark_unread = !activity.is_in_turn() && meta.can_mark_unread(families.now);
+        let offered = RowAction::offered_in(section, can_mark_unread);
         self.row_menu = Some(RowMenu {
             id,
             position,
-            offers: Offers::Actions(RowAction::offered_in(section)),
+            offers: Offers::Actions(offered),
+            under_title: false,
         });
         cx.notify();
     }
@@ -1987,6 +2253,7 @@ impl Workspace {
             id,
             position,
             offers: Offers::Snoozes(snooze_choices(&jiff::ZonedDateTime::now())),
+            under_title: false,
         });
         cx.notify();
     }
@@ -1996,6 +2263,7 @@ impl Workspace {
             id,
             position,
             offers,
+            under_title,
         }) = self.row_menu.take()
         else {
             return;
@@ -2009,8 +2277,15 @@ impl Workspace {
             Offers::Actions(actions) => match actions.get(index) {
                 Some(RowAction::Complete) => self.set_completed(&id, true, cx),
                 Some(RowAction::Reopen) => self.set_completed(&id, false, cx),
-                Some(RowAction::Snooze) => self.open_snooze_menu(id, position, cx),
+                Some(RowAction::Snooze) => {
+                    self.open_snooze_menu(id, position, cx);
+                    if let Some(menu) = &mut self.row_menu {
+                        menu.under_title = under_title;
+                    }
+                }
                 Some(RowAction::Wake) => self.set_snoozed(&id, None, cx),
+                Some(RowAction::MarkUnread) => self.change(&id, &Change::Unread, cx),
+                Some(RowAction::Rename) => self.ask_to_rename(id, window, cx),
                 Some(RowAction::CopyLink) => self.copy_link(&id, cx),
                 Some(RowAction::Delete) => self.ask_to_delete(id, window, cx),
                 Some(RowAction::Discard) => self.ask_to_discard(id, window, cx),
@@ -2081,6 +2356,39 @@ impl Workspace {
         self.ask(question, window, cx);
     }
 
+    pub(crate) fn ask_to_rename(
+        &mut self,
+        id: ThreadId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(meta) = self.threads.iter().find(|meta| meta.id == id) else {
+            return;
+        };
+        let title = meta.title.clone();
+        let name = cx.new(|cx| {
+            let mut name = LineInput::new("Name", window, cx);
+            name.set_text(&title, window, cx);
+            name
+        });
+        let _submitted = cx.subscribe_in(
+            &name,
+            window,
+            |this, _, event: &LineInputEvent, window, cx| {
+                if let LineInputEvent::Submitted(_) = event {
+                    this.confirm_question(window, cx);
+                }
+            },
+        );
+        self.asking = Some(Question::Rename {
+            chat: id,
+            name: name.clone(),
+            _submitted,
+        });
+        name.update(cx, |name, cx| name.focus(window, cx));
+        cx.notify();
+    }
+
     fn ask(&mut self, question: Question, window: &mut Window, cx: &mut Context<Self>) {
         self.asking = Some(question);
         window.focus(&self.prompt_focus, cx);
@@ -2088,12 +2396,19 @@ impl Workspace {
     }
 
     fn cancel_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.asking = None;
+        if let Some(Question::Bring(_)) = self.asking.take() {
+            self.home.update(cx, |home, cx| home.given_up(cx));
+        }
         self.focus_current(window, cx);
         cx.notify();
     }
 
     pub(crate) fn confirm_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Question::Rename { name, .. }) = &self.asking
+            && name.read(cx).text(cx).trim().is_empty()
+        {
+            return;
+        }
         match self.asking.take() {
             Some(Question::Delete { chat, worktree }) => {
                 let worktree = match worktree {
@@ -2110,6 +2425,28 @@ impl Workspace {
                 cx.notify();
             }
             Some(Question::Discard { draft }) => self.discard(&draft, window, cx),
+            Some(Question::Move { chat, to }) => self.move_chat(chat, to, window, cx),
+            Some(Question::Merge {
+                view,
+                proposal,
+                method,
+            }) => {
+                let change = PullChange::Merge {
+                    method: method.unwrap_or(Method::Merge),
+                    commit: proposal.commit,
+                };
+                view.update(cx, |view, cx| view.change(change, cx)).ok();
+            }
+            Some(Question::Bring(packing)) => {
+                self.send_along(*packing, window, cx);
+                self.focus_current(window, cx);
+            }
+            Some(Question::Rename { chat, name, .. }) => {
+                let title = name.read(cx).text(cx);
+                self.change(&chat, &Change::Renamed(title), cx);
+                self.focus_current(window, cx);
+                cx.notify();
+            }
             None => {}
         }
     }
@@ -2184,6 +2521,11 @@ impl Workspace {
     }
 
     #[cfg(test)]
+    pub(crate) fn asking_to_rename(&self) -> bool {
+        matches!(self.asking, Some(Question::Rename { .. }))
+    }
+
+    #[cfg(test)]
     pub(crate) fn fate_of_worktree(&self) -> Option<Fate> {
         match &self.asking {
             Some(Question::Delete { worktree, .. }) => worktree.as_ref()?.fate.clone(),
@@ -2197,8 +2539,20 @@ impl Workspace {
     }
 
     #[cfg(test)]
+    pub(crate) fn asking_to_merge(&self) -> Option<Proposal> {
+        match &self.asking {
+            Some(Question::Merge { proposal, .. }) => Some(proposal.clone()),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn asking_to_edit(&self) -> bool {
         matches!(self.asking, Some(Question::Edit { .. }))
+    }
+
+    fn active_open_mut(&mut self) -> Option<&mut OpenThread> {
+        self.open.get_mut(self.active.as_ref()?)
     }
 
     fn active_open(&self) -> Option<&OpenThread> {
@@ -2418,17 +2772,22 @@ impl Workspace {
         let unseen = meta.unseen.map(|unseen| match unseen {
             Unseen::Reply => RowStatus::new("New reply", theme::sidebar_success()),
             Unseen::Failure => RowStatus::new("Failed", theme::sidebar_danger()),
+            Unseen::Marked => RowStatus::new("Unread", theme::sidebar_accent()),
         });
         let woke = meta
             .woke_at(families.now)
             .map(|_| RowStatus::new("Woke up", theme::sidebar_accent()));
-        unseen.or(woke).or_else(|| {
-            let has_background = under.has_background() || glance.activity == Activity::Background;
-            has_background.then(|| {
-                RowStatus::new("Running in background", theme::sidebar_muted())
-                    .briefly("In background")
+        unseen
+            .or(woke)
+            .or_else(|| {
+                let has_background =
+                    under.has_background() || glance.activity == Activity::Background;
+                has_background.then(|| {
+                    RowStatus::new("Running in background", theme::sidebar_muted())
+                        .briefly("In background")
+                })
             })
-        })
+            .or_else(|| pulls::row_status(meta))
     }
 
     fn harness_badge(&self, meta: &ThreadMeta) -> gpui::AnyElement {
@@ -2898,13 +3257,61 @@ impl Workspace {
         ))
     }
 
-    fn render_question(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_method(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Some(Question::Merge {
+            proposal, method, ..
+        }) = &self.asking
+        else {
+            return None;
+        };
+        let options: Vec<(Method, &'static str)> = proposal
+            .methods
+            .iter()
+            .map(|method| (*method, method.label()))
+            .collect();
+        let chosen = (*method)?;
+        if options.len() == 1 {
+            let only = format!("Method: {}", chosen.label());
+            let only = div().text_color(theme::muted()).child(only);
+            return Some(only.into_any_element());
+        }
+        let this = cx.entity();
+        let choose = move |choice, _: &mut Window, cx: &mut App| {
+            this.update(cx, |this, cx| this.choose_method(choice, cx));
+        };
+        let segments = ui::segments("merge-method", "Method", &options, chosen, choose);
+        Some(div().pt_1().flex().child(segments).into_any_element())
+    }
+
+    pub(crate) fn choose_method(&mut self, choice: Method, cx: &mut Context<Self>) {
+        if let Some(Question::Merge { method, .. }) = &mut self.asking {
+            *method = Some(choice);
+            cx.notify();
+        }
+    }
+
+    fn render_question(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let doomed = match self.asking.as_ref()? {
             Question::Delete { worktree, .. } => worktree.as_ref(),
-            Question::Edit { .. } | Question::Discard { .. } => None,
+            Question::Edit { .. }
+            | Question::Discard { .. }
+            | Question::Move { .. }
+            | Question::Merge { .. }
+            | Question::Rename { .. }
+            | Question::Bring(_) => None,
+        };
+        let packing = match self.asking.as_ref()? {
+            Question::Bring(packing) => Some(packing),
+            _ => None,
+        };
+        let name = match self.asking.as_ref()? {
+            Question::Rename { name, .. } => Some(name.clone()),
+            _ => None,
         };
         let mut leaves_subagents = false;
+        let mut lacks_harness = None;
         let mut has_attachments = false;
+        let mut own_folder = None;
         let (question, consequence, action) = match self.asking.as_ref()? {
             Question::Delete { chat, .. } => {
                 leaves_subagents = delegation::subagents_of(chat, &self.threads)
@@ -2912,6 +3319,13 @@ impl Workspace {
                     .is_some();
                 let meta = self.threads.iter().find(|meta| meta.id == *chat)?;
                 let place = meta.machine.as_deref().unwrap_or("this Mac");
+                own_folder = meta.own_folder.then(|| {
+                    let folder = match meta.machine {
+                        Some(_) => meta.working_dir.display().to_string(),
+                        None => paths::abbreviate_home(&meta.working_dir),
+                    };
+                    format!("Its folder, {folder}, goes too only if it is empty.")
+                });
                 (
                     format!("Delete \u{201c}{}\u{201d}?", meta.title),
                     format!(
@@ -2940,19 +3354,71 @@ impl Workspace {
                     "Discard",
                 )
             }
+            Question::Move { chat, to } => {
+                lacks_harness = self
+                    .threads
+                    .get(chat)
+                    .and_then(|meta| self.lacks_harness_of(meta, to.as_deref()))
+                    .map(|lacks| format!("{lacks}, so pick another model after the move."));
+                leaves_subagents = delegation::subagents_of(chat, &self.threads)
+                    .next()
+                    .is_some();
+                let meta = self.threads.get(chat)?;
+                let from = machine_in_words(meta.machine.as_deref());
+                let to = machine_in_words(to.as_deref());
+                (
+                    format!("Move \u{201c}{}\u{201d} to {to}?", meta.title),
+                    format!(
+                        "It goes on there with its conversation. In a git repository its commits \
+                         and uncommitted changes go along, into a new worktree. It is then \
+                         removed from {from}. Files that git ignores, and files you attached, \
+                         stay behind."
+                    ),
+                    "Move",
+                )
+            }
+            Question::Merge { proposal, .. } => (
+                proposal.question.clone(),
+                proposal.consequence.clone(),
+                match proposal.methods.is_empty() {
+                    true => "Put in the queue",
+                    false => "Merge",
+                },
+            ),
+            Question::Bring(packing) => (packing.question(), packing.consequence(), "Send"),
+            Question::Rename { .. } => ("Rename this chat".to_owned(), String::new(), "Rename"),
         };
+        let warnings = match self.asking.as_ref()? {
+            Question::Merge { proposal, .. } => proposal.warnings.clone(),
+            _ => Vec::new(),
+        };
+        let is_a_move = matches!(self.asking, Some(Question::Move { .. }));
+        let method = self.render_method(cx);
         let question = SharedString::from(question);
-        let more = [
+        let explained = [
+            (!consequence.is_empty()).then_some(consequence),
+            lacks_harness,
             leaves_subagents.then(|| SUBAGENTS_STAY.to_owned()),
             has_attachments.then(|| ATTACHED_FILES_STAY.to_owned()),
+            own_folder,
             doomed.and_then(Doomed::consequence),
         ];
-        let more: Vec<String> = more.into_iter().flatten().collect();
-        let description = [consequence.clone()]
+        let about_files = packing.map(|packing| packing.more()).unwrap_or_default();
+        let explained: Vec<String> = explained
             .into_iter()
-            .chain(more.clone())
-            .collect::<Vec<_>>()
-            .join(" ");
+            .flatten()
+            .chain(warnings)
+            .chain(about_files)
+            .collect();
+        let description = explained.join(" ");
+        let role = match name {
+            Some(_) => Role::Dialog,
+            None => Role::AlertDialog,
+        };
+        let confirm = match name.is_some() || packing.is_some() || is_a_move {
+            true => button("confirm-question", action),
+            false => danger_button("confirm-question", action),
+        };
         let panel = div()
             .w(px(PROMPT_WIDTH))
             .flex()
@@ -2970,11 +3436,24 @@ impl Workspace {
                     .font_weight(FontWeight::MEDIUM)
                     .child(question.clone()),
             )
-            .child(div().text_color(theme::muted()).child(consequence))
             .children(
-                more.into_iter()
+                explained
+                    .into_iter()
                     .map(|consequence| div().text_color(theme::muted()).child(consequence)),
             )
+            .children(method)
+            .children(packing.map(|packing| self.render_packing(packing, cx)))
+            .children(name.map(|name| {
+                div()
+                    .h(px(32.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(theme::CONTROL_RADIUS))
+                    .border_1()
+                    .border_color(ui::field_border(name.read(cx).is_focused(window, cx)))
+                    .bg(theme::surface())
+                    .child(name)
+            }))
             .child(
                 div()
                     .flex()
@@ -2989,7 +3468,7 @@ impl Workspace {
                             cx.listener(|this, _, window, cx| this.keep_worktree(window, cx)),
                         )
                     }))
-                    .child(danger_button("confirm-question", action).on_click(
+                    .child(confirm.on_click(
                         cx.listener(|this, _, window, cx| this.confirm_question(window, cx)),
                     )),
             );
@@ -3023,13 +3502,19 @@ impl Workspace {
             .child(panel);
         let dialog = ui::keep_focus(
             "question",
-            Role::AlertDialog,
+            role,
             question,
             &self.prompt_focus,
             false,
             dialog,
         );
-        Some(dialog.aria_description(description).into_any_element())
+        Some(
+            dialog
+                .when(!description.is_empty(), |dialog| {
+                    dialog.aria_description(description)
+                })
+                .into_any_element(),
+        )
     }
 
     fn sidebar_title(&self, top_bar: Div) -> Div {
@@ -3213,6 +3698,9 @@ impl Workspace {
     }
 
     fn render_panel(&self, content: AnyElement, window: &Window, cx: &mut Context<Self>) -> Div {
+        if self.panel_fills_window() {
+            return div().flex_1().min_w_0().h_full().child(content);
+        }
         let resizing = self.resizing == Some(Edge::Panel);
         let resize_handle = div()
             .id("panel-resize")
@@ -3355,15 +3843,19 @@ impl Render for Workspace {
         let panel = self
             .beside_chat()
             .map(|content| self.render_panel(content, window, cx));
+        let fills_window = self.panel_fills_window();
         let beside_page = match panel {
+            Some(_) if fills_window => self.width_beside_sidebar(window),
             Some(_) => self.shown_panel_width(window),
             None => 0.,
         };
         let page_width = self.width_beside_sidebar(window) - beside_page;
         let main = div().relative().flex_1().min_w_0().h_full();
         if let Some(beside) = self.view_beside(cx) {
-            let family = self.family_of(&beside.read(cx).chat(cx), cx);
+            let chat = beside.read(cx).chat(cx);
+            let (family, moves) = (self.family_of(&chat, cx), self.moves_of(&chat));
             beside.update(cx, |view, _| {
+                view.set_moves(moves);
                 view.set_beside(true);
                 view.set_page_width(beside_page - PANEL_BORDER);
                 view.set_family(family);
@@ -3374,11 +3866,20 @@ impl Render for Workspace {
             Some((view, panel)) => {
                 let family = self.active.as_ref().map(|id| self.family_of(id, cx));
                 let family = family.unwrap_or_default();
-                panel.update(cx, |panel, _| panel.set_family(family.clone()));
+                let moves = self.active.as_ref().map(|id| self.moves_of(id));
+                let moves = moves.unwrap_or_default();
+                let starts_at_edge = self.sidebar_hidden;
+                panel.update(cx, |panel, _| {
+                    panel.set_family(family.clone());
+                    panel.set_place(fills_window, starts_at_edge);
+                });
+                let menu_open = self.row_menu.as_ref().is_some_and(|menu| menu.under_title);
                 view.update(cx, |view, _| {
                     view.set_beside(false);
+                    view.set_moves(moves);
                     view.set_page_width(page_width);
                     view.set_family(family);
+                    view.set_menu_open(menu_open);
                 });
                 main.child(view)
             }
@@ -3391,6 +3892,14 @@ impl Render for Workspace {
         div()
             .relative()
             .size_full()
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|this, _, window, cx| this.go(Direction::Back, window, cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Forward),
+                cx.listener(|this, _, window, cx| this.go(Direction::Forward, window, cx)),
+            )
             .flex()
             .flex_col()
             .when(!on_glass, |root| root.bg(theme::background()))
@@ -3403,7 +3912,7 @@ impl Render for Workspace {
                     .when(!self.sidebar_hidden, |row| {
                         row.child(self.render_sidebar(window, cx))
                     })
-                    .child(main)
+                    .when(!fills_window, |row| row.child(main))
                     .children(panel),
             )
             .children(self.problem.clone().map(problem_banner))
@@ -3418,11 +3927,15 @@ impl Render for Workspace {
                 Dialog::Settings => Some(self.settings.clone().into_any_element()),
                 Dialog::Usage => Some(self.usage.clone().into_any_element()),
                 Dialog::Updates => Some(self.updates.clone().into_any_element()),
+                Dialog::AddMachine => {
+                    let adding = self.adding_machine.as_ref()?;
+                    Some(adding.view.clone().into_any_element())
+                }
                 Dialog::Quran => self.render_large_quran(cx),
                 Dialog::Image(image) => Some(self.render_full_image(image, window, cx)),
             }))
             .children(self.render_row_menu(window, cx))
-            .children(self.render_question(cx))
+            .children(self.render_question(window, cx))
     }
 }
 
