@@ -91,6 +91,9 @@ fn only_what_is_still_open_or_still_stands_is_kept_of_a_review() {
     let authors = request.threads[0].comments.iter();
     let authors: Vec<_> = authors.map(|comment| comment.author.as_str()).collect();
     assert_eq!(authors, ["kim", "ghost"]);
+    let allowed = request.threads.iter();
+    let allowed: Vec<_> = allowed.map(|it| (it.can_reply, it.can_resolve)).collect();
+    assert_eq!(allowed, [(true, true), (false, false)]);
 
     let remarks: Vec<_> = request
         .remarks

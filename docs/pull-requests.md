@@ -46,7 +46,7 @@ Read on 2026-12-24: the source of T3 Code (`4305791`), Orca (`1b9df96`) and Herd
    it names the commit it read, and merges nothing GitHub would not. News about a request
    never asks an agent to merge.
 4. **Nothing is posted that you did not see**, unless you asked the agent to do it.
-   The app never comments on GitHub by itself.
+   The app never comments on GitHub by itself. "Reply" sends what you wrote, and nothing else.
 5. **Git is only changed where the chat is alone.** The app commits only in the
    chat's own worktree. In a shared checkout another chat's files could end up in
    the commit, so there the button asks the agent instead. Pushing a branch and
@@ -103,7 +103,7 @@ In the panel, key P, `pull_view.rs`. From top to bottom:
 - **Checks**: failed ones first, then running ones, then one line for the rest
   ("14 passed"). A failed check opens to the end of its log.
 - **Comments**: review threads that are not resolved, each with its file and line,
-  which opens the file. Under each: "Add to chat", and from step 6 "Reply" and "Resolve".
+  which opens the file. On each: "Add to chat", "Reply" and "Resolve".
 - **Commits** and the description, folded.
 
 Comments are drawn with `ui::markdown`, so they load no images from elsewhere.

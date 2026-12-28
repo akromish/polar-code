@@ -1,0 +1,3 @@
+mutation Resolve($input: ResolveReviewThreadInput!) {
+  resolveReviewThread(input: $input) { clientMutationId }
+}

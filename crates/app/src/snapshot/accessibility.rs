@@ -818,6 +818,14 @@ fn the_pull_request_of_a_chat() {
     app.press("enter");
     app.check("panel, a pull request with everything open", &[]);
 
+    app.tab_to("Reply");
+    app.press("enter");
+    assert_eq!(app.focused(), "Reply");
+    app.check("panel, a reply to a comment", &[]);
+    app.tab_to("Cancel");
+    app.press("enter");
+    assert_eq!(app.focused(), "Pull request");
+
     app.tab_to("src/tiles/cache.rs:118");
     app.press("enter");
     app.cx.update(|_, cx| {

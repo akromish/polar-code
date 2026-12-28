@@ -50,6 +50,8 @@ query Read($owner: String!, $name: String!, $number: Int!) {
           isOutdated
           path
           line
+          viewerCanReply
+          viewerCanResolve
           comments(first: 30) {
             nodes { author { __typename login } body publishedAt }
           }

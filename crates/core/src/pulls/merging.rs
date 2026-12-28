@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::{Gate, Next, PullReport, PullRequest, State, counted};
+use super::{Gate, Next, PullReport, PullRequest, ReviewThread, State, counted};
 
 const SHORT_COMMIT: usize = 7;
 
@@ -66,6 +66,8 @@ pub enum PullChange {
     StopWaiting,
     MarkAsReady,
     UpdateBranch { commit: String },
+    Reply { thread: String, text: String },
+    Resolve { thread: String },
 }
 
 impl PullChange {
@@ -74,7 +76,16 @@ impl PullChange {
             Self::Merge { commit, .. }
             | Self::MergeWhenReady { commit, .. }
             | Self::UpdateBranch { commit } => Some(commit),
-            Self::StopWaiting | Self::MarkAsReady => None,
+            Self::StopWaiting | Self::MarkAsReady | Self::Reply { .. } | Self::Resolve { .. } => {
+                None
+            }
+        }
+    }
+
+    pub fn thread(&self) -> Option<&str> {
+        match self {
+            Self::Reply { thread, .. } | Self::Resolve { thread } => Some(thread),
+            _ => None,
         }
     }
 
@@ -97,6 +108,11 @@ impl PullChange {
             Self::StopWaiting => request.state.is_open() && !request.waits_to_merge(),
             Self::MarkAsReady => !request.is_draft,
             Self::UpdateBranch { commit } => request.commit != *commit,
+            Self::Reply { thread, text } => {
+                let thread = request.thread(thread);
+                thread.is_some_and(|thread| thread.ends_with(text))
+            }
+            Self::Resolve { thread } => request.thread(thread).is_none(),
         }
     }
 }
@@ -110,7 +126,34 @@ pub struct Proposal {
     pub commit: String,
 }
 
+impl ReviewThread {
+    fn ends_with(&self, text: &str) -> bool {
+        let last = self.comments.last();
+        last.is_some_and(|last| last.text.trim() == text.trim())
+    }
+
+    fn allows(&self, change: &PullChange) -> Result<(), &'static str> {
+        match change {
+            PullChange::Reply { text, .. } if text.trim().is_empty() => Err("The reply is empty."),
+            PullChange::Reply { text, .. } if self.ends_with(text) => {
+                Err("Nothing was sent, because the thread already ends with these words.")
+            }
+            PullChange::Reply { .. } if !self.can_reply => {
+                Err("Nothing was sent, because GitHub does not let you reply here.")
+            }
+            PullChange::Resolve { .. } if !self.can_resolve => {
+                Err("Nothing was changed, because GitHub does not let you resolve this.")
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 impl PullRequest {
+    pub fn thread(&self, id: &str) -> Option<&ReviewThread> {
+        self.threads.iter().find(|thread| thread.id == id)
+    }
+
     pub fn can_be_merged(&self) -> bool {
         self.standing(0, 0).next == Some(Next::Merge)
     }
@@ -215,6 +258,13 @@ impl PullReport {
         }
         let request = self.request.as_ref();
         let request = request.ok_or("This chat has no pull request.")?;
+        if let Some(thread) = change.thread() {
+            let thread = request.thread(thread);
+            thread
+                .ok_or("Nothing was sent, because this thread is no longer open.")?
+                .allows(change)?;
+            return Ok(request);
+        }
         let says = self.says().unwrap_or_default();
         if change
             .commit()
@@ -245,6 +295,7 @@ impl PullReport {
             PullChange::UpdateBranch { .. } => {
                 request.state.is_open() && request.gate == Gate::Behind
             }
+            PullChange::Reply { .. } | PullChange::Resolve { .. } => true,
         };
         match is_possible {
             true => Ok(request),
@@ -396,6 +447,42 @@ mod tests {
             assert!(waits.allows(&when_ready()).is_err());
             assert!(waits.allows(&PullChange::StopWaiting).is_ok());
         }
+    }
+
+    #[test]
+    fn a_thread_is_answered_and_resolved_where_github_allows_it_and_only_once() {
+        let reply = |text: &str| PullChange::Reply {
+            thread: "t1".into(),
+            text: text.into(),
+        };
+        let resolve = PullChange::Resolve {
+            thread: "t1".into(),
+        };
+        let open = report(|request| request.threads = vec![thread("Why?")]);
+        assert!(open.allows(&reply("It is faster.")).is_ok());
+        assert!(open.allows(&resolve).is_ok());
+        assert!(open.allows(&reply(" \n")).is_err());
+        assert!(open.allows(&reply("Why?\n")).is_err());
+        assert!(report(|_| {}).allows(&resolve).is_err());
+        let not_mine = report(|request| {
+            request.threads = vec![ReviewThread {
+                can_reply: false,
+                can_resolve: false,
+                ..thread("Why?")
+            }];
+        });
+        assert!(not_mine.allows(&reply("It is faster.")).is_err());
+        assert!(not_mine.allows(&resolve).is_err());
+
+        let mut now = open.request.unwrap();
+        assert!(!reply("It is faster.").is_done_in(&now));
+        assert!(!resolve.is_done_in(&now));
+        let answered = thread("It is faster.").comments;
+        now.threads[0].comments.extend(answered);
+        assert!(reply("It is faster.\n").is_done_in(&now));
+        now.threads.clear();
+        assert!(resolve.is_done_in(&now));
+        assert!(!reply("It is faster.").is_done_in(&now));
     }
 
     #[test]

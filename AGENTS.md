@@ -1421,6 +1421,11 @@ look and carries a step out, and `pull_view.rs` draws the tab.
   change and reads again. A change names the commit it is about, and GitHub is told that commit
   too. If the answer is lost, the second reading decides whether it was done
   (`PullChange::is_done_in`); it is never sent twice.
+- "Reply" and "Resolve" are `PullChange`s too. They name a thread and no commit, and GitHub says for
+  each thread whether the user may (`ReviewThread::can_reply`, `can_resolve`). A reply counts as sent
+  if the thread ends with its words, and is refused if it already does, so it is never sent twice. The agent
+  has no tool for either: only the user writes on GitHub. `pull_view/replies.rs` keeps what is being
+  written until it was sent or its thread is gone, and says a refusal in the thread itself.
 - Looks are numbered (`Pulls::begin`), so one that began before a change cannot put the old
   state back.
 - A merge asks first (`Question::Merge`), with a `Proposal` that `core` words. With a merge

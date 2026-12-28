@@ -172,6 +172,8 @@
        "isOutdated": false,
        "path": "src/cache.rs",
        "line": 12,
+       "viewerCanReply": true,
+       "viewerCanResolve": true,
        "comments": {
         "nodes": [
          {
@@ -196,6 +198,8 @@
        "isOutdated": true,
        "path": "src/main.rs",
        "line": null,
+       "viewerCanReply": true,
+       "viewerCanResolve": true,
        "comments": {
         "nodes": [
          {
@@ -215,6 +219,8 @@
        "isOutdated": true,
        "path": "src/main.rs",
        "line": null,
+       "viewerCanReply": false,
+       "viewerCanResolve": false,
        "comments": {
         "nodes": [
          {

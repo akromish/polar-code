@@ -1223,7 +1223,11 @@ Under it, 16 in from the edges and all in 13 px but for the first line:
   others are one line, "14 passed, 2 skipped", which opens to the list.
 - **Comments.** Each open thread is a `surface` card: its file and line in 12 px mono
   `accent`, which opens the file, "outdated" if the code has changed since, and "Add to chat";
-  then under a hairline what was said, each with its author in Medium and its age. Other
+  then under a hairline what was said, each with its author in Medium and its age. At its lower
+  right stand "Reply" and "Resolve", each only where GitHub allows it. "Reply" opens a field
+  there with "Cancel" and, once something is written, "Send reply" (Cmd+Return). While one of them
+  goes out, "Sending…" or "Resolving…" stands there in `muted`, and what GitHub refused is said in
+  `danger` over the field, which keeps its words. Other
   comments are a line with the author and how they begin, closed, and open from the start if
   the reviewer asks for changes.
 - The commits and the description, closed.

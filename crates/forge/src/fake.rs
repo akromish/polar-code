@@ -1,7 +1,9 @@
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use polar_core::pulls::{Gate, Merging, Method, NewRequest, PullChange, Review, State, Trouble};
+use polar_core::pulls::{
+    Comment, Gate, Merging, Method, NewRequest, PullChange, Review, State, Trouble,
+};
 use polar_core::{PullRequest, Repository};
 
 use crate::{Budget, Forge, Found, Read};
@@ -28,6 +30,7 @@ struct Inner {
 
 impl FakeForge {
     pub const HOST: &str = "github.com";
+    pub const YOU: &str = "you";
 
     pub fn request() -> PullRequest {
         PullRequest {
@@ -236,6 +239,18 @@ impl Forge for FakeForge {
                 known.commit = "b".repeat(40);
                 known.gate = Gate::Unknown;
             }
+            PullChange::Reply { thread, text } => {
+                let mut threads = known.threads.iter_mut();
+                if let Some(thread) = threads.find(|known| known.id == *thread) {
+                    thread.comments.push(Comment {
+                        author: Self::YOU.into(),
+                        text: text.clone(),
+                        at: Some(polar_core::now_millis()),
+                        is_by_an_app: false,
+                    });
+                }
+            }
+            PullChange::Resolve { thread } => known.threads.retain(|known| known.id != *thread),
         }
         match loses_answers {
             true => Err(Trouble::Failed("the connection was reset".into())),

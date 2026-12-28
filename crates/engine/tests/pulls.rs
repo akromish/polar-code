@@ -4,7 +4,9 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use polar_core::pulls::{Check, Gate, Method, Outcome, PullChange, State, Step, Trouble};
+use polar_core::pulls::{
+    Check, Gate, Method, Outcome, PullChange, ReviewThread, State, Step, Trouble,
+};
 use polar_core::{
     HarnessId, HarnessRegistry, ItemKind, MergedChats, Message, Origin, PullLink, PullReport,
     ThreadId, ThreadMeta, ThreadStore, Worktree, now_millis,
@@ -517,6 +519,40 @@ fn a_merge_whose_answer_was_lost_counts_and_one_of_a_branch_that_moved_is_not_tr
     let refused = rig.change(&id, merge()).unwrap_err();
     assert!(refused.contains("at another commit"), "{refused}");
     assert_eq!(rig.forge.changes(), []);
+}
+
+#[test]
+fn a_reply_is_sent_once_also_if_its_answer_was_lost_and_a_thread_is_resolved() {
+    let (mut rig, id) = Rig::ready(TALKS);
+    let mut request = FakeForge::request();
+    request.threads = vec![ReviewThread {
+        id: "t1".into(),
+        path: "src/main.rs".into(),
+        line: None,
+        is_outdated: false,
+        can_reply: true,
+        can_resolve: true,
+        comments: Vec::new(),
+    }];
+    rig.forge.put(request);
+    rig.forge.lose_answers();
+    let reply = PullChange::Reply {
+        thread: "t1".into(),
+        text: "It is faster.".into(),
+    };
+    let report = rig.change(&id, reply.clone()).unwrap();
+    let said = &report.request.unwrap().threads[0].comments;
+    assert_eq!((said.len(), &*said[0].text), (1, "It is faster."));
+    let refused = rig.change(&id, reply.clone()).unwrap_err();
+    assert!(refused.contains("already ends"), "{refused}");
+
+    let resolve = PullChange::Resolve {
+        thread: "t1".into(),
+    };
+    let report = rig.change(&id, resolve.clone()).unwrap();
+    assert!(report.request.unwrap().threads.is_empty());
+    assert!(rig.change(&id, resolve.clone()).is_err());
+    assert_eq!(rig.forge.changes(), [reply, resolve]);
 }
 
 #[test]

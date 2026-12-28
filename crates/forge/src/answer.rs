@@ -231,6 +231,8 @@ struct Thread {
     is_outdated: bool,
     path: String,
     line: Option<u32>,
+    viewer_can_reply: bool,
+    viewer_can_resolve: bool,
     comments: Nodes<Said>,
 }
 
@@ -469,6 +471,8 @@ fn understood(
             path: thread.path,
             line: thread.line,
             is_outdated: thread.is_outdated,
+            can_reply: thread.viewer_can_reply,
+            can_resolve: thread.viewer_can_resolve,
             comments: thread.comments.all().map(Comment::from).collect(),
         });
     let merging = Merging {
@@ -590,6 +594,14 @@ pub fn asking(request: &PullRequest, change: &PullChange) -> (&'static str, Valu
         PullChange::UpdateBranch { commit } => (
             include_str!("update_branch.graphql"),
             json!({ "pullRequestId": request.id, "expectedHeadOid": commit }),
+        ),
+        PullChange::Reply { thread, text } => (
+            include_str!("reply.graphql"),
+            json!({ "pullRequestReviewThreadId": thread, "body": text.trim() }),
+        ),
+        PullChange::Resolve { thread } => (
+            include_str!("resolve.graphql"),
+            json!({ "threadId": thread }),
         ),
     }
 }
@@ -746,5 +758,16 @@ mod tests {
         };
         let input = json!({ "pullRequestId": "PR_42", "expectedHeadOid": commit });
         assert_eq!(asked(&request, update), ("UpdateBranch".to_owned(), input));
+        let reply = PullChange::Reply {
+            thread: "T1".into(),
+            text: "It is faster.\n".into(),
+        };
+        let input = json!({ "pullRequestReviewThreadId": "T1", "body": "It is faster." });
+        assert_eq!(asked(&request, reply), ("Reply".to_owned(), input));
+        let resolve = PullChange::Resolve {
+            thread: "T1".into(),
+        };
+        let input = json!({ "threadId": "T1" });
+        assert_eq!(asked(&request, resolve), ("Resolve".to_owned(), input));
     }
 }

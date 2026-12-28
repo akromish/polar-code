@@ -308,6 +308,10 @@ pub struct ReviewThread {
     pub line: Option<u32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_outdated: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_reply: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_resolve: bool,
     pub comments: Vec<Comment>,
 }
 
@@ -629,6 +633,8 @@ pub(crate) mod tests {
             path: "src/main.rs".into(),
             line: Some(12),
             is_outdated: false,
+            can_reply: true,
+            can_resolve: true,
             comments: vec![Comment {
                 author: "sam".into(),
                 text: text.into(),

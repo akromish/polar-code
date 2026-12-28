@@ -571,6 +571,9 @@ and when the app was restarted. Write to the chat or press "Go on" to let it con
 another machine follows its request there, also while your Mac sleeps. In a repository where you
 cannot push yourself, GitHub does not tell who can, so only checks, conflicts and Apps count.
 
+Under each open review comment are "Reply" and "Resolve". Your reply goes to GitHub as you wrote
+it, under your name, when you press "Send reply" (Cmd+Return).
+
 This uses the [GitHub CLI](https://cli.github.com), with the account you are signed in
 to: `brew install gh`, then `gh auth login`. A chat on another machine uses the `gh`
 there. The app finds the request of a chat's own worktree by its branch, and in a shared
@@ -588,7 +591,8 @@ branch, also after a squash merge.
 
 The agent can open a request for what it has committed, read it, and follow or merge it when you
 ask for that. Such a merge goes through the chat's permission mode, and is refused where the
-button would be, or if the chat has work that is not in the request. The app never comments on GitHub.
+button would be, or if the chat has work that is not in the request. Neither the app
+nor its tools for the agent comment on GitHub.
 
 ## Permissions
 
