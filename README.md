@@ -68,6 +68,8 @@ cargo run -p polar-code
 To build the Mac app, run `scripts/bundle-macos.sh`. It writes
 `target/bundle/Polar Code.app`, signed for this Mac only. Set
 `POLAR_CODE_SIGN_AS` to a signing identity to use that instead.
+The licenses of everything in the app are in its `Contents/Resources`. To make
+one for other people, see [Releasing](#releasing).
 
 Threads and settings are stored in `~/Library/Application Support/Polar Code`.
 Set `POLAR_CODE_DATA_DIR` to use a different folder.
@@ -555,6 +557,44 @@ cargo test -p polar-harness-claude -- --ignored live
 Guidance for coding agents working in this repo is in [AGENTS.md](AGENTS.md).
 How the app should look, move and speak, and how its mark is built, is in
 [DESIGN.md](DESIGN.md).
+
+## Releasing
+
+On a Mac, raise `version` in `Cargo.toml`, run `cargo check` so that `Cargo.lock`
+follows, commit, and run:
+
+```sh
+scripts/release-macos.sh
+```
+
+It builds the app, has Apple notarize it, and writes
+`target/bundle/Polar-Code-<version>-<chip>.zip` with its checksum. It works only
+on Macs with the same kind of chip as yours. The script uploads nothing to
+GitHub: it ends by printing the commands that tag the version, and you attach the
+two files to a release on GitHub.
+
+It needs a membership in the Apple Developer Program, set up once:
+
+1. Create a "Developer ID Application" certificate in Xcode, under Settings,
+   Accounts, Manage Certificates. In a company's team only the Account Holder can.
+   The name on it is the one macOS shows as the developer.
+2. Make an app-specific password at [account.apple.com](https://account.apple.com),
+   and store it in the Keychain. The command asks for the password:
+
+   ```sh
+   xcrun notarytool store-credentials polar-code --apple-id <you> --team-id <team>
+   ```
+
+3. Tell the script which to use. `security find-identity -v -p codesigning` lists
+   the certificates by name:
+
+   ```sh
+   export POLAR_CODE_SIGN_AS="Developer ID Application: <name> (<team>)"
+   export POLAR_CODE_NOTARY_PROFILE=polar-code
+   ```
+
+`scripts/release-macos.sh --unsigned` needs none of this. macOS then stops the
+app on other Macs until its user allows it in System Settings, Privacy & Security.
 
 ## Privacy and terms
 
