@@ -423,12 +423,8 @@ impl MessageInput {
     }
 
     pub fn attach_paths(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
-        self.problem = None;
-        for path in paths {
-            self.stage(Upload::from_path(path), &paths::file_name(path), cx);
-        }
-        self.focus(window, cx);
-        cx.notify();
+        self.input.update(cx, |input, cx| input.deselect(cx));
+        self.paste_paths(paths, window, cx);
     }
 
     fn paste_paths(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {

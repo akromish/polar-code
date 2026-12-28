@@ -658,8 +658,8 @@ text under it. While files are dragged over the page, anywhere on it, the
 frame's border is `accent` and "Drop to attach" in `accent` stands beside
 the paperclip, in place of the text while the composer is one line. Nothing else on the page changes.
 
-**Mark of a pasted image.** An image that is pasted into a text that has already
-begun leaves "Image 1" where the cursor was: one piece in the text, in a hairline
+**Mark of an image.** An image that is pasted, dropped or picked with the
+paperclip once a text has begun leaves "Image 1" where the cursor was: one piece in the text, in a hairline
 border, that the cursor steps over and Delete takes out whole. The number is the
 image's place among those attached, and follows when one is taken away. Taking out
 the image takes out its mark; taking out the mark leaves the image. With nothing

@@ -141,6 +141,12 @@ impl TextInput {
             .update(cx, |state, cx| state.replace(text, window, cx));
     }
 
+    pub fn deselect(&mut self, cx: &mut Context<Self>) {
+        let cursor = self.cursor(cx);
+        self.state
+            .update(cx, |state, cx| state.set_selected_range(cursor..cursor, cx));
+    }
+
     pub fn insert_mark(&mut self, mark: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| {
             let text = state.value().to_string();

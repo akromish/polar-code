@@ -165,8 +165,9 @@ turns and validates what it emits.
   dropped without a word, which is why images go inline; the CLI shrinks
   those itself. It does not read a mention whose name holds `#` or `"`, or
   a very long file; the path is still in the text for the model to open.
-- An image pasted into a text that has begun leaves `[Image N]` where it was
-  pasted. N is its place among the message's images. `core`'s `image_marks` finds the
+- An image pasted, dropped or picked with the paperclip once a text has begun leaves
+  `[Image N]` at the cursor. Pasting replaces what is selected; the other two put the
+  mark after it. N is its place among the message's images. `core`'s `image_marks` finds the
   marks, and renumbers or removes them when an image is taken away; words that look
   like one but name no attached image are only words. Every adapter names each image
   by the same number, and `MARKS_EXPLAINED` tells the model what the marks mean, only

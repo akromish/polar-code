@@ -646,6 +646,37 @@ fn files_dropped_on_the_home_screen_start_a_chat_with_it() {
 }
 
 #[test]
+fn an_image_dropped_into_a_sentence_leaves_a_mark_and_replaces_nothing() {
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), (900., 600.), |_| {});
+    let first = app.write_file("first.png", &solid_png(8, 8, [200, 80, 60, 255]));
+    let second = app.write_file("second.png", &solid_png(8, 8, [60, 80, 200, 255]));
+    let third = app.write_file("third.png", &solid_png(8, 8, [60, 200, 80, 255]));
+    let notes = app.write_file("notes.txt", b"walk north");
+    let home = app.home();
+    let input = app.cx.update(|cx| home.read(cx).input());
+    let text = |app: &mut Harnessed| app.cx.update(|cx| input.read(cx).text(cx));
+    app.save_snapshot("home.png", (900., 600.));
+
+    app.drag_files_over(&[first], 580., 120.);
+    app.drop_files(580., 120.);
+    assert_eq!(text(&mut app), "", "nothing is written yet");
+
+    app.press("l i k e");
+    app.drag_files_over(&[second, notes], 580., 120.);
+    app.drop_files(580., 120.);
+    assert_eq!(text(&mut app), "like [Image 2] ");
+
+    app.press("cmd-a");
+    app.drag_files_over(&[third], 580., 120.);
+    app.drop_files(580., 120.);
+    assert_eq!(text(&mut app), "like [Image 2] [Image 3] ");
+    assert_eq!(
+        app.attached(&input),
+        ["first.png", "second.png", "notes.txt", "third.png"]
+    );
+}
+
+#[test]
 fn files_dropped_on_the_sidebar_are_not_attached() {
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), (900., 600.), |_| {});
     let notes = app.write_file("notes.txt", b"walk north");
