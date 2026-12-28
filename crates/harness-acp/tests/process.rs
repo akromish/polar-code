@@ -1,5 +1,4 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -8,7 +7,7 @@ use polar_core::{
     SessionHandle, SessionOptions, TurnOutcome,
 };
 use polar_harness_acp::AcpHarness;
-use polar_harness_testkit::assert_harness_contract;
+use polar_harness_testkit::{assert_harness_contract, write_program};
 
 struct Fake {
     dir: tempfile::TempDir,
@@ -31,8 +30,7 @@ fn fake(fixture: &str, settings: &[(&str, &str)]) -> Fake {
         env!("CARGO_BIN_EXE_fake-acp")
     ));
     let launcher = dir.path().join("agent");
-    fs::write(&launcher, script).unwrap();
-    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&launcher, &script);
     Fake {
         harness: harness(launcher),
         dir,
@@ -172,8 +170,7 @@ fn stand_in_opencode(dir: &tempfile::TempDir, fixture: &str) -> AcpHarness {
          cat '{here}/printed';;\nesac\n"
     );
     let launcher = dir.path().join("opencode");
-    fs::write(&launcher, script).unwrap();
-    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&launcher, &script);
     AcpHarness::opencode(Some(launcher)).unwrap()
 }
 

@@ -1,5 +1,8 @@
 use std::collections::{HashMap, HashSet};
+use std::io::Write;
 use std::mem::discriminant;
+use std::path::Path;
+use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -395,6 +398,22 @@ pub fn check_harness(harness: &dyn Harness, options: SessionOptions) -> Result<(
             .map_err(|problem| format!("the turn after a steered one: {problem}"))?;
     }
     Ok(())
+}
+
+pub fn write_program(path: &Path, script: &str) {
+    let mut writer = Command::new("/bin/sh")
+        .args(["-c", "cat > \"$0\" && chmod 755 \"$0\""])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    writer
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(script.as_bytes())
+        .unwrap();
+    assert!(writer.wait().unwrap().success());
 }
 
 pub fn assert_harness_contract(harness: &dyn Harness, options: SessionOptions) {
