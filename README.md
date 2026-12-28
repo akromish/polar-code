@@ -55,6 +55,7 @@ crates/
                     the user's other chats
   engine/           runs many chats at once with no window; the app and the host
                     for other machines both sit on it
+  forge/            reads pull requests from GitHub through `gh`
   remote/           chats on another machine: the host that runs there, the
                     protocol, and the connection over ssh
   terminal/         the terminal beside a chat: the shell and its screen
@@ -406,10 +407,8 @@ stays picked.
   machine needs git but no sign-in to GitHub.
 - Uncommitted changes and the ignored files your `.worktreeinclude` names go only if
   you say so. The app asks each time and names them, because they can hold secrets.
-- "Bring back as a branch", in the chat's header and in its menu in the sidebar, gets
-  the chat's commits as a branch in your repo here, which is looked for in your base
-  folder. It never changes a branch you
-  are on. Ask the agent to commit first: what is not committed stays there.
+- To get the work back, ask the agent to push its branch and fetch it here. For that
+  the machine has to be able to push to the repo's remote.
 - Dependencies, compilers and databases are not copied, and neither are submodules
   or files in Git LFS. A folder without git cannot be copied.
 
@@ -471,10 +470,18 @@ session" brings the chat back.
 
 ### Changes
 
-"Changes" (Cmd+Shift+G) shows how the chat's folder differs from its last commit,
-file by file, also what is new and not added yet. In a chat with a worktree it shows
-everything since the worktree was made, or only what is not committed. It follows
-the files while you look, and needs a git repository.
+"Changes" (Cmd+Shift+G) shows what a chat's branch changes, file by file, also what is
+new or not committed yet. "Not committed" leaves out what is in a commit already. It
+follows the files while you look, and needs a git repository.
+
+Click a line, drag over several or use the arrow keys with Shift, then press "Add to
+chat" (Cmd+L). The lines go into the message box with their path and numbers, and you
+write under them what should be different.
+
+A chat in a worktree of its own is compared with the branch it started from, at the point
+where it left it, so what came in from there is not shown as the chat's work. Any other
+chat is compared with the repository's default branch, or with its last commit if there
+is nothing else. The app changes nothing here, and asks only git, not the network.
 
 ### Terminal
 
@@ -532,6 +539,55 @@ the empty panel, to see each command, how long it has run and what it prints, as
 it prints it. You can stop one there. Finished ones stay listed, with whether
 they failed, until you quit the app. This works with Claude Code; the other
 agents do not report such work.
+
+## Pull requests
+
+When a chat has a pull request on GitHub, the chat's header and its row in the
+sidebar say how it stands, such as "#42 2 checks failed". Click that, or pick "Pull
+request" (P) in the empty panel, to see its checks, open review comments and commits.
+A failed check opens to the end of its log, and a comment's file opens beside the chat.
+
+To open one, press "Create pull request" at the bottom of the Changes tab (Cmd+Shift+G). A form shows
+the files that are not committed yet, to choose from, and the model that names your chats
+writes the title, the description and the commit message. You can change all of it, and nothing
+goes to GitHub until you press the button. The app then commits, pushes and opens the request,
+with your hooks, and "Stop" ends that. If a hook refuses, "Fix with the agent" hands over what
+it printed. This needs a chat with a worktree of its own: in a shared folder with changed
+files, or on the default branch, the button asks the agent to open one instead. Commits you
+make later are sent with "Push" in the Pull request tab.
+
+If something is in the way, one button hands it to the agent: "Fix checks", "Resolve
+conflicts" or "Address comments". It sends the agent the logs or the comments, and asks
+it to commit and push. The chat's permission mode applies as always.
+
+"Follow up" in the same tab does that by itself for as long as the request is open. The agent is
+told of checks once they have all ended, of a conflict, and of comments two minutes after the
+last one. It hears only people who can push to the repository, and GitHub Apps; you still see
+every comment. Each message starts a turn and uses your plan, in the chat's permission mode,
+and the agent pushes what it fixes, which can start workflows. It waits while the chat works, and
+it pauses after five messages without one from you, after a turn that failed or that you stopped,
+and when the app was restarted. Write to the chat or press "Go on" to let it continue. A chat on
+another machine follows its request there, also while your Mac sleeps. In a repository where you
+cannot push yourself, GitHub does not tell who can, so only checks, conflicts and Apps count.
+
+This uses the [GitHub CLI](https://cli.github.com), with the account you are signed in
+to: `brew install gh`, then `gh auth login`. A chat on another machine uses the `gh`
+there. The app finds the request of a chat's own worktree by its branch, and in a shared
+folder only one that the agent opened with `gh pr create`.
+
+When nothing is in the way, "Merge" asks once more, offers the methods the repository
+allows and names what would be left behind: files that are not committed, commits that
+are not pushed, open comments. If the branch has moved since you looked, nothing is
+merged. "Merge when ready" leaves the merge to GitHub, also while the app is closed. A
+draft can be marked as ready there, and a branch that is behind can be updated.
+
+Once it is merged, the chat is completed when it is at rest, its reply is read and all
+its work is committed and pushed. Its worktree then goes after a day, and so does the
+branch, also after a squash merge.
+
+The agent can open a request for what it has committed, read it, and follow or merge it when you
+ask for that. Such a merge goes through the chat's permission mode, and is refused where the
+button would be, or if the chat has work that is not in the request. The app never comments on GitHub.
 
 ## Permissions
 
@@ -674,6 +730,8 @@ and coding scores), "Chats", "Machines" and "Dictation".
   harness's provider and uses a little quota.
 - **Worktrees of completed chats** (`completed_worktrees`): `"put_away"` (the
   default) or `"keep"`; see "A worktree for one chat".
+- **When a pull request is merged** (`merged_chats`): `"complete"` (the default)
+  completes its chat, `"keep"` leaves it open.
 - **Look for harness updates** (`update_checks`): `"on"` (the default) or `"off"`;
   see "Updating Claude Code, Codex and OpenCode".
 - **Coding scores** (`model_scores`): `"on"` (the default) or `"off"`. Shows in the
@@ -734,8 +792,8 @@ Anthropic.
 | Cmd+Shift+F | Files |
 | Cmd+Shift+T | Terminal |
 | Cmd+; | Side chat |
-| C, B, F, T, W, S, A | In the empty panel: changes, browser, files, terminal, background work, subagents, side chat |
-| Cmd+L | In a terminal or a file: add to chat. In the browser: go to the address |
+| C, B, F, T, W, S, P, A | In the empty panel: changes, browser, files, terminal, background work, subagents, pull request, side chat |
+| Cmd+L | In a terminal, a file or the changes: add to chat. In the browser: go to the address |
 | Cmd+Shift+L | In the browser: add to chat |
 | Cmd+R, Cmd+[, Cmd+] | In the browser: reload, back, forward |
 

@@ -1,0 +1,10 @@
+query Find($owner: String!, $name: String!, $branch: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(headRefName: $branch, states: [OPEN], first: 10) {
+      nodes {
+        number
+        headRepository { nameWithOwner }
+      }
+    }
+  }
+}

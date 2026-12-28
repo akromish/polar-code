@@ -9,6 +9,7 @@ use polar_core::{
     Capabilities, Channel, Harness, HarnessId, HarnessRegistry, How, Installed, InstalledBy, Model,
     SessionHandle, SessionOptions, ThreadStore, Version,
 };
+use polar_forge::FakeForge;
 use polar_remote::wire::{HostStatus, ToApp, ToHost, read_frame, write_frame};
 use polar_remote::{
     Connector, Greeting, Host, HostOptions, Link, LinkEvent, Naming, PROTOCOL, Standing, Wire,
@@ -97,6 +98,7 @@ impl Pc {
                 harnesses
             }),
             tools: None,
+            forge: Arc::new(FakeForge::default()),
             home: dir.path().to_owned(),
             load: Arc::new(polar_core::Load::read),
         };

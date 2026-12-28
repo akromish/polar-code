@@ -1,8 +1,8 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::Result;
-use polar_core::carry::{self, Brought, Delivery, Room};
-use polar_core::{Cancel, Carried, GitRoute, Luggage, Outgoing, ThreadId, ThreadMeta};
+use polar_core::carry::{Delivery, Room};
+use polar_core::{Cancel, Carried, GitRoute, Luggage, ThreadId, ThreadMeta};
 
 use crate::link::Link;
 use crate::wire::Ask;
@@ -74,16 +74,4 @@ pub async fn take_along(
         repo: link.ask(ask).get().await?,
         carried: None,
     })
-}
-
-pub async fn bring_back(
-    link: &Link,
-    route: &GitRoute,
-    machine: &str,
-    chat: &ThreadId,
-    base: PathBuf,
-) -> Result<(Brought, Outgoing)> {
-    let outgoing: Outgoing = link.ask(Ask::Outgoing(chat.clone())).get().await?;
-    let brought = carry::bring_back(&base, &outgoing, machine, chat, route, &Cancel::default())?;
-    Ok((brought, outgoing))
 }

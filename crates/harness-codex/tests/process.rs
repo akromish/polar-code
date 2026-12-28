@@ -1,5 +1,4 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
 use polar_core::{
@@ -7,7 +6,7 @@ use polar_core::{
     SessionOptions, TurnOutcome,
 };
 use polar_harness_codex::CodexHarness;
-use polar_harness_testkit::assert_harness_contract;
+use polar_harness_testkit::{assert_harness_contract, write_program};
 
 struct Fake {
     dir: tempfile::TempDir,
@@ -30,8 +29,7 @@ fn fake(fixture: &str, settings: &[(&str, &str)]) -> Fake {
         env!("CARGO_BIN_EXE_fake-codex")
     ));
     let launcher = dir.path().join("codex");
-    fs::write(&launcher, script).unwrap();
-    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&launcher, &script);
     Fake {
         harness: CodexHarness::new(Some(launcher)),
         dir,

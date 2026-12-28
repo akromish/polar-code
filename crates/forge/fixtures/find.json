@@ -1,0 +1,26 @@
+{
+ "data": {
+  "repository": {
+   "pullRequests": {
+    "nodes": [
+     {
+      "number": 42,
+      "headRepository": {
+       "nameWithOwner": "acme/app"
+      }
+     },
+     {
+      "number": 43,
+      "headRepository": {
+       "nameWithOwner": "other/app"
+      }
+     },
+     {
+      "number": 44,
+      "headRepository": null
+     }
+    ]
+   }
+  }
+ }
+}

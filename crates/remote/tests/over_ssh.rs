@@ -14,7 +14,7 @@ use polar_core::paths::DATA_DIR_ENV;
 use polar_core::{Cancel, Luggage, ThreadId};
 use polar_remote::{
     Bring, Found, Greeting, Link, LinkEvent, Look, Naming, OverSsh, PROTOCOL, Programs, SetUp, Ssh,
-    Standing, bring_back, take_along,
+    Standing, take_along,
 };
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_polar-code-host");
@@ -171,7 +171,7 @@ fn found(look: Look) -> Found {
 
 #[test]
 #[ignore = "starts an SSH server of its own"]
-fn a_new_machine_is_set_up_gets_a_repo_and_gives_the_work_back() {
+fn a_new_machine_is_set_up_and_gets_a_repo() {
     let far = FarAway::new();
     let (ssh, setup) = (far.ssh(), far.over_ssh());
 
@@ -254,27 +254,6 @@ fn a_new_machine_is_set_up_gets_a_repo_and_gives_the_work_back() {
     assert_eq!(git(&there, &["cat-file", "-t", &carried.commit]), "commit");
     assert_eq!(git(&there, &["log", "--format=%s"]), "one");
 
-    let mac_side = |args: &[&str]| git(&repo, args);
-    let route_back = ssh.git_route();
-    fs::write(there.join("three"), "3").unwrap();
-    git(&there, &["add", "three"]);
-    git(&there, &["commit", "--quiet", "-m", "three"]);
-    let chat = ThreadId::generate();
-    let missing = wait_for(bring_back(&link, &route_back, "far", &chat, mine.clone()));
-    assert!(missing.unwrap_err().to_string().contains("deleted"));
-    let outgoing = polar_core::carry::outgoing(&there).unwrap();
-    let brought = polar_core::carry::bring_back(
-        &mine,
-        &outgoing,
-        "far",
-        &chat,
-        &route_back,
-        &Cancel::default(),
-    )
-    .unwrap();
-    assert_eq!(brought.branch, "far/main");
-    assert_eq!(mac_side(&["log", "-1", "--format=%s", "far/main"]), "three");
-    assert_eq!(mac_side(&["log", "-1", "--format=%s", "main"]), "two");
     link.close();
 }
 

@@ -1,17 +1,49 @@
+mod base;
+
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::files::{self, Contents, Unreadable};
+use crate::files::{self, Contents, Unreadable, fenced_as};
 use crate::git::Git;
+use crate::thread::ThreadMeta;
+
+pub use base::Base;
 
 const MOST_FILES: usize = 500;
 const MOST_LINES_OF_A_FILE: usize = 4_000;
 const MOST_BYTES_OF_A_FILE: usize = 400 * 1024;
 const MOST_BYTES: usize = 4 * 1024 * 1024;
+const LONGEST_LINE: usize = 1_000;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    #[default]
+    Branch,
+    NotCommitted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Start {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    pub commit: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wanted {
+    pub folder: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<Start>,
+    pub side: Side,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<u64>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -25,6 +57,8 @@ pub enum Look {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Changes {
     pub root: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<Base>,
     pub files: Vec<ChangedFile>,
     pub left_out: usize,
 }
@@ -72,6 +106,21 @@ pub struct DiffLine {
     pub text: String,
 }
 
+impl Wanted {
+    pub fn of(meta: &ThreadMeta, side: Side, seen: Option<u64>) -> Self {
+        let start = meta.worktree.as_ref().map(|worktree| Start {
+            branch: worktree.from.clone(),
+            commit: worktree.base.clone(),
+        });
+        Self {
+            folder: meta.working_dir.clone(),
+            start,
+            side,
+            seen,
+        }
+    }
+}
+
 impl Changes {
     pub fn mark(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
@@ -88,27 +137,37 @@ impl Changes {
     }
 }
 
-pub fn look(folder: &Path, since: Option<&str>, seen: Option<u64>) -> Result<Look> {
-    if !folder.is_dir() {
+pub fn look(wanted: &Wanted) -> Result<Look> {
+    if !wanted.folder.is_dir() {
         return Ok(Look::Gone);
     }
-    let git = Git::at(folder);
+    let git = Git::at(&wanted.folder);
     if !git.succeeds(["rev-parse", "--is-inside-work-tree"])? {
         return Ok(Look::NotARepository);
     }
     let root = git.run(["rev-parse", "--show-toplevel"])?;
     let root = PathBuf::from(as_text(root.strip_suffix(b"\n").unwrap_or(&root)));
-    let changes = changes_in(root, since)?;
-    Ok(match seen == Some(changes.mark()) {
+    let changes = changes_in(root, wanted)?;
+    Ok(match wanted.seen == Some(changes.mark()) {
         true => Look::Same,
         false => Look::Changes(changes),
     })
 }
 
-fn changes_in(root: PathBuf, since: Option<&str>) -> Result<Changes> {
+fn changes_in(root: PathBuf, wanted: &Wanted) -> Result<Changes> {
     let git = Git::at(&root);
-    let base = base(&git, since)?;
+    let head = base::commit_of(&git, "HEAD");
+    let base = head
+        .as_ref()
+        .and_then(|head| base::find(&git, head, wanted.start.as_ref()));
+    let before = match (&base, head) {
+        (Some(base), _) if wanted.side == Side::Branch => base.commit.clone(),
+        (_, Some(head)) => head,
+        (_, None) => git.line(["hash-object", "-t", "tree", "--stdin"])?,
+    };
     let compared = git.run([
+        "-c",
+        "diff.suppressBlankEmpty=false",
         "diff",
         "--no-color",
         "--no-ext-diff",
@@ -120,7 +179,7 @@ fn changes_in(root: PathBuf, since: Option<&str>) -> Result<Changes> {
         "--raw",
         "-z",
         "--patch",
-        &base,
+        &before,
         "--",
     ])?;
     let mut files = tracked(&compared).context("git's list of changes was not understood")?;
@@ -149,30 +208,9 @@ fn changes_in(root: PathBuf, since: Option<&str>) -> Result<Changes> {
     Ok(Changes {
         left_out: total - files.len(),
         root,
+        base,
         files,
     })
-}
-
-fn base(git: &Git, since: Option<&str>) -> Result<String> {
-    let exists = |commit: &str| {
-        let commit = format!("{commit}^{{commit}}");
-        git.succeeds([
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            "--end-of-options",
-            &commit,
-        ])
-    };
-    if let Some(since) = since
-        && exists(since)?
-    {
-        return Ok(since.to_owned());
-    }
-    match exists("HEAD")? {
-        true => Ok("HEAD".to_owned()),
-        false => git.line(["hash-object", "-t", "tree", "--stdin"]),
-    }
 }
 
 fn tracked(compared: &[u8]) -> Option<Vec<ChangedFile>> {
@@ -252,6 +290,46 @@ fn sections(patch: &str) -> Vec<Vec<&str>> {
 }
 
 impl ChangedFile {
+    pub fn first_line(&self) -> Option<u32> {
+        let Shown::Diff(diff) = &self.shown else {
+            return None;
+        };
+        let mut lines = lines_of(diff).into_iter();
+        lines
+            .find(|line| line.kind == LineKind::Added)
+            .and_then(|line| line.number)
+    }
+
+    pub fn quoted(&self, chosen: RangeInclusive<usize>) -> Option<String> {
+        let Shown::Diff(diff) = &self.shown else {
+            return None;
+        };
+        let lines = lines_of(diff);
+        let lines = lines.get(chosen)?;
+        let numbers = |is_meant: fn(LineKind) -> bool| {
+            let mut found = lines
+                .iter()
+                .filter(|line| is_meant(line.kind))
+                .filter_map(|line| line.number);
+            let first = found.next()?;
+            Some((first, found.next_back().unwrap_or(first)))
+        };
+        let (what, (first, last)) = match numbers(|kind| kind != LineKind::Removed) {
+            Some(numbers) => ("line", numbers),
+            None => ("removed line", numbers(|kind| kind == LineKind::Removed)?),
+        };
+        let place = match first == last {
+            true => format!("{what} {first}"),
+            false => format!("{what}s {first} to {last}"),
+        };
+        let text: Vec<String> = lines.iter().map(DiffLine::as_in_a_patch).collect();
+        let fenced = fenced_as("diff", &text.join("\n"));
+        Some(format!(
+            "From the changes in `{}`, {place}:\n\n{fenced}",
+            self.path
+        ))
+    }
+
     fn take(&mut self, section: Vec<&str>) {
         let start = section.iter().position(|line| line.starts_with("@@"));
         let Some(start) = start else {
@@ -279,6 +357,29 @@ impl ChangedFile {
             self.shown = Shown::TooLong;
         }
     }
+}
+
+impl DiffLine {
+    fn as_in_a_patch(&self) -> String {
+        let sign = match self.kind {
+            LineKind::Same => " ",
+            LineKind::Added => "+",
+            LineKind::Removed => "-",
+            LineKind::Skipped => return format!("@@ {}", self.text).trim_end().to_owned(),
+        };
+        format!("{sign}{}", self.text)
+    }
+}
+
+fn readable(text: &str) -> String {
+    let mut plain = text
+        .chars()
+        .filter(|letter| *letter == '\t' || !letter.is_control());
+    let mut readable: String = plain.by_ref().take(LONGEST_LINE).collect();
+    if plain.next().is_some() {
+        readable.push('\u{2026}');
+    }
+    readable
 }
 
 fn count(lines: &[&str], sign: char) -> usize {
@@ -337,7 +438,7 @@ pub fn lines_of(diff: &str) -> Vec<DiffLine> {
                 lines.push(DiffLine {
                     kind: LineKind::Skipped,
                     number: None,
-                    text: about.trim().to_owned(),
+                    text: readable(about.trim()),
                 });
             }
             continue;
@@ -359,7 +460,7 @@ pub fn lines_of(diff: &str) -> Vec<DiffLine> {
         lines.push(DiffLine {
             kind,
             number: Some(number),
-            text: line[sign.len_utf8()..].to_owned(),
+            text: readable(&line[sign.len_utf8()..]),
         });
     }
     lines
@@ -403,8 +504,23 @@ mod tests {
         }
     }
 
-    fn changes(folder: &Path, since: Option<&str>) -> Changes {
-        match look(folder, since, None).unwrap() {
+    fn wanted(folder: &Path, start: Option<&str>) -> Wanted {
+        Wanted {
+            folder: folder.to_owned(),
+            start: start.map(|commit| Start {
+                branch: None,
+                commit: commit.to_owned(),
+            }),
+            side: match start {
+                Some(_) => Side::Branch,
+                None => Side::NotCommitted,
+            },
+            seen: None,
+        }
+    }
+
+    fn changes(folder: &Path, start: Option<&str>) -> Changes {
+        match look(&wanted(folder, start)).unwrap() {
             Look::Changes(changes) => changes,
             other => panic!("{other:?}"),
         }
@@ -541,7 +657,14 @@ mod tests {
         let folder = repository(&[("a.txt", "one\n")]);
         write(folder.path(), &[("a.txt", "two\n")]);
         let mark = changes(folder.path(), None).mark();
-        let look_again = || look(folder.path(), None, Some(mark)).unwrap();
+        let look_again = || {
+            let seen = Some(mark);
+            look(&Wanted {
+                seen,
+                ..wanted(folder.path(), None)
+            })
+            .unwrap()
+        };
         assert_eq!(look_again(), Look::Same);
         write(folder.path(), &[("a.txt", "three\n")]);
         assert!(matches!(look_again(), Look::Changes(_)));
@@ -550,7 +673,7 @@ mod tests {
     #[test]
     fn a_folder_outside_git_and_one_that_is_gone_are_not_errors() {
         let folder = tempfile::tempdir().unwrap();
-        let look = |path: &Path| look(path, None, None).unwrap();
+        let look = |path: &Path| look(&wanted(path, None)).unwrap();
         assert_eq!(look(folder.path()), Look::NotARepository);
         assert_eq!(look(&folder.path().join("gone")), Look::Gone);
     }
@@ -585,5 +708,80 @@ mod tests {
         ];
         let expected = expected.map(|(kind, number, text)| (kind, number, text.to_owned()));
         assert_eq!(lines, expected);
+    }
+
+    #[test]
+    fn chosen_lines_are_quoted_with_the_numbers_they_have() {
+        let numbered = |change: fn(usize) -> String| -> String { (1..=30).map(change).collect() };
+        let folder = repository(&[("a.txt", &numbered(|line| format!("line {line}\n")))]);
+        let text = numbered(|line| match line {
+            2 => "line two\n".into(),
+            28 => String::new(),
+            line => format!("line {line}\n"),
+        });
+        write(folder.path(), &[("a.txt", &text)]);
+        let changes = changes(folder.path(), None);
+        let file = &changes.files[0];
+        assert_eq!(file.first_line(), Some(2));
+        assert_eq!(
+            file.quoted(1..=2).unwrap(),
+            "From the changes in `a.txt`, line 2:\n\n```diff\n-line 2\n+line two\n```"
+        );
+        assert_eq!(
+            file.quoted(1..=1).unwrap(),
+            "From the changes in `a.txt`, removed line 2:\n\n```diff\n-line 2\n```"
+        );
+        let across = file.quoted(5..=7).unwrap();
+        assert!(across.contains("lines 5 to 25"), "{across}");
+        assert!(across.contains("\n line 5\n@@"), "{across}");
+        assert_eq!(file.quoted(12..=99), None);
+    }
+
+    #[test]
+    fn what_looks_like_a_header_inside_a_file_stays_a_line_of_it() {
+        let folder = repository(&[("a.sql", "-- old\n@@ -1 +1 @@\nkeep\n")]);
+        write(folder.path(), &[("a.sql", "++ new\n@@ -9 +9 @@\nkeep\n")]);
+        let changes = changes(folder.path(), None);
+        let Shown::Diff(diff) = &changes.files[0].shown else {
+            panic!("{changes:?}");
+        };
+        let lines = lines_of(diff);
+        let lines: Vec<String> = lines.iter().map(DiffLine::as_in_a_patch).collect();
+        assert_eq!(
+            lines,
+            [
+                "--- old",
+                "-@@ -1 +1 @@",
+                "+++ new",
+                "+@@ -9 +9 @@",
+                " keep"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_settings_of_a_repository_do_not_change_what_is_shown() {
+        let folder = repository(&[("app/a.txt", "one\n"), ("lib/b.txt", "one\n\n\nfour\n")]);
+        let root = folder.path();
+        for (name, value) in [
+            ("diff.relative", "true"),
+            ("diff.noprefix", "true"),
+            ("diff.external", "false"),
+            ("diff.suppressBlankEmpty", "true"),
+        ] {
+            git(root, &["config", name, value]);
+        }
+        write(root, &[("lib/b.txt", "one\n\n\nfive\n")]);
+        let changes = changes(&root.join("app"), None);
+        assert_eq!(told(&changes), [("lib/b.txt", How::Changed, 1, 1)]);
+        assert_eq!(changes.files[0].first_line(), Some(4));
+    }
+
+    #[test]
+    fn a_very_long_line_is_cut_and_control_characters_are_left_out() {
+        let line = format!("+a\tb\u{1b}[31m{}", "x".repeat(5_000));
+        let lines = lines_of(&format!("@@ -0,0 +1,1 @@\n{line}"));
+        assert!(lines[0].text.starts_with("a\tb[31mxxx"));
+        assert_eq!(lines[0].text.chars().count(), LONGEST_LINE + 1);
     }
 }

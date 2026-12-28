@@ -11,6 +11,7 @@ publish = false
 [workspace.dependencies]
 polar-core = { path = "crates/core" }
 polar-engine = { path = "crates/engine" }
+polar-forge = { path = "crates/forge" }
 polar-harness-acp = { path = "crates/harness-acp" }
 polar-harness-claude = { path = "crates/harness-claude" }
 polar-harness-codex = { path = "crates/harness-codex" }

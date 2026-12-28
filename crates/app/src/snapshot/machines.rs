@@ -4,7 +4,9 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use polar_core::pulls::{Next, Step};
 use polar_core::{Choices, FileLink, GitRoute, Image as Picture, Load, Machine, ModelPick};
+use polar_forge::FakeForge;
 use polar_remote::{
     BUILD, Connector, Found, Host, HostKey, HostOptions, KnownHost, Link, Look, SetUp, Ssh, Wire,
 };
@@ -145,6 +147,10 @@ impl Pc {
         Self::with_tools(harness, |_| None)
     }
 
+    fn with_forge(harness: Arc<dyn Harness>, forge: Arc<FakeForge>) -> Arc<Self> {
+        Self::made(harness, |_| None, forge)
+    }
+
     fn with_tools(
         harness: Arc<dyn Harness>,
         tools: impl FnOnce(
@@ -153,6 +159,19 @@ impl Pc {
             polar_engine::AppTools,
             async_channel::Receiver<polar_mcp::Call>,
         )>,
+    ) -> Arc<Self> {
+        Self::made(harness, tools, Arc::new(FakeForge::default()))
+    }
+
+    fn made(
+        harness: Arc<dyn Harness>,
+        tools: impl FnOnce(
+            &Path,
+        ) -> Option<(
+            polar_engine::AppTools,
+            async_channel::Receiver<polar_mcp::Call>,
+        )>,
+        forge: Arc<FakeForge>,
     ) -> Arc<Self> {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("git/radio")).unwrap();
@@ -175,6 +194,7 @@ impl Pc {
             }),
             tools: tools(dir.path()),
             home: dir.path().to_owned(),
+            forge,
         };
         Arc::new(Self {
             host: Host::start(options).unwrap().0,
@@ -556,6 +576,80 @@ fn a_file_there_is_shown_here_and_the_browser_stays_shut() {
         let file = panel.and_then(|(panel, _)| panel.read(cx).file());
         file.is_some_and(|file| file.read(cx).problem().is_some())
     });
+}
+
+const OPENS_A_REQUEST: &str = r#"{"type":"turn_started"}
+{"type":"item_started","item":{"id":"t","kind":"tool_call","name":"Bash","input":"gh pr create --fill","output":null,"status":"running"}}
+{"type":"item_completed","item":{"id":"t","kind":"tool_call","name":"Bash","input":"gh pr create --fill","output":"https://github.com/acme/app/pull/42\n","status":"succeeded"}}
+{"type":"turn_ended","outcome":{"status":"completed"}}"#;
+
+#[test]
+fn a_pull_request_there_is_read_there_and_the_agent_there_is_asked() {
+    let forge = Arc::new(FakeForge::default());
+    forge.put(super::pulls::with_failed_checks());
+    let script = ReplayHarness::from_jsonl(OPENS_A_REQUEST, Duration::ZERO).unwrap();
+    let pc = Pc::with_forge(Arc::new(script), forge.clone());
+    super::pulls::checkout(&pc.dir.path().join("git"));
+    let mut app = open_beside(&pc);
+    let (thread, _) = start_there(&mut app, "Open a pull request");
+    app.wait_until("the turn is over", |cx| {
+        let state = thread.read(cx).state();
+        !state.is_busy() && !state.transcript().items().is_empty()
+    });
+    app.window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.toggle_panel(window, cx)
+        })
+        .unwrap();
+    let (panel, _) = panel_of(&mut app);
+    app.cx
+        .update(|cx| panel.update(cx, |panel, cx| panel.open_pull(cx)));
+    let view = app
+        .cx
+        .update(|cx| panel.read(cx).pull_shown().cloned())
+        .unwrap();
+    app.wait_until("the request is read there", |cx| {
+        super::pulls::says(cx, &view, "1 check failed")
+    });
+    app.wait_until("the chat names its request here", |cx| {
+        let meta = thread.read(cx).state().meta();
+        meta.pull_requests.iter().any(|link| link.number == 42)
+    });
+    app.save_snapshot("machine-pull-request.png", SIZE);
+
+    app.cx
+        .update(|cx| view.update(cx, |view, cx| view.take_step(Step::FixChecks, cx)));
+    app.wait_until("the agent there is asked", |cx| {
+        let items = thread.read(cx).state().transcript().items();
+        items.iter().any(|item| {
+            matches!(
+                &item.kind,
+                ItemKind::UserMessage {
+                    origin: Some(Origin::PullRequest { number: 42, .. }),
+                    ..
+                }
+            )
+        })
+    });
+
+    forge.put(FakeForge::request());
+    app.cx
+        .update(|cx| view.update(cx, |view, cx| view.look(true, cx)));
+    app.wait_until("it is ready there", |cx| {
+        super::pulls::says(cx, &view, "Ready to merge")
+    });
+    app.cx
+        .update(|cx| view.update(cx, |view, cx| view.go_on(Next::Merge, cx)));
+    app.cx.run_until_parked();
+    app.window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.confirm_question(window, cx);
+        })
+        .unwrap();
+    app.wait_until("it is merged there", |cx| {
+        super::pulls::says(cx, &view, "Merged")
+    });
+    assert_eq!(forge.changes().len(), 1);
 }
 
 fn adding(app: &mut Harnessed) -> Entity<AddMachineView> {
@@ -961,7 +1055,7 @@ fn a_repo_only_this_mac_has_is_copied_with_the_first_message() {
 }
 
 #[test]
-fn a_repo_both_have_gets_the_commits_from_here_and_gives_the_work_back() {
+fn a_repo_both_have_gets_the_commits_from_here() {
     let crew = Crew::default();
     let pc = Pc::new(&crew);
     let demo = Arc::new(ReplayHarness::demo(Duration::ZERO));
@@ -981,28 +1075,6 @@ fn a_repo_both_have_gets_the_commits_from_here_and_gives_the_work_back() {
     assert_ne!(folder, there);
     assert_eq!(git(&folder, &["log", "-1", "--format=%s"]), "Second");
     assert_eq!(git(&there, &["log", "-1", "--format=%s"]), "First");
-
-    git(&folder, &["commit", "-q", "--allow-empty", "-m", "Fixed"]);
-    let window = app.window;
-    app.wait_until("the chat is on screen", |cx| {
-        window.read(cx).active_thread().is_some()
-    });
-    let (thread, _) = app.active().unwrap();
-    app.wait_until("the chat is read", |cx| !thread.read(cx).is_unread());
-    let id = id_of(&mut app, &thread);
-    app.window
-        .update(&mut app.cx, |workspace, _, cx| {
-            workspace.bring_back_now(&id, cx)
-        })
-        .unwrap();
-    app.wait_until("the branch is here", |cx| {
-        let notice = window.read(cx).notice();
-        notice.is_some_and(|notice| notice.contains("It is now the branch"))
-    });
-    app.save_snapshot("machines-brought-back.png", SIZE);
-    let branch = git(&folder, &["branch", "--show-current"]);
-    assert_eq!(git(&repo, &["log", "-1", "--format=%s", &branch]), "Fixed");
-    assert_eq!(git(&repo, &["log", "-1", "--format=%s", "main"]), "Second");
 }
 
 #[test]

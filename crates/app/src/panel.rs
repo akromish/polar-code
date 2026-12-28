@@ -2,17 +2,21 @@ use std::path::{Path, PathBuf};
 
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, MouseButton, MouseDownEvent,
-    PathPromptOptions, Role, SharedString, Subscription, Window, actions, div, prelude::*, px,
+    PathPromptOptions, Role, SharedString, Subscription, WeakEntity, Window, actions, div,
+    prelude::*, px,
 };
-use polar_core::{Activity, FileLink, ThreadId, Worktree, files, paths};
+use polar_core::pulls::Proposal;
+use polar_core::{Activity, FileLink, ThreadId, Worktree, files, paths, pulls};
 use polar_terminal::{Command, Options, Terminal};
 
 use crate::background_view::BackgroundView;
 use crate::browser_view::{BrowserView, BrowserViewEvent};
-use crate::changes_view::ChangesView;
+use crate::changes_view::{ChangesEvent, ChangesView};
 use crate::family::{self, Family};
 use crate::file_view::FileView;
 use crate::files_view::{FilesView, FilesViewEvent};
+use crate::pull_attempt::PullAsk;
+use crate::pull_view::{PULL_REQUEST, PullEvent, PullView};
 use crate::terminal_view::{self, TerminalView, TerminalViewEvent};
 use crate::theme;
 use crate::thread::Thread;
@@ -31,6 +35,7 @@ actions!(
         OpenFiles,
         OpenBackground,
         OpenSubagents,
+        OpenPull,
         OpenSideChat,
         ShowChanges,
         ShowBrowser,
@@ -57,6 +62,11 @@ const MOST_CHARS_READ: usize = 24_000;
 pub enum PanelEvent {
     AddToChat(String),
     StopRequested(ThreadId),
+    Pull(PullAsk),
+    Propose {
+        to: WeakEntity<PullView>,
+        proposal: Proposal,
+    },
     SideChatRequested,
     FillWindow,
     ShowSession,
@@ -70,17 +80,19 @@ pub enum Kind {
     Terminal,
     Background,
     Subagents,
+    PullRequest,
     SideChat,
 }
 
 impl Kind {
-    const ALL: [Kind; 7] = [
+    const ALL: [Kind; 8] = [
         Kind::Changes,
         Kind::Browser,
         Kind::Files,
         Kind::Terminal,
         Kind::Background,
         Kind::Subagents,
+        Kind::PullRequest,
         Kind::SideChat,
     ];
 
@@ -92,6 +104,7 @@ impl Kind {
             Kind::Terminal => Icon::Terminal,
             Kind::Background => Icon::Layers,
             Kind::Subagents => Icon::Subagents,
+            Kind::PullRequest => Icon::PullRequest,
             Kind::SideChat => Icon::SideChat,
         }
     }
@@ -104,6 +117,7 @@ impl Kind {
             Kind::Terminal => "Terminal",
             Kind::Background => "Background work",
             Kind::Subagents => family::SUBAGENTS,
+            Kind::PullRequest => PULL_REQUEST,
             Kind::SideChat => "Side chat",
         }
     }
@@ -116,6 +130,7 @@ impl Kind {
             Kind::Terminal => "open-terminal",
             Kind::Background => "open-background",
             Kind::Subagents => "open-subagents",
+            Kind::PullRequest => "open-pull",
             Kind::SideChat => "open-side-chat",
         }
     }
@@ -128,6 +143,7 @@ impl Kind {
             Kind::Terminal => "T",
             Kind::Background => "W",
             Kind::Subagents => "S",
+            Kind::PullRequest => "P",
             Kind::SideChat => "A",
         }
     }
@@ -139,7 +155,7 @@ impl Kind {
             Kind::Files => ui::shortcut(&ShowFiles, window),
             Kind::Terminal => ui::shortcut(&ShowTerminal, window),
             Kind::SideChat => ui::shortcut(&ShowSideChat, window),
-            Kind::Background | Kind::Subagents => None,
+            Kind::Background | Kind::Subagents | Kind::PullRequest => None,
         }
     }
 }
@@ -152,6 +168,7 @@ enum Surface {
     Browser(Entity<BrowserView>),
     File(Entity<FileView>),
     Background(Entity<BackgroundView>),
+    Pull(Entity<PullView>),
     Chat(Entity<ThreadView>),
     Subagents(FocusHandle),
 }
@@ -165,6 +182,7 @@ impl Surface {
             Surface::Browser(_) => Icon::Globe,
             Surface::File(_) => Icon::File,
             Surface::Background(_) => Icon::Layers,
+            Surface::Pull(_) => Icon::PullRequest,
             Surface::Chat(chat) if chat.read(cx).is_side_chat(cx) => Icon::SideChat,
             Surface::Chat(_) => Icon::Chat,
             Surface::Subagents(_) => Icon::Subagents,
@@ -182,6 +200,7 @@ impl Surface {
             Surface::Browser(browser) => browser.read(cx).label(),
             Surface::File(file) => file.read(cx).label(),
             Surface::Background(work) => work.read(cx).label(cx),
+            Surface::Pull(pull) => pull.read(cx).label(),
             Surface::Chat(chat) => chat.read(cx).title(cx),
             Surface::Subagents(_) => family::SUBAGENTS.into(),
         }
@@ -202,6 +221,7 @@ impl Surface {
             }
             Surface::File(file) => file.update(cx, |file, cx| file.focus(window, cx)),
             Surface::Background(work) => work.update(cx, |work, cx| work.focus(window, cx)),
+            Surface::Pull(pull) => pull.update(cx, |pull, cx| pull.focus(window, cx)),
             Surface::Chat(chat) => chat.update(cx, |chat, cx| chat.focus_input(window, cx)),
             Surface::Subagents(focus) => window.focus(focus, cx),
         }
@@ -218,6 +238,7 @@ impl Surface {
             Surface::Browser(browser) => browser.read(cx).has_keyboard(window, cx),
             Surface::File(file) => file.read(cx).has_keyboard(window, cx),
             Surface::Background(work) => work.read(cx).has_keyboard(window, cx),
+            Surface::Pull(pull) => pull.read(cx).has_keyboard(window, cx),
             Surface::Chat(chat) => chat.read(cx).has_keyboard(window, cx),
             Surface::Subagents(focus) => focus.contains_focused(window, cx),
         }
@@ -230,6 +251,7 @@ impl Surface {
             | Surface::Terminal(_)
             | Surface::File(_)
             | Surface::Background(_)
+            | Surface::Pull(_)
             | Surface::Subagents(_) => false,
             Surface::Browser(browser) => browser.read(cx).agent_working(),
             Surface::Chat(chat) => chat.read(cx).activity(cx) == Activity::Working,
@@ -242,6 +264,7 @@ impl Surface {
             (Surface::Browser(a), Surface::Browser(b)) => a == b,
             (Surface::File(a), Surface::File(b)) => a == b,
             (Surface::Background(a), Surface::Background(b)) => a == b,
+            (Surface::Pull(a), Surface::Pull(b)) => a == b,
             (Surface::Chat(a), Surface::Chat(b)) => a == b,
             (Surface::Changes(_), Surface::Changes(_))
             | (Surface::Files(_), Surface::Files(_))
@@ -608,6 +631,51 @@ impl Panel {
         cx.notify();
     }
 
+    pub fn open_pull(&mut self, cx: &mut Context<Self>) {
+        let is_pull = |tab: &Tab| matches!(tab.surface, Surface::Pull(_));
+        let index = self.tabs.iter().position(is_pull).unwrap_or_else(|| {
+            let view = cx.new(|cx| PullView::new(self.thread.clone(), cx));
+            let subscriptions = vec![
+                cx.observe(&view, |_, _, cx| cx.notify()),
+                cx.subscribe(&view, |_, view, event, cx| {
+                    cx.emit(match event {
+                        PullEvent::Ask(ask) => PanelEvent::Pull(ask.clone()),
+                        PullEvent::AddToChat(block) => PanelEvent::AddToChat(block.clone()),
+                        PullEvent::Propose(proposal) => PanelEvent::Propose {
+                            to: view.downgrade(),
+                            proposal: proposal.clone(),
+                        },
+                    });
+                }),
+            ];
+            view.update(cx, |view, cx| view.look(false, cx));
+            self.push(Surface::Pull(view), subscriptions);
+            self.tabs.len() - 1
+        });
+        self.active = Some(index);
+        cx.notify();
+    }
+
+    pub fn pull_shown(&self) -> Option<&Entity<PullView>> {
+        match self.active_surface()? {
+            Surface::Pull(pull) => Some(pull),
+            _ => None,
+        }
+    }
+
+    fn has_code(&self, cx: &App) -> bool {
+        let meta = self.thread.read(cx).state().meta();
+        meta.worktree.is_some() || meta.repo.is_some()
+    }
+
+    fn pull_summary(&self, cx: &App) -> Option<SharedString> {
+        let meta = self.thread.read(cx).state().meta();
+        match pulls::shown(&meta.pull_requests) {
+            Some(link) => Some(link.label().into()),
+            None => self.has_code(cx).then(|| "Its checks and comments".into()),
+        }
+    }
+
     pub fn open_chat(&mut self, chat: Entity<ThreadView>, cx: &mut Context<Self>) {
         self.show_surface(Surface::Chat(chat), cx);
     }
@@ -616,16 +684,41 @@ impl Panel {
         self.show_surface(Surface::Subagents(cx.focus_handle()), cx);
     }
 
-    fn open_changes(&mut self, cx: &mut Context<Self>) {
+    fn open_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let thread = self.thread.clone();
         let found = self.find(|surface| matches!(surface, Surface::Changes(_)));
         let index = found.unwrap_or_else(|| {
             let view = cx.new(|cx| ChangesView::new(thread, cx));
-            self.push(Surface::Changes(view), Vec::new());
+            let subscriptions = vec![
+                cx.observe(&view, |_, _, cx| cx.notify()),
+                cx.subscribe_in(&view, window, |this, view, event, window, cx| match event {
+                    ChangesEvent::Ask(ask) => cx.emit(PanelEvent::Pull(ask.clone())),
+                    ChangesEvent::Opened => this.show_what_was_opened(view, window, cx),
+                }),
+            ];
+            self.push(Surface::Changes(view), subscriptions);
             self.tabs.len() - 1
         });
         self.active = Some(index);
         cx.notify();
+    }
+
+    fn show_what_was_opened(
+        &mut self,
+        from: &Entity<ChangesView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_in_front =
+            matches!(self.active_surface(), Some(Surface::Changes(shown)) if shown == from);
+        if !is_in_front {
+            return;
+        }
+        let had_keyboard = from.read(cx).has_keyboard(window, cx);
+        self.open_pull(cx);
+        if had_keyboard {
+            self.focus(window, cx);
+        }
     }
 
     fn open_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -655,6 +748,7 @@ impl Panel {
         let is_offered = |kind: &Kind| match kind {
             Kind::Background => self.background_summary(cx).is_some(),
             Kind::Subagents => self.family.summary().is_some(),
+            Kind::PullRequest => self.pull_summary(cx).is_some(),
             _ => true,
         };
         Kind::ALL.into_iter().filter(is_offered).collect()
@@ -667,12 +761,13 @@ impl Panel {
             return;
         }
         match kind {
-            Kind::Changes => self.open_changes(cx),
+            Kind::Changes => self.open_changes(window, cx),
             Kind::Files => self.open_files(window, cx),
             Kind::Browser => return self.open_browser(window, cx),
             Kind::Terminal => return self.open_terminal(window, cx),
             Kind::Background => self.open_background(None, cx),
             Kind::Subagents => self.open_subagents(cx),
+            Kind::PullRequest => self.open_pull(cx),
             Kind::SideChat => return cx.emit(PanelEvent::SideChatRequested),
         }
         self.focus(window, cx);
@@ -741,6 +836,7 @@ impl Panel {
             Surface::Browser(browser) => browser.clone().into_any_element(),
             Surface::File(file) => file.clone().into_any_element(),
             Surface::Background(work) => work.clone().into_any_element(),
+            Surface::Pull(pull) => pull.clone().into_any_element(),
             Surface::Chat(chat) => chat.clone().into_any_element(),
             Surface::Subagents(focus) => {
                 let panel = cx.entity().downgrade();
@@ -888,10 +984,16 @@ impl Panel {
                 }
                 return;
             }
+            Some(Surface::Changes(view)) => {
+                if let Some(block) = view.update(cx, |view, cx| view.take_for_chat(cx)) {
+                    cx.emit(PanelEvent::AddToChat(block));
+                }
+                return;
+            }
             Some(
-                Surface::Changes(_)
-                | Surface::Files(_)
+                Surface::Files(_)
                 | Surface::Background(_)
+                | Surface::Pull(_)
                 | Surface::Chat(_)
                 | Surface::Subagents(_),
             )
@@ -1028,6 +1130,7 @@ impl Panel {
             Some(Surface::Terminal(terminal)) => terminal.read(cx).has_selection(),
             Some(Surface::Browser(browser)) => browser.read(cx).has_page(),
             Some(Surface::File(file)) => file.read(cx).can_add_to_chat(),
+            Some(Surface::Changes(view)) => view.read(cx).has_chosen(),
             _ => false,
         };
         let mut tabs = Vec::with_capacity(self.tabs.len());
@@ -1116,6 +1219,7 @@ impl Panel {
             }
             Kind::Background => self.background_summary(cx).unwrap_or_default(),
             Kind::Subagents => self.family.summary().unwrap_or_default(),
+            Kind::PullRequest => self.pull_summary(cx).unwrap_or_default(),
             Kind::SideChat => "Ask something apart from this chat".into(),
         }
     }
@@ -1150,6 +1254,9 @@ impl Panel {
             }))
             .on_action(cx.listener(|this, _: &OpenSideChat, window, cx| {
                 this.open_new(Kind::SideChat, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenPull, window, cx| {
+                this.open_new(Kind::PullRequest, window, cx);
             }))
             .flex_1()
             .min_h_0()

@@ -18,5 +18,5 @@ pub use parcel::deliver;
 pub use setup::{Found, HostKey, Look, OverSsh, Programs, SetUp};
 pub use ssh::Ssh;
 pub use ssh_config::{KnownHost, known_hosts};
-pub use take_along::{Arrived, Bring, bring_back, take_along};
+pub use take_along::{Arrived, Bring, take_along};
 pub use wire::{Ask, BUILD, Greeting, Naming, PROTOCOL, Welcome};

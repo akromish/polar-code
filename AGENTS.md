@@ -33,6 +33,8 @@
   playing a word's recording. No GPUI.
 - `crates/releases`: asks each harness's release feed for its newest version. The
   only part of updating that uses the network itself. No GPUI.
+- `crates/forge`: reads pull requests from GitHub with the user's own `gh`. It knows
+  nothing about chats. No GPUI, and nothing that uses the network itself.
 - `crates/scores`: asks OpenRouter's public model list for how well each model does
   as a coding agent. No GPUI.
 - `crates/app`: the GPUI window, and the only crate that depends on GPUI.
@@ -72,12 +74,23 @@ scripts/one-at-a-time.sh cargo clippy --workspace --all-targets   # no warnings
 scripts/one-at-a-time.sh cargo test --workspace
 ```
 
-Several chats work in worktrees of this repository at once, and one test run
+Nothing else runs the tests, so run both of these over the whole workspace once,
+when the work is done. Until then check only what you changed:
+`scripts/one-at-a-time.sh cargo test -p <crate> <name>`, and `clippy` with
+`-p <crate>`. If only documents or scripts changed, neither is needed.
+
+Several chats work in worktrees of this repository at once, and compiling
 can keep every core busy. Start every `cargo build`, `check`, `clippy` and
 `test` through `scripts/one-at-a-time.sh`, also the ones named elsewhere in this
-file. It waits until no other worktree is running one, then runs the command.
+file. It waits for a turn, then runs the command. There is one turn for every 8
+cores and 7 GB of memory, and at least one; `POLAR_CODE_TURNS` sets another number.
+`cargo test` gives its turn back once the tests are compiled, so tests of several
+worktrees run at the same time: a test must not use a fixed port or a fixed path
+outside its worktree. That only works if `cargo test` is the command itself, so do not
+wrap it in `bash -c` or `timeout`.
 Run one after the other, not side by side. The wait can take minutes, so give
-the command a long time limit or run it in the background; do not go around the
+the command a long time limit or run it in the background, and never put `timeout`
+in front of the script, because it would count the wait. Do not go around the
 script because it waits. Do not start the app or a server through it: that
 would hold everyone else up until it quits.
 
@@ -354,7 +367,10 @@ turns and validates what it emits.
     the original's, commits on no branch, work in a submodule or a lock, and
     also if any of that cannot be checked. Never add `--force` to get past it.
   - Its branch goes only if its commits are on another branch, a remote branch
-    of another name or a tag. A squash-merged branch looks unmerged and stays.
+    of another name or a tag. A squash-merged branch looks unmerged, so `Worktree::merged`
+    keeps the commit GitHub merged, and the branch goes if all its commits are in that one.
+    While the worktree is only put away, its tip stays under `refs/polar-code/merged/<branch>`,
+    so that the next message can bring it back. Deleting the chat drops that ref.
   - The folder is renamed aside before it is deleted, so it goes whole or not
     at all. `finish_removals` deletes what a quit left half done, beside the
     base folder and beside every repository a chat has a worktree from. Never run
@@ -997,7 +1013,6 @@ module keeps the list, and `workspace/visits.rs` carries a step out.
 - `EditorState` reveals a selected line at the nearest edge and ignores
   `cursor_surrounding_lines` while doing so. `ui::SourceView` therefore selects
   the line in one frame and moves it up in the next.
-
 - `FilesView` is the "Files" tab: the chat's folder through `Disk::list`, one folder
   at a time as it is opened. It lists ignored files too, and leaves out `.git`.
 
@@ -1008,18 +1023,40 @@ module keeps the list, and `workspace/visits.rs` carries a step out.
   anywhere is an action in `main.rs`, which `BrowserView::new` also has to reserve.
 - `Changes` and `Files` look again every two seconds, but only while they are drawn
   (`is_drawn`), and less often where looking takes long. Neither has a file watcher.
-- `core`'s `changes` module asks git what is different and holds the limits. New files
-  are in it though git does not track them, ignored ones are not. It never writes to
-  the repository, its index included. `Changes::mark` is what the last look saw, so an
-  answer about another machine is `Same` instead of the whole diff again.
-- A chat in a worktree is compared with the commit the worktree began at
-  (`Worktree::base`), so what the agent committed there still shows. "Not committed"
-  leaves that out. A chat in the repository itself has no such start and is compared
-  with the last commit.
 - `OpenThread::panel_full` says that the panel stands in place of the chat. The chat's
   view is then not drawn, so `is_on_screen` is false for it, a reply marks it
   unseen, and its dictation is ended. It is not saved, and ends when another chat is
   selected.
+
+## Changes in the panel
+
+`core`'s `changes` module asks git and holds the rules and the limits, tested on real
+repositories. `changes/base.rs` finds what a branch is compared with. `changes_view.rs`
+draws them; `snapshot/panel.rs` and `snapshot/changes.rs` test it.
+
+- "Branch" is everything since the branch left its base, with what is not committed, so that
+  the numbers are those of the files as they are now. "Not committed" is what differs from
+  the last commit.
+- The base is `git merge-base HEAD` with all that the base is known as: the local branch, its
+  upstream, the one on `origin` and the commit the worktree began at (`Worktree::base`). git
+  then answers with the newest point they share, so a merge from main does not show up as
+  the chat's work, whichever of them it came from.
+- `Worktree::from` names the branch a worktree started from. Older ones have none, nor has
+  one that was made from a commit of another machine, and both use the default branch. So does
+  a chat without a worktree; on the default branch itself it is compared with `origin`'s.
+  Without any of these there is only "Not committed", and no control to choose with.
+- It never writes to the repository, its index included. New files are in it though git does
+  not track them, so one that was moved without `git mv` is a deleted and a new file. Ignored
+  ones are not in it.
+- What the user's or a repository's settings could change about a diff is spelled out in the
+  call to git. `--no-ext-diff` and `--no-textconv` also keep a diff from starting a program.
+- `Wanted` is the whole question and `Look` the whole answer, here and in `Ask::Changes`.
+  `Changes::mark` is what the last look saw, so an answer about another machine is `Same`
+  instead of the whole diff again.
+- Files are text from anywhere: draw them as plain text. `lines_of` leaves out control
+  characters and cuts a line after 1,000 characters.
+- Lines are chosen by their place in `lines_of` and stay chosen until their file's diff
+  changes. `ChangedFile::quoted` words them for the chat.
 
 ## Side chats
 
@@ -1334,7 +1371,7 @@ runs it all against an SSH server of its own, in a home of its own. It needs
 - `Programs` looks for the hosts the app carries in `Resources/hosts/<triple>`, and in
   `target/hosts` for `cargo run`. `scripts/build-hosts.sh` builds them.
 
-## Repos that go to another machine and back
+## Repos that go to another machine
 
 `core`'s `carry` module does the git work, `remote`'s `take_along.rs` the order of it,
 `home_view/bringing.rs` what the home screen offers and `workspace/bringing.rs` the
@@ -1353,14 +1390,142 @@ question and the copying. `carry/tests.rs` tests it on real git.
 - `origin` is copied without a password in it.
 - What a machine sends is untrusted: a file that leaves the repository or enters `.git`
   is refused.
-- `bring_back` fetches the chat's commit and puts a branch on it. It never moves a
-  branch that is checked out or that has commits of its own, but takes another name.
 - A shallow clone's refs are pushed one at a time, or git refuses them.
 - `Choices::brings` keeps in a draft that its repo comes from this Mac.
-- Only a repo in this Mac's base folder is offered to go along, and work comes back
-  into the base folder. Without one, bringing back says so.
+- Only a repo in this Mac's base folder is offered to go along. Work comes back by a
+  push from there (decision 70).
 - A chat whose repo is copied starts with no repo. `Arrived::settle` gives it the repo
   that arrived, and it then no longer wants a folder of its own.
+
+## Pull requests
+
+`docs/pull-requests.md` is the plan; its first four steps are built. `core`'s `pulls`
+module holds the rules, `crates/forge` asks GitHub, `engine`'s `pulls.rs` decides when to
+look and carries a step out, and `pull_view.rs` draws the tab.
+`engine/tests/pulls.rs` and `snapshot/pulls.rs` test them.
+
+- Everything goes through `gh api`, on the machine the chat runs on. The app holds no
+  token and the host needs no TLS. `gh` is looked for again each time, so installing it
+  or signing in needs no restart.
+- A chat's own request is found by its branch only in a worktree of its own. In a shared
+  folder the branch proves nothing, so there only a `gh pr create` in the chat's own steps
+  counts. Either way the repository must be one of the checkout's remotes, or what a model
+  printed could link any request.
+- `PullRequest::verdict` alone decides the phrase, its color and the one step
+  offered. The first thing in the way wins. GitHub's answer is the only one on what can be
+  merged; the app works out no conflicts itself.
+- The phrase and its tone are saved in the chat's `PullLink`, so the header and the sidebar
+  ask nobody. The address is not saved: it is made from the repository and the number,
+  and so always leads to that host.
+- `look_at_what_is_due` runs every 5 seconds and starts at most two looks at once: ten
+  minutes after the last one, when a turn ends and once more ten seconds later, and when
+  the window comes to the front. The tab on screen looks every minute, every 30 seconds
+  while checks run. Under a tenth of GitHub's hourly limit only the tab still looks. With no app
+  connected the host looks only at requests that are followed.
+- A step reads the request again before it sends anything, and sends nothing if the
+  request has changed. It only writes to the chat, like a message of the user's, and is
+  marked with `Origin::PullRequest`.
+- `Verdict::next` is the one step offered: `Ask` sends the agent a message, `Push` pushes the
+  branch, the others are a `PullChange` on GitHub. `PullRequest::can_be_merged` looks past open comments, so "Merge"
+  can stand beside "Address comments". Which steps there are comes from what GitHub allows the
+  user (`Merging`), never from the host's name.
+- `change_request` alone changes something on GitHub, for the button, for an app on another
+  machine and for the agent. It reads the request, asks `PullReport::allows`, sends the
+  change and reads again. A change names the commit it is about, and GitHub is told that commit
+  too. If the answer is lost, the second reading decides whether it was done
+  (`PullChange::is_done_in`); it is never sent twice.
+- Looks are numbered (`Pulls::begin`), so one that began before a change cannot put the old
+  state back.
+- A merge asks first (`Question::Merge`), with a `Proposal` that `core` words. With a merge
+  queue there is no method: `gh` too always turns on auto-merge there, and GitHub puts the
+  request in the queue.
+- A merged request completes its chat once the chat is at rest, read and without work that
+  is only here. That happens at most once, not if the user has written since, and is not
+  remembered over a restart. `merged_chats` on `keep` turns it off; the app tells each
+  machine with `Ask::AfterAMerge`.
+- `pull_request_read`, `pull_request_create`, `pull_request_merge` and `pull_request_follow` are `core`'s rules again, for the agent of the
+  chat only. They are always listed, because a chat has no request yet when its session
+  starts. The merge goes through the permission mode, and is refused if the checkout has work
+  that is not in the request, where the button only warns.
+- After "Update branch" the checkout here is behind GitHub. The app does not pull.
+- What GitHub says is untrusted, also in what goes to the agent: `request_for` puts it
+  in a tag it cannot close. The tab draws it with `Folders::Elsewhere(Vec::new())`, so
+  drawing a comment never looks at the disk. A thread's file opens only if its path stays
+  inside the chat's folder, and a check's page only if it is http.
+- The queries and mutations are in `crates/forge/src/*.graphql`. The fixtures were made up from
+  GitHub's published schema, because nobody was signed in where they were written. They
+  are not recordings. `crates/forge/tools/record.py` records real answers and replaces
+  what people wrote; use those as soon as there are any.
+- `POLAR_CODE_PULL_REQUEST=<address> cargo test -p polar-forge -- --ignored live` reads one
+  real request with the user's `gh`. It changes nothing.
+
+### Following one up
+
+`core`'s `pulls/following.rs` holds the rules, with no clock and no process; `engine`'s
+`pulls/following.rs` carries them out. `following/tests.rs` has a case for each reason to stay
+quiet, and `engine/tests/pulls/following.rs` runs them on a chat.
+
+- `Following` in a chat's `meta.json` says that its request is followed, what the agent was told
+  and why it is paused. `PullRequest::news` compares it with what was just read. Failed checks
+  and conflicts are told once for each commit, comments up to a time (`comments_until`).
+- News is never queued. It is only sent to a chat that is in no turn and has an empty queue. When
+  a turn ends the request is read again, so the agent hears of the commit it pushed and not of
+  the one before. Do not queue it: a queued one would be out of date when it is sent.
+- Checks are told once those that count have ended, or five minutes after the first failure. A
+  cancelled one wakes nobody. Nothing is told of checks or conflicts while the checkout has
+  commits that are not pushed, because they are about an older one.
+- Comments are told two minutes after the last one. GitHub's `publishedAt` is their time, since a
+  comment of a review was created long before the review was sent. One that is still pending has
+  none and is not heard.
+- Only people who can push are heard, and GitHub Apps (`Bot`). GitHub is asked for each person's
+  permission (`Forge::can_push`), because the label beside a name does not say it. A no holds
+  for an hour. If it cannot be asked, the comments wait. GitHub answers only somebody who can push,
+  so for a request to a repository of others only Apps are heard. What the rest wrote is left out
+  of the message, also in a thread that is told.
+- `Following::is_worn_out` counts the news since the user's last message in the transcript, so an
+  agent cannot reset it by turning following off and on.
+- A turn that fails or is stopped pauses it in the runtime, and a restart in the first
+  `look_at_what_is_due`. A message of the user's, or "Go on", lets it continue. "Go on" tells again
+  what is still wrong, but not after a restart.
+- It is no activity of the user's: a snoozed chat stays snoozed. Completing the chat ends it, and
+  so does a request that is merged or closed.
+- Its messages are `Origin::PullRequest` with `is_news`. They never ask for a merge.
+
+### Opening one
+
+`core`'s `pulls/publish.rs` does the git work and `pulls/opening.rs` holds the rules and the
+words. `engine`'s `pulls/opening.rs` carries it out, `pull_form.rs` draws the form in the Changes
+tab, and `pull_attempt.rs` draws what the form and "Push" share: the stage, Stop and what went
+wrong. `publish/tests.rs`, `engine/tests/pulls/opening.rs` and `snapshot/opening.rs` test them.
+
+- `Checkout::opening` says what there is to open, or `None` where there is nothing: no commit and
+  no changed file, or no repository on GitHub. `Opening::blocked` says why only the agent can do
+  it. In a shared folder that is so once a file is not committed, because it may be another chat's.
+- It commits exactly the files that were shown and chosen, with `git commit --only`, and leaves
+  the user's index as it was, also after a failure. Hooks run, and nothing goes around one.
+- It pushes only the branch that is checked out, under its own name, and never by force. "Push"
+  refuses if another branch than the request's is checked out.
+- The request goes to the remote that `gh repo set-default` names, else to `upstream`, else to
+  where the branch is pushed. The form names it if it is another repository than the branch's.
+- Everything is looked at again before the first step, and refused if it is no longer what the form
+  showed. `Forge::find` is asked before anything is committed, so a missing sign-in costs
+  nothing, and a request that is there already is shown and not opened twice. If the answer to
+  creating one is lost, `find` decides.
+- What was done stays done after a failure (`Failure::stage`). A chat has one attempt at a time
+  (`Known::job`), and a host with one is not idle.
+- There is no time limit on a commit or a push, because signing may wait for a touch and a hook
+  may run the tests. Stop ends it, with the programs it started.
+- Commits and pushes run in the environment of a login shell (`core`'s `login`), or a hook would
+  not find what it finds in a terminal. The app starts itself with `environment` in that shell and
+  reads what it prints, once, when it is first needed. The host has that environment already.
+- `Words` come from the model that names chats (`writer_for`), with the diff, the first message,
+  the last answer, earlier commits and the repository's template in a tag they cannot close.
+  Without a model it is the chat's title and the template. They only fill fields that are empty.
+- `ChangesView` asks what there is to open when the changes, the links or the chat's work change,
+  and every ten seconds. The form gets each answer too, so its files are those of now.
+- `pull_request_create` pushes what is committed and opens a request, and commits nothing: the
+  agent commits by itself. It may do so in a shared folder, but not from the default branch.
+- What the app sends the agent about this is marked with `Origin::NewPullRequest`.
 
 ## The agent's tools for the panel
 
@@ -1479,7 +1644,14 @@ question and the copying. `carry/tests.rs` tests it on real git.
 - `beside` in `meta.json` makes a chat a side chat: the `chat` it stands beside, which
   may have been deleted, and `was_read`, whether what was said there was handed over.
 - A user message in the log has an `origin` if the user did not write it: another
-  chat, or the reports of several.
+  chat, the reports of several, a button about the chat's pull request or a
+  new one, or news of the request it follows.
+- `pull_requests` in `meta.json` names the requests of a chat: the repository as
+  `host/owner/name`, the number, the branch, and how each stood when it was last read. It is
+  left out when empty. Comments, checks and logs are never saved.
+- `following` in `meta.json` says that the chat follows its request: which one, since when, why
+  it is paused, and in `told` the commit, the failed checks and the time of the last comment the
+  agent was told about. It is left out when the switch is off.
 - `machines` in `settings.json` lists the other machines, each with a `name`, its
   `ssh` name, a `folder` and its `host_build`. The name is what the app calls it and is
   also the folder of its images. `last_machine` is where the last new chat was started,
@@ -1535,6 +1707,8 @@ question and the copying. `carry/tests.rs` tests it on real git.
   repository it came from, its branch and the commit it started at. The chat's
   `working_dir` is inside it, and `repo` still names the original. `left_at` in it
   is where it stood when it was put away, and is cleared when a session starts.
+  `merged` in it is the commit of its branch that GitHub merged. `from` is the branch it
+  started from, and is missing in files from before the Changes tab.
   It alone does not mean that the folder is gone: ask `Worktree::is_there`.
 - Deleting removes the chat's folder (`ThreadStore::delete`, which refuses
   an id that is not a single folder name). An open chat is deleted through

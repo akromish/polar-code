@@ -590,6 +590,8 @@ fn put_away(chat: &mut Chat) -> Created {
         branch: "polar/fix-it".into(),
         base: "abc".into(),
         left_at: None,
+        from: None,
+        merged: None,
     };
     let mut meta = chat.runtime.meta().clone();
     meta.work_in(worktree.clone(), path.clone());

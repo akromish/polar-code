@@ -6,14 +6,14 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter,
-    FontWeight, Pixels, Point, Rgba, Role, SharedString, Stateful, Subscription, Task, Window,
-    canvas, div, list, point, prelude::*, px, relative,
+    FontWeight, MouseButton, Pixels, Point, Rgba, Role, SharedString, Stateful, Subscription, Task,
+    Window, canvas, div, list, point, prelude::*, px, relative,
 };
 use polar_core::{
     Activity, Answer, Attachment, ChatState, Choice, DEFAULT_TITLE, Decision, FileChange, FileLink,
     FollowUp, Group, HarnessId, Headline, Image, Item, ItemKind, Layout, Message, ModelPick,
     Moment, Now, Origin, PermissionMode, Place, PlanStep, Preparing, Queued, Request, RequestKind,
-    Response, ThreadId, ThreadMeta, ToolStatus, Turn, duration_label, paths,
+    Response, ThreadId, ThreadMeta, ToolStatus, Turn, duration_label, paths, pulls,
 };
 use polar_engine::{ModelLists, Taken};
 
@@ -26,6 +26,7 @@ use crate::message_input::{MessageInput, MessageInputEvent};
 use crate::model_menu::{Change, ModelMenuEvent, ModelPicker, Offer, RailItem};
 use crate::panel::{self, Kind};
 use crate::plan_card::plan_card;
+use crate::pull_view;
 use crate::search_menu::Searched;
 use crate::theme;
 use crate::thread::{NOT_CONNECTED, Thread, ThreadEvent};
@@ -81,9 +82,9 @@ pub enum ThreadViewEvent {
     EditRequested(String),
     StopRequested(ThreadId),
     MenuRequested(Point<Pixels>),
-    BringBack,
     ShowBackground,
     ShowSubagents,
+    ShowPull,
     OpenOnPage,
 }
 
@@ -1041,10 +1042,20 @@ impl ThreadView {
 
             ItemKind::UserMessage {
                 text,
-                origin: Some(Origin::Reports { chats }),
+                origin:
+                    Some(
+                        origin @ (Origin::Reports { .. }
+                        | Origin::PullRequest { .. }
+                        | Origin::NewPullRequest { .. }),
+                    ),
                 ..
             } => {
-                let label = SharedString::from(family::reported_back(chats));
+                let label = SharedString::from(match origin {
+                    Origin::Reports { chats } => family::reported_back(chats),
+                    Origin::PullRequest { number, about, .. } => format!("#{number}: {about}"),
+                    Origin::NewPullRequest { about } => about.clone(),
+                    Origin::Chat { .. } => String::new(),
+                });
                 div()
                     .pt_2()
                     .child(
@@ -1081,7 +1092,9 @@ impl ThreadView {
                         let title = self.known.read(cx).title_now(chat);
                         Some(family::sent_from(index, chat, title))
                     }
-                    Origin::Reports { .. } => None,
+                    Origin::Reports { .. }
+                    | Origin::PullRequest { .. }
+                    | Origin::NewPullRequest { .. } => None,
                 }))
                 .when(!attachments.is_empty(), |message| {
                     let known = self.known.read(cx);
@@ -1830,11 +1843,10 @@ impl ThreadView {
     fn render_header(&self, window: &Window, cx: &Context<Self>) -> Div {
         let runtime = self.thread.read(cx).state();
         let machine = self.machine_label(cx);
-        let is_reached = machine.is_some() && !self.thread.read(cx).is_offline();
-        let can_bring_back = is_reached && runtime.meta().repo.is_some();
         let repo = runtime.meta().repo.clone().map(SharedString::from);
         let branch = runtime.meta().worktree.as_ref();
         let branch = branch.map(|worktree| SharedString::from(worktree.branch.clone()));
+        let pull = pulls::shown(&runtime.meta().pull_requests);
         let logo = harness_logo(runtime.meta().harness.as_str());
         let running_on = running_on(runtime.meta(), &runtime.harness_name(), &self.models);
         title_bar()
@@ -1872,6 +1884,20 @@ impl ThreadView {
                     .text_color(theme::muted())
                     .child(place)
             }))
+            .children(pull.map(|link| {
+                control("show-pull", Role::Button, pull_view::spoken(link))
+                    .flex_none()
+                    .max_w(px(REPO_MAX_WIDTH))
+                    .truncate()
+                    .with_room_for_focus()
+                    .rounded(px(theme::SMALL_RADIUS))
+                    .text_size(px(theme::LABEL_SIZE))
+                    .text_color(pull_view::ink(link.tone))
+                    .hover(|label| label.bg(theme::hover()))
+                    .on_mouse_down(MouseButton::Left, ui::keep_double_click)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ThreadViewEvent::ShowPull)))
+                    .child(link.label())
+            }))
             .child(
                 div()
                     .flex_none()
@@ -1883,11 +1909,6 @@ impl ThreadView {
                     .children(logo)
                     .child(running_on),
             )
-            .children(can_bring_back.then(|| {
-                icon_button("bring-back", Icon::Download, "Bring back as a branch")
-                    .on_mouse_down(gpui::MouseButton::Left, ui::keep_double_click)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ThreadViewEvent::BringBack)))
-            }))
     }
 
     #[cfg(test)]
@@ -1905,7 +1926,7 @@ impl ThreadView {
             .when(self.menu_open, |button| {
                 button.without_hint().bg(theme::button())
             })
-            .on_mouse_down(gpui::MouseButton::Left, ui::keep_double_click)
+            .on_mouse_down(MouseButton::Left, ui::keep_double_click)
             .on_click(cx.listener(|this, _, _, cx| {
                 let button = this.menu_button.get();
                 let under = point(button.left(), button.bottom() + px(MENU_GAP));

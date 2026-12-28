@@ -11,11 +11,14 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
 use polar_core::delegation::Outline;
+use polar_core::pulls::{Attempt, Opening, Words};
 use polar_core::{
-    Fate, FileLink, HarnessId, HarnessRegistry, Load, MessageSearch, Query, Source, ThreadId,
-    ThreadStore, Transcript, Version, carry, changes, files, paths, worktree,
+    Fate, FileLink, HarnessId, HarnessRegistry, Load, MessageSearch, PullReport, Query, Source,
+    ThreadId, ThreadStore, Transcript, Version, carry, changes, files, paths, worktree,
 };
+use polar_engine::pulls::{self, Told, Which};
 use polar_engine::{AppTools, Engine, EngineOptions, Input, Notice, Office};
+use polar_forge::Forge;
 use polar_mcp::{AppTool, Call, ToolOutput};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -30,6 +33,7 @@ const SILENCE_MEANS_GONE: Duration = Duration::from_secs(45);
 const CLIENT_IS_FORGOTTEN_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 const MODELS_ARE_FRESH_FOR: Duration = Duration::from_secs(10 * 60);
 const LAST_WORDS_TAKE: Duration = Duration::from_secs(1);
+const LOOK_AT_PULL_REQUESTS_EVERY: Duration = Duration::from_secs(5);
 const NOT_INSTALLED: &str = "this harness is not installed";
 const NOBODY_TO_SHOW: &str = "The app that shows this chat is not connected to this machine right now, so nothing can be shown.";
 
@@ -41,6 +45,7 @@ pub struct HostOptions {
     pub store: ThreadStore,
     pub discover: Discover,
     pub tools: Option<(AppTools, async_channel::Receiver<Call>)>,
+    pub forge: Arc<dyn Forge>,
     pub home: PathBuf,
     pub load: ReadLoad,
 }
@@ -58,6 +63,7 @@ enum Event {
     Left(u64),
     Done(Done),
     Updated { harness: HarnessId, done: Done },
+    TimeToLook,
 }
 
 struct Done {
@@ -140,8 +146,15 @@ impl Host {
             store: options.store.clone(),
             harnesses: (options.discover)(),
             tools,
+            forge: options.forge,
             post,
         })?;
+        let clock = events.clone();
+        thread::spawn(move || {
+            while clock.send(Event::TimeToLook).is_ok() {
+                thread::sleep(LOOK_AT_PULL_REQUESTS_EVERY);
+            }
+        });
         let desk = Desk {
             engine,
             discover: options.discover,
@@ -234,8 +247,20 @@ impl Desk {
                 Event::Left(connection) => self.left(connection),
                 Event::Done(done) => self.done(done),
                 Event::Updated { harness, done } => self.updated(&harness, done),
+                Event::TimeToLook => {
+                    let which = match self.has_an_app() {
+                        true => Which::All,
+                        false => Which::Followed,
+                    };
+                    self.take(Box::new(move |engine| engine.look_at_pull_requests(which)));
+                }
             }
         }
+    }
+
+    fn has_an_app(&self) -> bool {
+        let mut connections = self.connections.values();
+        connections.any(|connection| connection.client.is_some())
     }
 
     fn is_idle(&self) -> bool {
@@ -592,6 +617,10 @@ impl Desk {
                 self.name_with(naming);
                 Some(answer(()))
             }
+            Ask::AfterAMerge(choice) => {
+                self.engine.after_a_merge(choice);
+                Some(answer(()))
+            }
             Ask::Outline(chat) => {
                 match self.engine.outline(&chat) {
                     Some(outline) => Some(answer(Some(outline))),
@@ -650,6 +679,88 @@ impl Desk {
                 })
             }
             Ask::Update { harness, wanted } => self.update(harness, wanted, client, id),
+            Ask::Pull { chat, refresh } => {
+                let told = self.later(client, id, |report: PullReport| answer(report));
+                self.take(Box::new(move |engine| {
+                    pulls::look(engine, &chat, refresh, Some(told));
+                }));
+                None
+            }
+            Ask::PullStep { chat, step } => {
+                let told = self.later(client, id, |done: Result<(), String>| done.and_then(answer));
+                self.take(Box::new(move |engine| {
+                    pulls::ask_the_agent(engine, &chat, step, told);
+                }));
+                None
+            }
+            Ask::PullChange { chat, change } => {
+                let told = self.later(client, id, |done: Result<PullReport, String>| {
+                    done.and_then(answer)
+                });
+                self.take(Box::new(move |engine| {
+                    pulls::change_request(engine, &chat, change, told);
+                }));
+                None
+            }
+            Ask::PullLog { chat, job } => {
+                let told = self.later(client, id, |log: Result<String, String>| {
+                    log.and_then(answer)
+                });
+                self.take(Box::new(move |engine| {
+                    pulls::read_log(engine, &chat, job, told)
+                }));
+                None
+            }
+            Ask::PullOpening { chat, base } => {
+                let told = self.later(client, id, |found: Result<Option<Opening>, String>| {
+                    found.and_then(answer)
+                });
+                self.take(Box::new(move |engine| {
+                    pulls::prepare(engine, &chat, base, told);
+                }));
+                None
+            }
+            Ask::PullDraft { chat, base } => {
+                let told = self.later(client, id, |words: Result<Words, String>| {
+                    words.and_then(answer)
+                });
+                self.take(Box::new(move |engine| {
+                    pulls::draft(engine, &chat, base, told)
+                }));
+                None
+            }
+            Ask::PullOpen { chat, new } => {
+                let told = self.later(client, id, |done: Result<Attempt, String>| {
+                    done.and_then(answer)
+                });
+                self.take(Box::new(move |engine| {
+                    pulls::open_request(engine, &chat, new, told);
+                }));
+                None
+            }
+            Ask::PullPush(chat) => {
+                let told = self.later(client, id, |done: Result<Attempt, String>| {
+                    done.and_then(answer)
+                });
+                self.take(Box::new(move |engine| pulls::push(engine, &chat, told)));
+                None
+            }
+            Ask::PullStage(chat) => self
+                .apply(move |engine| pulls::stage(engine, &chat))
+                .map(answer),
+            Ask::PullFollow { chat, how } => self
+                .apply(move |engine| pulls::follow(engine, &chat, how))
+                .map(|done| done.and_then(answer)),
+            Ask::PullStop(chat) => self
+                .apply(move |engine| pulls::stop(engine, &chat))
+                .map(answer),
+            Ask::PullTell { chat, message } => {
+                let told = self.later(client, id, |done: Result<(), String>| done.and_then(answer));
+                self.take(Box::new(move |engine| {
+                    pulls::tell(engine, &chat, message, told);
+                }));
+                None
+            }
             Ask::Keep { chat, files } => {
                 let store = self.store.clone();
                 self.in_background(client, id, move || {
@@ -680,13 +791,9 @@ impl Desk {
             Ask::List(folder) => {
                 self.in_background(client, id, move || answer(files::list(&folder)))
             }
-            Ask::Changes {
-                folder,
-                since,
-                seen,
-            } => self.in_background(client, id, move || {
-                answered(changes::look(&folder, since.as_deref(), seen))
-            }),
+            Ask::Changes(wanted) => {
+                self.in_background(client, id, move || answered(changes::look(&wanted)))
+            }
             Ask::Stamp(path) => self.in_background(client, id, move || answer(files::stamp(&path))),
             Ask::Tail {
                 path,
@@ -720,13 +827,6 @@ impl Desk {
             Ask::Unpack { base, delivery } => self.in_background(client, id, move || {
                 answered(carry::unpack(&base, &delivery))
             }),
-            Ask::Outgoing(chat) => {
-                let folder = self.engine.meta(&chat).map(|meta| meta.working_dir.clone());
-                self.in_background(client, id, move || {
-                    let folder = folder.context("this chat has been deleted");
-                    answered(folder.and_then(|folder| carry::outgoing(&folder)))
-                })
-            }
             Ask::Load => {
                 let read = self.load.clone();
                 self.in_background(client, id, move || answered(read()))
@@ -768,6 +868,20 @@ impl Desk {
             self.take(Box::new(move |engine| engine.harness_updated(&harness)));
         }
         self.done(done);
+    }
+
+    fn later<T: 'static>(
+        &self,
+        client: &str,
+        id: u64,
+        result: impl FnOnce(T) -> Answer + Send + 'static,
+    ) -> Told<T> {
+        let events = self.events.clone();
+        let client = client.to_owned();
+        Box::new(move |told| {
+            let result = result(told);
+            events.send(Event::Done(Done { client, id, result })).ok();
+        })
     }
 
     fn in_background(

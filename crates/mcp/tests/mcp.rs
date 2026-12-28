@@ -80,7 +80,8 @@ fn a_client_lists_and_calls_the_browser_tools() {
             "plan_update",
             "chat_options",
             "chat_list",
-            "chat_read"
+            "chat_read",
+            "pull_request_read"
         ]
     );
     let always_loaded: Vec<&Value> = replies[1]["result"]["tools"]
@@ -95,7 +96,7 @@ fn a_client_lists_and_calls_the_browser_tools() {
 
 #[test]
 fn every_listed_tool_can_be_parsed_and_bad_arguments_are_refused() {
-    let good = json!({"url": "localhost:3000", "ref": "e1", "text": "hi", "key": "Enter", "pixels": 200, "path": "a.md", "steps": ["Look"], "current": 1});
+    let good = json!({"url": "localhost:3000", "ref": "e1", "text": "hi", "key": "Enter", "pixels": 200, "path": "a.md", "steps": ["Look"], "current": 1, "commit": "4f1c2d9", "method": "squash", "when_ready": true, "title": "Add a cache", "draft": true, "on": true});
     let good_for_chats = json!({"chat": "Fix it", "task": "Fix it", "worktree": false, "message": "Hi", "title": "New"});
     for tool in app_tools() {
         let mut good = match tool.name.starts_with("chat_") {
@@ -138,6 +139,30 @@ fn every_listed_tool_can_be_parsed_and_bad_arguments_are_refused() {
         AppTool::parse("terminal_read", &json!({})),
         Ok(AppTool::ReadTerminal)
     );
+    for bad in [
+        json!({}),
+        json!({"commit": "4f1c2d9", "method": "force"}),
+        json!({"commit": "4f1c2d9", "when_ready": "yes"}),
+    ] {
+        assert!(AppTool::parse("pull_request_merge", &bad).is_err(), "{bad}");
+    }
+    for bad in [json!({}), json!({"on": "yes"})] {
+        assert!(
+            AppTool::parse("pull_request_follow", &bad).is_err(),
+            "{bad}"
+        );
+    }
+    for bad in [
+        json!({"text": "It was slow."}),
+        json!({"title": " ", "text": "It was slow."}),
+        json!({"title": "Add a cache", "text": 1}),
+        json!({"title": "Add a cache", "text": "", "draft": "yes"}),
+    ] {
+        assert!(
+            AppTool::parse("pull_request_create", &bad).is_err(),
+            "{bad}"
+        );
+    }
     for bad in [
         json!({}),
         json!({"path": "a", "line": 0}),

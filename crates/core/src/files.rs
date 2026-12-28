@@ -384,7 +384,7 @@ pub fn end_of(text: &str, most_chars: usize, most_lines: usize) -> Tail {
     }
 }
 
-fn as_printed(text: &str) -> String {
+pub(crate) fn as_printed(text: &str) -> String {
     let plain = without_escapes(text);
     let lines = plain.split('\n').map(|line| {
         let line = line.trim_end_matches('\r');
@@ -447,13 +447,17 @@ pub fn quoted(path: &str, selection: &str, markdown: bool) -> String {
 }
 
 pub fn fenced(text: &str) -> String {
+    fenced_as("", text)
+}
+
+pub fn fenced_as(language: &str, text: &str) -> String {
     let longest_run = text
         .split(|character| character != '`')
         .map(str::len)
         .max()
         .unwrap_or(0);
     let fence = "`".repeat((longest_run + 1).max(3));
-    format!("{fence}\n{}\n{fence}", text.trim_end())
+    format!("{fence}{language}\n{}\n{fence}", text.trim_end())
 }
 
 #[cfg(test)]

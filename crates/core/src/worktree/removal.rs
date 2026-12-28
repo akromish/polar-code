@@ -111,11 +111,16 @@ pub(super) struct Registered {
 pub struct SetAside {
     worktree: Worktree,
     folder: Option<PathBuf>,
+    is_for_good: bool,
 }
 
 impl SetAside {
     pub fn finish(self) -> Result<()> {
-        let Self { worktree, folder } = self;
+        let Self {
+            worktree,
+            folder,
+            is_for_good,
+        } = self;
         let branch = {
             let _alone = one_at_a_time();
             match worktree.is_there() {
@@ -123,7 +128,7 @@ impl SetAside {
                 false => {
                     let git = Git::at(&worktree.source);
                     worktree.unregister(&git, folder.as_deref())?;
-                    worktree.remove_merged_branch(&git)
+                    worktree.remove_merged_branch(&git, is_for_good)
                 }
             }
         };
@@ -145,7 +150,12 @@ impl Worktree {
     pub fn remove(&self) -> Result<Fate> {
         let fate = self.fate();
         if let Fate::Goes { .. } = fate {
-            self.set_aside()?.finish()?;
+            let aside = self.set_aside()?;
+            SetAside {
+                is_for_good: true,
+                ..aside
+            }
+            .finish()?;
         }
         Ok(fate)
     }
@@ -154,6 +164,7 @@ impl Worktree {
         let set_aside = |folder| SetAside {
             worktree: self.clone(),
             folder,
+            is_for_good: false,
         };
         if self.path.symlink_metadata().is_err() {
             return Ok(set_aside(None));
@@ -188,7 +199,10 @@ impl Worktree {
         removed.map(drop)
     }
 
-    fn remove_merged_branch(&self, git: &Git) -> Result<()> {
+    fn remove_merged_branch(&self, git: &Git, is_for_good: bool) -> Result<()> {
+        if is_for_good {
+            self.forget_merged(git)?;
+        }
         let Some(tip) = self.tip(git)? else {
             return Ok(());
         };
@@ -198,6 +212,9 @@ impl Worktree {
             .any(|other| other.branch.as_ref() == Some(&name));
         if in_use || self.unmerged(git, &tip)? > 0 {
             return Ok(());
+        }
+        if !is_for_good && self.merged.is_some() {
+            self.keep_merged(git, &tip)?;
         }
         delete_branch(git, &self.branch, &tip)
     }
@@ -218,7 +235,7 @@ impl Worktree {
             }
             if registered.branch.is_none()
                 && let Some(head) = &registered.head
-                && commits_elsewhere_excluded(&git, head, None)? > 0
+                && self.commits_only_there(&git, head, None)? > 0
             {
                 return Ok(Fate::stays("it has commits that are on no branch"));
             }
@@ -300,22 +317,33 @@ impl Worktree {
     }
 
     fn unmerged(&self, git: &Git, tip: &str) -> Result<usize> {
-        commits_elsewhere_excluded(git, tip, Some(&self.branch))
+        self.commits_only_there(git, tip, Some(&self.branch))
     }
-}
 
-fn commits_elsewhere_excluded(git: &Git, tip: &str, own: Option<&str>) -> Result<usize> {
-    let mut args = vec![
-        "rev-list".to_owned(),
-        "--count".into(),
-        tip.into(),
-        "--not".into(),
-    ];
-    args.extend(own.map(|own| format!("--exclude={own}")));
-    args.push("--branches".into());
-    args.extend(own.map(|own| format!("--exclude=*/{own}")));
-    args.extend(["--remotes".into(), "--tags".into()]);
-    git.line(args)?.parse().context("git counted nothing")
+    fn commits_only_there(&self, git: &Git, tip: &str, own: Option<&str>) -> Result<usize> {
+        let mut args = vec![
+            "rev-list".to_owned(),
+            "--count".into(),
+            tip.into(),
+            "--not".into(),
+        ];
+        args.extend(own.map(|own| format!("--exclude={own}")));
+        args.push("--branches".into());
+        args.extend(own.map(|own| format!("--exclude=*/{own}")));
+        args.extend(["--remotes".into(), "--tags".into()]);
+        args.extend(self.merged_and_here(git)?);
+        git.line(args)?.parse().context("git counted nothing")
+    }
+
+    fn merged_and_here(&self, git: &Git) -> Result<Option<String>> {
+        let Some(commit) = &self.merged else {
+            return Ok(None);
+        };
+        let is_an_id = commit.bytes().all(|letter| letter.is_ascii_hexdigit());
+        let object = format!("{commit}^{{commit}}");
+        let is_here = is_an_id && git.succeeds(["rev-parse", "--verify", "--quiet", &object])?;
+        Ok(is_here.then(|| commit.clone()))
+    }
 }
 
 pub(super) fn registrations(git: &Git) -> Result<Vec<Registered>> {

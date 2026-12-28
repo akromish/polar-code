@@ -1,4 +1,6 @@
 use anyhow::Result;
+use polar_core::Environment;
+use polar_core::login::ENVIRONMENT;
 use polar_remote::daemon::{self, Place};
 use polar_remote::wire::{BUILD, PROTOCOL};
 
@@ -20,7 +22,7 @@ fn main() {
     finish(match args.get(1).map(String::as_str) {
         Some("attach") => Place::usual().and_then(|place| place.attach()),
         Some(daemon::DAEMON) => Place::usual().and_then(|place| place.run_daemon()),
-        Some(daemon::ENVIRONMENT) => daemon::print_environment(),
+        Some(ENVIRONMENT) => Environment::print(),
         Some("status") => Place::usual().map(|place| status(&place)),
         Some("stop") => Place::usual().and_then(|place| stop(&place)),
         Some("version") => {

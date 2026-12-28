@@ -18,6 +18,9 @@ mod message_input;
 mod model_menu;
 mod panel;
 mod plan_card;
+mod pull_attempt;
+mod pull_form;
+mod pull_view;
 mod quran_fonts;
 mod quran_keys;
 mod quran_view;
@@ -35,7 +38,8 @@ mod updates_view;
 mod usage_view;
 mod workspace;
 
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::Result;
 use gpui::{
@@ -44,8 +48,13 @@ use gpui::{
     prelude::*, px, size,
 };
 use gpui_platform::application;
-use polar_core::{Direction, Drafts, Harness, Load, Settings, ThreadStore, former_name, paths};
+use polar_core::login::ENVIRONMENT;
+use polar_core::{
+    Direction, Drafts, Environment, Harness, Load, Settings, ThreadStore, former_name, paths,
+};
 use polar_engine::AppTools;
+use polar_engine::pulls::Surroundings;
+use polar_forge::GitHub;
 use polar_quran::Library;
 use polar_releases::Releases;
 use polar_remote::{OverSsh, Programs, installed_harnesses};
@@ -80,12 +89,27 @@ fn main() {
         }
         return;
     }
+    if args.get(1).is_some_and(|arg| arg == ENVIRONMENT) {
+        if let Err(error) = Environment::print() {
+            eprintln!("Polar Code could not say what is in its environment: {error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     application().with_assets(ui::Assets).run(|cx: &mut App| {
         if let Err(error) = start(cx) {
             eprintln!("Polar Code could not start: {error:#}");
             cx.quit();
         }
     });
+}
+
+fn surroundings(program: PathBuf) -> Surroundings {
+    let found: OnceLock<Environment> = OnceLock::new();
+    Arc::new(move || {
+        let of_the_shell = || Environment::of_login_shell(&program, &[]).unwrap_or_default();
+        found.get_or_init(of_the_shell).clone()
+    })
 }
 
 fn start(cx: &mut App) -> Result<()> {
@@ -183,6 +207,7 @@ fn start(cx: &mut App) -> Result<()> {
                         follow_up: settings.follow_up,
                         title_model: settings.title_model,
                         completed_worktrees: settings.completed_worktrees,
+                        merged_chats: settings.merged_chats,
                         update_checks: settings.update_checks,
                         model_scores: settings.model_scores,
                         model_order: settings.model_order,
@@ -204,6 +229,8 @@ fn start(cx: &mut App) -> Result<()> {
                         connect: over_ssh(),
                         set_up,
                         find_offer,
+                        forge: Arc::new(GitHub::default()),
+                        surroundings: surroundings(program),
                         find_scores: Arc::new(polar_scores::ask),
                         settings_file,
                         startup_problem,
@@ -288,6 +315,8 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("a", panel::OpenSideChat, Some(panel::PICKER_CONTEXT)),
         KeyBinding::new("w", panel::OpenBackground, Some(panel::PICKER_CONTEXT)),
         KeyBinding::new("s", panel::OpenSubagents, Some(panel::PICKER_CONTEXT)),
+        KeyBinding::new("p", panel::OpenPull, Some(panel::PICKER_CONTEXT)),
+        KeyBinding::new("cmd-l", panel::AddToChat, Some(changes_view::CONTEXT)),
         KeyBinding::new("cmd-l", panel::AddToChat, Some(file_view::CONTEXT)),
         KeyBinding::new(
             "cmd-l",

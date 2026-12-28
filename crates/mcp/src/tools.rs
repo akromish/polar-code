@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 
 use crate::chat_tools::{ChatTool, chat_tools};
 use crate::protocol::ToolSpec;
+use crate::pull_tools::{PullTool, pull_tools};
 
 const OPEN_FILE: &str = "file_open";
 const READ_TERMINAL: &str = "terminal_read";
@@ -15,6 +16,7 @@ pub enum AppTool {
     OpenFile { path: String, line: Option<u32> },
     ReadTerminal,
     Chat(ChatTool),
+    Pull(PullTool),
     UpdatePlan(Vec<PlanStep>),
 }
 
@@ -79,6 +81,7 @@ pub fn app_tools() -> Vec<ToolSpec> {
     tools.push(plan_tool());
     tools.extend(browser_tools());
     tools.extend(chat_tools());
+    tools.extend(pull_tools());
     tools
 }
 
@@ -218,6 +221,9 @@ impl AppTool {
     pub fn parse(name: &str, arguments: &Value) -> Result<Self, String> {
         if let Some(tool) = ChatTool::parse(name, arguments) {
             return tool.map(AppTool::Chat);
+        }
+        if let Some(tool) = PullTool::parse(name, arguments) {
+            return tool.map(AppTool::Pull);
         }
         if name == PLAN_TOOL {
             return plan_from_call(arguments).map(AppTool::UpdatePlan);

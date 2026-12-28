@@ -100,18 +100,6 @@ impl Machines {
         };
         (carried, unpack(&self.there, &delivery).unwrap(), true)
     }
-
-    fn bring_back(&self, folder: &Path) -> Result<Brought> {
-        let outgoing = outgoing(folder).unwrap();
-        bring_back(
-            &self.here,
-            &outgoing,
-            "my pc",
-            &ThreadId::generate(),
-            &GitRoute::local(),
-            &Cancel::default(),
-        )
-    }
 }
 
 fn refs_of_ours(folder: &Path) -> String {
@@ -214,6 +202,31 @@ fn uncommitted_changes_go_along_only_when_asked_and_change_nothing_here() {
 }
 
 #[test]
+fn an_edit_as_long_as_the_text_it_replaces_goes_along_right_after_a_commit() {
+    let machines = Machines::new();
+    let radio = machines.radio();
+    git(&radio, &["config", "core.trustctime", "false"]);
+    let moment = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let at_that_moment = |name: &str| {
+        let file = OpenOptions::new().write(true).open(radio.join(name));
+        file.unwrap().set_modified(moment).unwrap();
+    };
+    write(&radio, "tune.txt", "19 MHz\n");
+    at_that_moment("tune.txt");
+    git(&radio, &["commit", "-q", "-a", "-m", "Change"]);
+    at_that_moment(".git/index");
+    write(&radio, "tune.txt", "23 MHz\n");
+    at_that_moment("tune.txt");
+
+    let head = git(&radio, &["rev-parse", "HEAD"]);
+    let taken = snapshot(&radio, &head, &Cancel::default()).unwrap();
+    assert_eq!(
+        git(&radio, &["show", &format!("{taken}:tune.txt")]),
+        "23 MHz"
+    );
+}
+
+#[test]
 fn a_repository_that_is_there_gets_a_worktree_and_its_checkout_is_left_alone() {
     let machines = Machines::new();
     let radio = machines.radio();
@@ -239,6 +252,7 @@ fn a_repository_that_is_there_gets_a_worktree_and_its_checkout_is_left_alone() {
     let made = create(&there, "Tune it", &[], Some(&carried), &Cancel::default()).unwrap();
     let worktree = &made.worktree.path;
     assert_eq!(made.worktree.base, mine);
+    assert_eq!(made.worktree.from, None, "its branch is not here");
     assert_eq!(git(worktree, &["rev-parse", "HEAD"]), mine);
     assert_eq!(read(worktree, "tune.txt"), "23 MHz\n");
     assert_eq!(git(worktree, &["status", "--porcelain"]), "M tune.txt");
@@ -361,91 +375,6 @@ fn an_unpacked_name_or_a_room_cannot_leave_the_base_folder() {
     }
     let id: ThreadId = serde_json::from_str("\"../../x\"").unwrap();
     assert!(room_for(&machines.there, &id).is_err());
-}
-
-#[test]
-fn work_comes_back_as_a_branch_and_later_work_moves_it_on() {
-    let machines = Machines::new();
-    let radio = machines.radio();
-    let (carried, repo, _) = {
-        machines.carry(false, false);
-        machines.carry(false, false)
-    };
-    let there = machines.there.join(repo);
-    let made = create(&there, "Tune it", &[], Some(&carried), &Cancel::default()).unwrap();
-    let worktree = made.worktree.path;
-    let work = commit(&worktree, "tune.txt", "19 MHz\n");
-    write(&worktree, "tune.txt", "not committed");
-    let before = git(&radio, &["rev-parse", "HEAD"]);
-    assert_eq!(outgoing(&worktree).unwrap().changed, 1);
-    assert_eq!(outgoing(&worktree).unwrap().name, "radio");
-
-    let brought = machines.bring_back(&worktree).unwrap();
-    assert_eq!(brought.branch, "polar/tune-it");
-    assert!(!brought.was_there);
-    assert_eq!(git(&radio, &["rev-parse", "polar/tune-it"]), work);
-    assert_eq!(git(&radio, &["rev-parse", "HEAD"]), before);
-    assert_eq!(git(&radio, &["status", "--porcelain"]), "");
-    assert_eq!(refs_of_ours(&radio), "");
-    assert!(machines.bring_back(&worktree).unwrap().was_there);
-
-    let more = commit(&worktree, "tune.txt", "21 MHz\n");
-    assert_eq!(
-        machines.bring_back(&worktree).unwrap().branch,
-        "polar/tune-it"
-    );
-    assert_eq!(git(&radio, &["rev-parse", "polar/tune-it"]), more);
-}
-
-#[test]
-fn a_branch_with_other_work_or_one_that_is_checked_out_is_never_moved() {
-    let machines = Machines::new();
-    let radio = machines.radio();
-    machines.carry(false, false);
-    let there = machines.there.join("radio");
-    let made = create(&there, "Tune it", &[], None, &Cancel::default()).unwrap();
-    let worktree = made.worktree.path;
-    commit(&worktree, "tune.txt", "19 MHz\n");
-    git(&radio, &["checkout", "-q", "-b", "polar/tune-it"]);
-    let checked_out = git(&radio, &["rev-parse", "HEAD"]);
-    assert_eq!(
-        machines.bring_back(&worktree).unwrap().branch,
-        "polar/tune-it-2"
-    );
-    assert_eq!(git(&radio, &["rev-parse", "HEAD"]), checked_out);
-
-    let mine = commit(&radio, "mine.txt", "mine");
-    git(&radio, &["checkout", "-q", "main"]);
-    git(&radio, &["branch", "-D", "polar/tune-it-2"]);
-    assert_eq!(
-        machines.bring_back(&worktree).unwrap().branch,
-        "polar/tune-it-2"
-    );
-    assert_eq!(git(&radio, &["rev-parse", "polar/tune-it"]), mine);
-}
-
-#[test]
-fn a_branch_that_a_person_named_comes_back_under_the_machines_name() {
-    let machines = Machines::new();
-    let radio = machines.radio();
-    machines.carry(false, false);
-    let there = machines.there.join("radio");
-    let work = commit(&there, "tune.txt", "19 MHz\n");
-    let main = git(&radio, &["rev-parse", "main"]);
-    let brought = machines.bring_back(&there).unwrap();
-    assert_eq!(brought.branch, "my-pc/main");
-    assert_eq!(git(&radio, &["rev-parse", "my-pc/main"]), work);
-    assert_eq!(git(&radio, &["rev-parse", "main"]), main);
-}
-
-#[test]
-fn work_on_a_repository_that_is_not_here_says_so() {
-    let machines = Machines::new();
-    machines.carry(false, false);
-    fs::remove_dir_all(machines.radio()).unwrap();
-    let error = machines.bring_back(&machines.there.join("radio"));
-    let error = format!("{:#}", error.unwrap_err());
-    assert!(error.contains("no copy of radio"), "{error}");
 }
 
 #[test]
