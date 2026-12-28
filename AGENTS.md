@@ -1266,7 +1266,10 @@ host program, and `snapshot/machines.rs` drives the app against a host.
   folder of mode 700.
 - An `Ask` that changes something is done once, even if the connection was lost
   before its answer: the app sends it again with its number, and the host keeps
-  the answer until the app says it has it. A new kind of ask that changes something
+  the answer until the app says it has it. An app that stays away for a day is
+  forgotten with its answers. The host then greets it with another `run`, as after a
+  restart, so the app says that the change may not have been done instead of sending
+  it again. A new kind of ask that changes something
   goes into `Ask::changes_something`.
 - To change the wire format, raise `PROTOCOL` and write `tests/wire.jsonl` anew. The
   test reads that file, so it fails when an older side would no longer be

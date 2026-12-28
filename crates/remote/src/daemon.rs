@@ -16,7 +16,7 @@ use polar_forge::Forges;
 use rustix::fs::{FlockOperation, flock};
 
 use crate::harnesses::installed_harnesses;
-use crate::host::{Host, HostOptions};
+use crate::host::{CLIENT_IS_FORGOTTEN_AFTER, Host, HostOptions};
 use crate::wire::{BUILD, HostStatus, MARKER, ToApp, ToHost, read_frame, write_frame};
 
 pub const DAEMON: &str = "daemon";
@@ -155,6 +155,7 @@ impl Place {
         let settings_file = paths::settings_file(&self.folder);
         Settings::load(&settings_file)?;
         let (host, running) = Host::start(HostOptions {
+            client_is_forgotten_after: CLIENT_IS_FORGOTTEN_AFTER,
             store: ThreadStore::open(&self.folder)?,
             discover: Box::new(move || {
                 let settings = Settings::load(&settings_file).unwrap_or_else(|error| {

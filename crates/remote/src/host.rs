@@ -30,7 +30,7 @@ use crate::wire::{
 };
 
 const SILENCE_MEANS_GONE: Duration = Duration::from_secs(45);
-const CLIENT_IS_FORGOTTEN_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
+pub const CLIENT_IS_FORGOTTEN_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 const MODELS_ARE_FRESH_FOR: Duration = Duration::from_secs(10 * 60);
 const LAST_WORDS_TAKE: Duration = Duration::from_secs(1);
 const LOOK_AT_PULL_REQUESTS_EVERY: Duration = Duration::from_secs(5);
@@ -48,6 +48,7 @@ pub struct HostOptions {
     pub forge: Arc<dyn Forge>,
     pub home: PathBuf,
     pub load: ReadLoad,
+    pub client_is_forgotten_after: Duration,
 }
 
 #[derive(Clone)]
@@ -86,8 +87,12 @@ struct Connection {
     watching: HashSet<ThreadId>,
 }
 
-#[derive(Default)]
+fn new_run() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
 struct Client {
+    run: String,
     connection: Option<u64>,
     settled: u64,
     answers: BTreeMap<u64, Option<Answer>>,
@@ -101,6 +106,7 @@ struct Desk {
     store: ThreadStore,
     home: PathBuf,
     run: String,
+    client_is_forgotten_after: Duration,
     events: Sender<Event>,
     connections: BTreeMap<u64, Connection>,
     clients: HashMap<String, Client>,
@@ -162,7 +168,8 @@ impl Host {
             messages: Arc::new(Mutex::new(MessageSearch::new(options.store.clone()))),
             store: options.store,
             home: options.home,
-            run: uuid::Uuid::new_v4().to_string(),
+            run: new_run(),
+            client_is_forgotten_after: options.client_is_forgotten_after,
             events: events.clone(),
             connections: BTreeMap::new(),
             clients: HashMap::new(),
@@ -372,7 +379,6 @@ impl Desk {
                 )),
             );
         }
-        self.forget_old_clients();
         self.engine.offer_harnesses((self.discover)());
         self.name_with(greeting.naming);
         let folder = paths::expand(&greeting.folder, &self.home);
@@ -380,8 +386,21 @@ impl Desk {
             let base = folder.clone();
             thread::spawn(move || worktree::finish_removals(&base));
         }
-        let client = self.clients.entry(greeting.client.clone()).or_default();
-        client.left = None;
+        if let Some(client) = self.clients.get_mut(&greeting.client) {
+            client.left = None;
+        }
+        self.forget_old_clients();
+        let client = self
+            .clients
+            .entry(greeting.client.clone())
+            .or_insert_with(|| Client {
+                run: self.run.clone(),
+                connection: None,
+                settled: 0,
+                answers: BTreeMap::new(),
+                left: None,
+            });
+        let run = client.run.clone();
         if let Some(earlier) = client.connection.replace(connection) {
             self.left(earlier);
         }
@@ -391,7 +410,7 @@ impl Desk {
         let welcome = Welcome {
             protocol: PROTOCOL,
             build: BUILD.to_owned(),
-            run: self.run.clone(),
+            run,
             home: self.home.clone(),
             folder,
             harnesses: Office::harnesses(&self.engine)
@@ -424,11 +443,13 @@ impl Desk {
     }
 
     fn forget_old_clients(&mut self) {
-        self.clients.retain(|_, client| {
-            client
-                .left
-                .is_none_or(|left| left.elapsed() < CLIENT_IS_FORGOTTEN_AFTER)
-        });
+        let known = self.clients.len();
+        let most = self.client_is_forgotten_after;
+        self.clients
+            .retain(|_, client| client.left.is_none_or(|left| left.elapsed() < most));
+        if self.clients.len() < known {
+            self.run = new_run();
+        }
     }
 
     fn left(&mut self, id: u64) {
