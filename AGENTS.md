@@ -245,7 +245,9 @@ turns and validates what it emits.
     killed: the user is told, and the queue pauses.
   - The session left behind is kept in `parked` with the last item it saw.
     Going back resumes it and hands over only what came after that item. A
-    harness without `resume` gets the whole chat again.
+    harness without `resume` gets the whole chat again. A rewind takes a parked
+    session back to its cursor if it went on after that item, or forgets it if the
+    harness cannot `rewind`: it may have read what was cut.
   - `handoff` in `meta.json` stays until a turn shows that the history was read
     (`was_read`), so a first turn that fails on a missing sign-in does not lose
     it. A slash command does not count: some never reach the model.
@@ -1134,6 +1136,19 @@ host program, and `snapshot/machines.rs` drives the app against a host.
   would miss: saved data, the event contract, state transitions. Skip tests
   for mechanical changes.
 - Tests run against the replay harness. Never call a real model from a test.
+- `core/tests/sequences.rs` runs `ThreadRuntime` through random orders of what the
+  user, the agent and the app can do, against a made-up agent that keeps to the
+  contract and remembers what it read. After each step every message must be in one
+  place, a paused queue must stay paused and the disk must match. An agent must know
+  the chat, and nothing that was taken back. A new way to act on a chat gets an `Op`.
+  - After a change to the queue, switching or rewinding, run it for longer:
+    `PROPTEST_CASES=10000`, with `cargo test -p polar-core --test sequences`. The
+    usual 256 cases can miss a rare order.
+  - A failure prints its shortest sequence. Turn that into a named test beside the
+    others, because the next run tries other sequences.
+  - It leaves out attachments, questions, worktrees that are made again, and an agent
+    that starts a turn at the moment the user sends. It does not compare the order of
+    items that overlapped: the log has them in the order they ended.
 
 ## Saved data
 

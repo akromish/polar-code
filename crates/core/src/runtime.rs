@@ -251,6 +251,28 @@ impl ThreadRuntime {
             .retain(|parked| parked.harness != *harness);
     }
 
+    fn take_parked_back(&mut self) {
+        let items = self.state.transcript.items();
+        let harnesses = &self.state.harnesses;
+        self.state.meta.parked.retain_mut(|parked| {
+            let went_on = items
+                .iter()
+                .rev()
+                .take_while(|item| item.id != parked.seen)
+                .any(|item| {
+                    matches!(&item.kind, ItemKind::HarnessSwitched { to, .. } if *to == parked.harness)
+                });
+            if !went_on {
+                return true;
+            }
+            parked.rewound = true;
+            let can_rewind = harnesses
+                .get(&parked.harness)
+                .is_some_and(|harness| harness.capabilities().rewind);
+            can_rewind && parked.session.resume_cursor.is_some()
+        });
+    }
+
     fn history(&self) -> Option<String> {
         let handoff = self.state.meta.handoff.as_ref()?;
         History {
@@ -787,6 +809,7 @@ impl ThreadRuntime {
         self.store
             .append_rewind(&self.state.meta.id, &target.cut_at)?;
         let len_before = self.state.transcript.items().len();
+        self.take_parked_back();
         self.state.transcript.cut_before(&target.cut_at);
         self.drop_session();
         let items = self.state.transcript.items();

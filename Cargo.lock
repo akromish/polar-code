@@ -4767,6 +4767,8 @@ dependencies = [
  "dirs",
  "jiff 1.1.1",
  "polar-harness-replay",
+ "polar-harness-testkit",
+ "proptest",
  "rustix",
  "serde",
  "serde_json",
