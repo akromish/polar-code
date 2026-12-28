@@ -1,4 +1,5 @@
 mod on_request;
+pub mod parcel;
 mod put_away;
 mod removal;
 

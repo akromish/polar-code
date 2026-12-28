@@ -72,8 +72,10 @@ receives under its own policy.
   program on a machine you add, and adds the machine's key to your list of known hosts
   when you accept it. An agent there can show you files of that machine. It can
   use the browser on your Mac, with your sign-ins, only if you allow it for that
-  machine. The app also asks such a machine how busy its processor and memory are,
-  to show it in the menu of machines and to choose one for a chat you send to
+  machine. If you move a chat to another machine, its conversation, its images and,
+  from a git repository, its commits and uncommitted changes are copied there through
+  this app, and the chat is then removed from where it was. The app also asks such a machine how busy its
+  processor and memory are, to show it in the menu of machines and to choose one for a chat you send to
   "Any machine". The answer is not saved.
 - **Quran Foundation**, when you use the Quran. It gets your keys, and requests
   for the text, its corrections and the fonts. Once there is a copy, the app
@@ -140,7 +142,7 @@ The files are yours to open, copy or correct. To delete:
   folder the agent worked in stays, with one exception: a folder that was made
   for the chat is removed if it is empty. The coding agent
   may keep its own history of the chat, on your Mac or with its provider; delete
-  that with the agent.
+  that with the agent. After a move this also holds for the machine it left.
 - **Repos copied to another machine:** delete their folders there.
 - **Chats on another machine:** delete them in the app while it is connected.
   Removing the machine in Settings leaves them there. To delete everything there,

@@ -374,6 +374,7 @@ fn entry(item: &Item, most: usize, whole_steps: bool) -> Option<String> {
         }
         ItemKind::Error { message } => Some(format!("[error] {message}")),
         ItemKind::HarnessSwitched { from, to } => Some(format!("[moved from {from} to {to}]")),
+        ItemKind::MachineChanged { .. } => Some("[moved to another machine]".to_owned()),
         ItemKind::Reasoning { .. } | ItemKind::TurnTime { .. } => None,
     }
 }

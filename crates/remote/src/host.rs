@@ -14,10 +14,10 @@ use polar_core::delegation::Outline;
 use polar_core::pulls::{Attempt, Opening, Words};
 use polar_core::{
     Fate, FileLink, HarnessId, HarnessRegistry, Load, MessageSearch, PullReport, Query, Source,
-    ThreadId, ThreadStore, Transcript, Version, carry, changes, files, paths, worktree,
+    ThreadId, ThreadStore, Transcript, Version, carry, changes, files, moving, paths, worktree,
 };
 use polar_engine::pulls::{self, Told, Which};
-use polar_engine::{AppTools, Engine, EngineOptions, Input, Notice, Office};
+use polar_engine::{AppTools, Engine, EngineOptions, Input, Notice, Office, office};
 use polar_forge::Forge;
 use polar_mcp::{AppTool, Call, ToolOutput};
 use serde::Serialize;
@@ -838,17 +838,56 @@ impl Desk {
             Ask::Unpack { base, delivery } => self.in_background(client, id, move || {
                 answered(carry::unpack(&base, &delivery))
             }),
-            Ask::Outgoing(chat) => {
-                let folder = self.engine.meta(&chat).map(|meta| meta.working_dir.clone());
-                self.in_background(client, id, move || {
-                    let folder = folder.context("this chat has been deleted");
-                    answered(folder.and_then(|folder| carry::outgoing(&folder)))
-                })
-            }
             Ask::Load => {
                 let read = self.load.clone();
                 self.in_background(client, id, move || answered(read()))
             }
+            Ask::HistoryOf(chat) => match office::ready_to_move(&self.engine, &chat) {
+                Err(error) => Some(Err(format!("{error:#}"))),
+                Ok(meta) => {
+                    self.in_background(client, id, move || answered(moving::history_of(&meta)))
+                }
+            },
+            Ask::RepoWith {
+                history,
+                base,
+                likely,
+            } => self.in_background(client, id, move || {
+                answered(moving::repo_with(&history, &base, &likely))
+            }),
+            Ask::CommitsIn(folder) => {
+                self.in_background(client, id, move || answered(moving::commits_in(&folder)))
+            }
+            Ask::Pack { chat, known } => match office::ready_to_move(&self.engine, &chat) {
+                Err(error) => Some(Err(format!("{error:#}"))),
+                Ok(meta) => {
+                    let store = self.store.clone();
+                    self.in_background(client, id, move || {
+                        answered(moving::pack(&store, meta, known.as_deref()))
+                    })
+                }
+            },
+            Ask::KeepImage { chat, file, bytes } => {
+                let store = self.store.clone();
+                self.in_background(client, id, move || {
+                    answered(store.keep_image(&chat, &file, &bytes.0))
+                })
+            }
+            Ask::Land { luggage, arrival } => {
+                let (store, events) = (self.store.clone(), self.events.clone());
+                self.in_background(client, id, move || {
+                    let landed = moving::land(&store, *luggage, arrival);
+                    if let Ok(landed) = &landed {
+                        let meta = (*landed.meta).clone();
+                        let adopt: Input = Box::new(move |engine| engine.adopt(meta));
+                        events.send(Event::Input(adopt)).ok();
+                    }
+                    answered(landed)
+                })
+            }
+            Ask::LetGo { chat, last_item } => self
+                .apply(move |engine| engine.let_go(&chat, &last_item))
+                .map(|gone| answer(gone.map_err(|error| format!("{error:#}")))),
         }
     }
 

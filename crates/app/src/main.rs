@@ -210,6 +210,7 @@ fn start(cx: &mut App) -> Result<()> {
                         merged_chats: settings.merged_chats,
                         update_checks: settings.update_checks,
                         model_scores: settings.model_scores,
+                        model_order: settings.model_order,
                         sidebar_width: settings.sidebar_width,
                         sidebar_hidden: settings.sidebar_hidden,
                         panel_width: settings.panel_width,

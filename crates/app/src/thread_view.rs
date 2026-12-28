@@ -10,11 +10,10 @@ use gpui::{
     Window, canvas, div, list, point, prelude::*, px, relative,
 };
 use polar_core::{
-    Activity, Answer, Attachment, ChatState, Choice, CodingScores, DEFAULT_TITLE, Decision,
-    FileChange, FileLink, FollowUp, Group, HarnessId, Headline, Image, Item, ItemKind, Layout,
-    Message, ModelPick, Moment, Now, Origin, PermissionMode, Place, PlanStep, Preparing, Queued,
-    Request, RequestKind, Response, ThreadId, ThreadMeta, ToolStatus, Turn, duration_label, paths,
-    pulls,
+    Activity, Answer, Attachment, ChatState, Choice, DEFAULT_TITLE, Decision, FileChange, FileLink,
+    FollowUp, Group, HarnessId, Headline, Image, Item, ItemKind, Layout, Message, ModelPick,
+    Moment, Now, Origin, PermissionMode, Place, PlanStep, Preparing, Queued, Request, RequestKind,
+    Response, ThreadId, ThreadMeta, ToolStatus, Turn, duration_label, paths, pulls,
 };
 use polar_engine::{ModelLists, Taken};
 
@@ -22,7 +21,8 @@ use crate::chat_menu::KnownChats;
 use crate::composer;
 use crate::dictation::Dictation;
 use crate::family::{self, Family};
-use crate::known_scores::KnownScores;
+use crate::home_view::THIS_MAC;
+use crate::known_scores::{KnownScores, Ranking};
 use crate::message_input::{MessageInput, MessageInputEvent};
 use crate::model_menu::{Change, ModelMenuEvent, ModelPicker, Offer, RailItem};
 use crate::panel::{self, Kind};
@@ -32,11 +32,25 @@ use crate::search_menu::Searched;
 use crate::theme;
 use crate::thread::{NOT_CONNECTED, Thread, ThreadEvent};
 use crate::ui::{
-    self, Control, Folders, Icon, LineInputEvent, OpenFile, Submit, TallList, attachment_chip,
-    button, compact_icon_button, control, disclosure, harness_logo, hinted_label, icon,
-    icon_button, icon_control, live_disclosure, markdown, problem_banner, round_button,
-    selectable_text, title_bar, working,
+    self, Choice as Row, Control, Folders, Icon, LineInputEvent, OpenFile, Placement, Submit,
+    TallList, attachment_chip, button, compact_icon_button, control, disclosure, harness_logo,
+    hinted_label, icon, icon_button, icon_control, live_disclosure, markdown, menu, popup,
+    problem_banner, round_button, selectable_text, title_bar, working,
 };
+
+#[derive(Clone, Default)]
+pub struct Moves {
+    pub places: Vec<Destination>,
+    pub moving_to: Option<SharedString>,
+}
+
+#[derive(Clone)]
+pub struct Destination {
+    pub name: Option<String>,
+    pub label: SharedString,
+    pub problem: Option<SharedString>,
+    pub lacks: Option<SharedString>,
+}
 
 pub struct ThreadView {
     thread: Entity<Thread>,
@@ -44,6 +58,8 @@ pub struct ThreadView {
     input: Entity<MessageInput>,
     mode_menu_open: bool,
     model_menu_open: bool,
+    machine_menu_open: bool,
+    moves: Moves,
     sidebar_hidden: bool,
     panel_open: bool,
     page_width: f32,
@@ -61,6 +77,7 @@ pub struct ThreadView {
     picked: HashMap<String, BTreeSet<usize>>,
     now: Option<Now>,
     plan: Vec<PlanStep>,
+    plan_above: Option<usize>,
     clock: Option<Task<()>>,
     copied: Option<(String, Task<()>)>,
     wanted: Option<String>,
@@ -82,11 +99,11 @@ pub enum ThreadViewEvent {
     EditRequested(String),
     StopRequested(ThreadId),
     MenuRequested(Point<Pixels>),
-    BringBack,
     ShowBackground,
     ShowSubagents,
     ShowPull,
     OpenOnPage,
+    MoveRequested(Option<String>),
 }
 
 impl EventEmitter<ThreadViewEvent> for ThreadView {}
@@ -143,6 +160,8 @@ impl ThreadView {
             input,
             mode_menu_open: false,
             model_menu_open: false,
+            machine_menu_open: false,
+            moves: Moves::default(),
             sidebar_hidden: false,
             panel_open: false,
             page_width: 0.,
@@ -160,6 +179,7 @@ impl ThreadView {
             picked: HashMap::new(),
             now: None,
             plan: Vec::new(),
+            plan_above: None,
             clock: None,
             copied: None,
             wanted: None,
@@ -183,6 +203,10 @@ impl ThreadView {
 
     pub fn set_beside(&mut self, beside: bool) {
         self.beside = beside;
+    }
+
+    pub fn set_moves(&mut self, moves: Moves) {
+        self.moves = moves;
     }
 
     pub fn set_menu_open(&mut self, open: bool) {
@@ -262,6 +286,10 @@ impl ThreadView {
                 pick.set_toggle(&toggle, on);
                 current
             }
+            Change::Order(order) => {
+                self.scores.update(cx, |scores, cx| scores.sort(order, cx));
+                return;
+            }
         };
         let settings = pick.settle(models_of(&harness));
         self.thread
@@ -274,8 +302,8 @@ impl ThreadView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let scores = self.scores.read(cx).scores();
-        let offer = offer(&self.models, scores, self.thread.read(cx).state());
+        let ranking = self.scores.read(cx).ranking();
+        let offer = offer(&self.models, ranking, self.thread.read(cx).state());
         if let Some(change) = self.model_picker.handle(event, &offer, window, cx) {
             self.change_pick(change, cx);
         }
@@ -285,8 +313,9 @@ impl ThreadView {
     pub(crate) fn open_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.model_menu_open = true;
         self.mode_menu_open = false;
-        let scores = self.scores.read(cx).scores();
-        let offer = offer(&self.models, scores, self.thread.read(cx).state());
+        self.machine_menu_open = false;
+        let ranking = self.scores.read(cx).ranking();
+        let offer = offer(&self.models, ranking, self.thread.read(cx).state());
         self.model_picker.open(&offer, window, cx);
         cx.notify();
     }
@@ -304,8 +333,8 @@ impl ThreadView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let scores = self.scores.read(cx).scores();
-        let offer = offer(&self.models, scores, self.thread.read(cx).state());
+        let ranking = self.scores.read(cx).ranking();
+        let offer = offer(&self.models, ranking, self.thread.read(cx).state());
         match self.model_picker.typed(event, &offer) {
             Some(Searched::Chose(change)) => {
                 self.change_pick(change, cx);
@@ -318,8 +347,8 @@ impl ThreadView {
     }
 
     fn render_model_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        let scores = self.scores.read(cx).scores();
-        let offer = offer(&self.models, scores, self.thread.read(cx).state());
+        let ranking = self.scores.read(cx).ranking();
+        let offer = offer(&self.models, ranking, self.thread.read(cx).state());
         offer.has_choices().then(|| {
             self.model_picker.render(
                 &offer,
@@ -332,6 +361,66 @@ impl ThreadView {
                 cx.listener(|this, _, window, cx| this.close_models(window, cx)),
             )
         })
+    }
+
+    pub(crate) fn toggle_machines(&mut self, cx: &mut Context<Self>) {
+        self.machine_menu_open = !self.machine_menu_open;
+        self.mode_menu_open = false;
+        self.model_menu_open = false;
+        cx.notify();
+    }
+
+    fn render_machine_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        if self.beside || self.moves.places.is_empty() || self.moves.moving_to.is_some() {
+            return None;
+        }
+        let current = self.thread.read(cx).state().meta().machine.clone();
+        let label = match &current {
+            Some(name) => name.clone().into(),
+            None => SharedString::from(THIS_MAC),
+        };
+        let trigger = composer::picker(
+            "chat-machine",
+            "Machine",
+            None::<Div>,
+            label,
+            None,
+            theme::muted(),
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.toggle_machines(cx)));
+        let wrapper = div().relative().child(trigger);
+        Some(wrapper.when(self.machine_menu_open, |wrapper| {
+            let places = self.moves.places.clone();
+            let rows = places
+                .iter()
+                .map(|place| {
+                    let is_here = place.name == current;
+                    let row = Row::new(place.label.clone()).selected(is_here);
+                    match place
+                        .problem
+                        .clone()
+                        .or(place.lacks.clone())
+                        .filter(|_| !is_here)
+                    {
+                        Some(problem) => row.description(problem),
+                        None => row,
+                    }
+                })
+                .collect();
+            let pick = cx.listener(move |this, index: &usize, _, cx| {
+                this.machine_menu_open = false;
+                if let Some(place) = places.get(*index).filter(|place| place.name != current) {
+                    cx.emit(ThreadViewEvent::MoveRequested(place.name.clone()));
+                }
+                cx.notify();
+            });
+            let dismiss = cx.listener(|this, _, _, cx| {
+                this.machine_menu_open = false;
+                cx.notify();
+            });
+            let list = menu("Machine", Some("Move this chat to"), rows, pick);
+            wrapper.child(popup(Placement::AboveRight, list, window, dismiss))
+        }))
     }
 
     pub fn focus_input(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -607,6 +696,9 @@ impl ThreadView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.moves.moving_to.is_some() {
+            return;
+        }
         let follow_up = match how {
             Submit::Usual => self.follow_up,
             Submit::Alternate => self.follow_up.opposite(),
@@ -691,16 +783,24 @@ impl ThreadView {
         });
         let now = layout.now(transcript);
         let plan = transcript.plan().to_vec();
+        let plan_above = layout
+            .group_at_end(transcript.items())
+            .filter(|_| !plan.is_empty())
+            .map(|group| group.steps.start);
         let known = self.rows.state().item_count();
         let moved = (0..known).any(|index| !layout.arranges_like(&self.layout, index));
         self.layout = layout;
         if moved {
             self.rows.state().remeasure();
-        } else if (now != self.now || plan != self.plan) && known > 0 {
-            self.rows.state().remeasure_items(known - 1..known);
+        } else if now != self.now || plan != self.plan || plan_above != self.plan_above {
+            let rows = [self.plan_above, plan_above, known.checked_sub(1)];
+            for row in rows.into_iter().flatten().filter(|&row| row < known) {
+                self.rows.state().remeasure_items(row..row + 1);
+            }
         }
         self.now = now;
         self.plan = plan;
+        self.plan_above = plan_above;
         match now {
             None => self.clock = None,
             Some(_) if self.clock.is_none() => self.clock = Some(redraw_each_second(cx)),
@@ -781,6 +881,19 @@ impl ThreadView {
             true => div()
                 .pb(px(TRANSCRIPT_END))
                 .child(row)
+                .children(
+                    self.plan_above
+                        .is_none()
+                        .then(|| self.render_plan(cx))
+                        .flatten()
+                        .map(|plan| {
+                            div()
+                                .w_full()
+                                .flex()
+                                .justify_center()
+                                .child(composer::column().child(plan))
+                        }),
+                )
                 .children(self.now.and_then(|now| {
                     let words = match (runtime.preparing(), now) {
                         (Some(preparing), _) => Some(preparing_label(preparing)),
@@ -791,13 +904,14 @@ impl ThreadView {
                     let is_working = runtime.preparing().is_none();
                     Some(now_row(words, is_working.then(|| runtime.turn_for())))
                 }))
-                .children(plan_card(
-                    &self.plan,
-                    !runtime.transcript().requests().is_empty(),
-                ))
                 .into_any_element(),
             false => row,
         }
+    }
+
+    fn render_plan(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let transcript = self.thread.read(cx).state().transcript();
+        plan_card(&self.plan, !transcript.requests().is_empty())
     }
 
     fn render_row(&self, index: usize, cx: &Context<Self>) -> AnyElement {
@@ -821,6 +935,9 @@ impl ThreadView {
         if fold.is_none() && body.is_none() {
             return div().into_any_element();
         }
+        let plan = (self.plan_above == Some(index))
+            .then(|| self.render_plan(cx))
+            .flatten();
         let body = body.map(|body| match in_fold {
             true => ruled(body),
             false => body,
@@ -832,6 +949,7 @@ impl ThreadView {
             .child(
                 composer::column()
                     .when(index == 0, |first| first.pt(px(TRANSCRIPT_START)))
+                    .children(plan)
                     .children(fold)
                     .children(body),
             )
@@ -985,29 +1103,22 @@ impl ThreadView {
         let body = match &item.kind {
             ItemKind::TurnTime { .. } => return None,
 
-            ItemKind::HarnessSwitched { from, to } => {
-                let rule = || div().flex_1().h(px(1.)).bg(theme::border());
+            ItemKind::HarnessSwitched { from, to } => between_rules(
                 div()
-                    .pt_2()
                     .flex()
                     .items_center()
-                    .gap_3()
-                    .text_size(px(theme::LABEL_SIZE))
-                    .text_color(theme::muted())
-                    .child(rule())
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .children(harness_logo(to.as_str()))
-                            .child(format!(
-                                "Switched from {} to {}",
-                                runtime.name_of(from),
-                                runtime.name_of(to)
-                            )),
-                    )
-                    .child(rule())
+                    .gap_1p5()
+                    .children(harness_logo(to.as_str()))
+                    .child(format!(
+                        "Switched from {} to {}",
+                        runtime.name_of(from),
+                        runtime.name_of(to)
+                    )),
+            ),
+
+            ItemKind::MachineChanged { from, to } => {
+                let [from, to] = [from, to].map(|name| machine_in_words(name.as_deref()));
+                between_rules(div().child(format!("Moved from {from} to {to}")))
             }
 
             ItemKind::UserMessage {
@@ -1646,6 +1757,7 @@ impl ThreadView {
                 cx.listener(|this, _, _, cx| {
                     this.mode_menu_open = !this.mode_menu_open;
                     this.model_menu_open = false;
+                    this.machine_menu_open = false;
                     cx.notify();
                 }),
                 cx.listener(|this, mode: &PermissionMode, _, cx| {
@@ -1689,7 +1801,10 @@ impl ThreadView {
         });
         let round = send.into_iter().chain(stop).map(composer::Action::round);
         let actions = other_way.into_iter().chain(round).collect();
-        let handing_over = handing_over(self.thread.read(cx).state()).map(|notice| {
+        let moving = self.moves.moving_to.as_ref();
+        let moving = moving.map(|place| format!("Moving to {place}\u{2026}"));
+        let notice = moving.or_else(|| handing_over(self.thread.read(cx).state()));
+        let handing_over = notice.map(|notice| {
             div()
                 .flex_1()
                 .min_w_0()
@@ -1718,6 +1833,7 @@ impl ThreadView {
                     .justify_end()
                     .gap_1()
                     .children(handing_over)
+                    .children(self.render_machine_picker(window, cx))
                     .children(self.render_model_picker(window, cx))
                     .children(mode_control),
             )
@@ -1772,7 +1888,25 @@ fn row_on_its_way(text: &str) -> Div {
         .child(div().flex_none().text_color(theme::muted()).child(SENDING))
 }
 
-fn offer<'a>(models: &'a ModelLists, scores: Rc<CodingScores>, runtime: &ChatState) -> Offer<'a> {
+pub(crate) fn machine_in_words(name: Option<&str>) -> SharedString {
+    name.map_or("this Mac".into(), |name| name.to_owned().into())
+}
+
+fn between_rules(words: Div) -> Div {
+    let rule = || div().flex_1().h(px(1.)).bg(theme::border());
+    div()
+        .pt_2()
+        .flex()
+        .items_center()
+        .gap_3()
+        .text_size(px(theme::LABEL_SIZE))
+        .text_color(theme::muted())
+        .child(rule())
+        .child(words)
+        .child(rule())
+}
+
+fn offer<'a>(models: &'a ModelLists, ranking: Ranking, runtime: &ChatState) -> Offer<'a> {
     let (current, settings) = runtime.chosen();
     Offer {
         harnesses: runtime.harness_choices().map(RailItem::of).collect(),
@@ -1781,7 +1915,7 @@ fn offer<'a>(models: &'a ModelLists, scores: Rc<CodingScores>, runtime: &ChatSta
         current,
         is_off: false,
         pick: settings.into(),
-        scores,
+        ranking,
     }
 }
 
@@ -1818,8 +1952,6 @@ impl ThreadView {
     fn render_header(&self, window: &Window, cx: &Context<Self>) -> Div {
         let runtime = self.thread.read(cx).state();
         let machine = self.machine_label(cx);
-        let is_reached = machine.is_some() && !self.thread.read(cx).is_offline();
-        let can_bring_back = is_reached && runtime.meta().repo.is_some();
         let repo = runtime.meta().repo.clone().map(SharedString::from);
         let branch = runtime.meta().worktree.as_ref();
         let branch = branch.map(|worktree| SharedString::from(worktree.branch.clone()));
@@ -1886,11 +2018,6 @@ impl ThreadView {
                     .children(logo)
                     .child(running_on),
             )
-            .children(can_bring_back.then(|| {
-                icon_button("bring-back", Icon::Download, "Bring back as a branch")
-                    .on_mouse_down(MouseButton::Left, ui::keep_double_click)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ThreadViewEvent::BringBack)))
-            }))
     }
 
     #[cfg(test)]

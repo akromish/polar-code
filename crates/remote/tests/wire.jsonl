@@ -1,5 +1,5 @@
-{"protocol":11}
-{"to_host":{"hello":{"protocol":10,"client":"c-1","folder":"~/git","naming":{"harness":"claude","model":"off"}}}}
+{"protocol":13}
+{"to_host":{"hello":{"protocol":13,"client":"c-1","folder":"~/git","naming":{"harness":"claude","model":"off"}}}}
 {"to_host":"status"}
 {"to_host":{"retire":{"only_if_idle":true}}}
 {"to_host":{"watch":"019b0000-0000-7000-8000-000000000001"}}
@@ -48,7 +48,6 @@
 {"to_host":{"ask":{"id":39,"settled":1,"ask":{"find_repo":{"base":"/home/me/git","name":"radio","identity":{"origin":"github.com/me/radio"}}}}}}
 {"to_host":{"ask":{"id":40,"settled":1,"ask":{"make_room":{"base":"/home/me/git","name":"radio","identity":{"root":"0123"},"chat":"019b0000-0000-7000-8000-000000000001"}}}}}
 {"to_host":{"ask":{"id":41,"settled":1,"ask":{"unpack":{"base":"/home/me/git","delivery":{"carried":{"id":"019b0000-0000-7000-8000-000000000001","commit":"0123","changes":"4567"},"name":"radio","branch":"main","origin":"git@github.com:me/radio.git","files":[{"path":".env","mode":384,"bytes":"QT0x"}]}}}}}}
-{"to_host":{"ask":{"id":42,"settled":1,"ask":{"outgoing":"019b0000-0000-7000-8000-000000000001"}}}}
 {"to_host":{"ask":{"id":43,"settled":1,"ask":{"list":"/home/me/git/app"}}}}
 {"to_host":{"ask":{"id":46,"settled":1,"ask":{"name_with":{"harness":"claude","model":{"harness":"codex","model":"gpt-5-mini"}}}}}}
 {"to_host":{"ask":{"id":47,"settled":1,"ask":{"pull":{"chat":"019b0000-0000-7000-8000-000000000001","refresh":true}}}}}
@@ -77,9 +76,17 @@
 {"to_host":{"ask":{"id":58,"settled":1,"ask":{"pull_start":{"folder":"/home/me/git/app","repository":"github.com/acme/app","number":42}}}}}
 {"to_host":{"ask":{"id":58,"settled":1,"ask":{"pull_start":{"folder":"/home/me/git/app","repository":"gitlab:git.acme.dev/web/shop","number":42}}}}}
 {"to_host":{"ask":{"id":59,"settled":1,"ask":{"start":{"meta":{"version":1,"id":"019b0000-0000-7000-8000-000000000002","title":"Fix the build","harness":"claude","model":"opus","effort":"high","working_dir":"/home/me/git/app","session":{"native_id":"s-1"},"permission_mode":"ask","created_at":1,"updated_at":2,"status_changed_at":2,"wants_worktree":true,"starts_on":{"repository":"github.com/acme/app","number":42,"title":"Add a cache","author":"sam","branch":"cache","base":"main","from":"github.com/sam/app","can_push":true}},"message":{"text":"Look at this","uploads":[{"image":{"name":"shot.png","data":"iVBORw0KGgo="}},{"file":{"path":"/home/me/a.txt"}},{"chat":{"id":"019b0000-0000-7000-8000-000000000002","title":"Fix the build"}}]}}}}}}
-{"to_app":{"welcome":{"protocol":10,"build":"0123","run":"r-1","home":"/home/me","folder":"/home/me/git","harnesses":[{"id":"claude","name":"Claude Code","permission_modes":["ask","plan"],"resume":true,"interrupt":true,"switch_model":true,"app_tools":true,"rewind":true,"usage":true,"steer":true,"background":true,"plan":true}],"models":[["claude",[{"id":"opus","name":"Opus","description":"Best","is_default":true,"efforts":["low","high"],"default_effort":"high","toggles":[]}]]],"chats":[{"meta":{"version":1,"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build","harness":"claude","model":"opus","effort":"high","working_dir":"/home/me/git/app","session":{"native_id":"s-1"},"permission_mode":"ask","created_at":1,"updated_at":2,"status_changed_at":2},"glance":{"activity":"working","busy":true}}]}}}
+{"to_host":{"ask":{"id":58,"settled":1,"ask":{"commits_in":"/home/me/git/app"}}}}
+{"to_host":{"ask":{"id":59,"settled":1,"ask":{"pack":{"chat":"019b0000-0000-7000-8000-000000000001","known":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]}}}}}
+{"to_host":{"ask":{"id":60,"settled":1,"ask":{"pack":{"chat":"019b0000-0000-7000-8000-000000000001"}}}}}
+{"to_host":{"ask":{"id":61,"settled":1,"ask":{"keep_image":{"chat":"019b0000-0000-7000-8000-000000000002","file":"a.png","bytes":"IyBB"}}}}}
+{"to_host":{"ask":{"id":62,"settled":1,"ask":{"land":{"luggage":{"meta":{"version":1,"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build","harness":"claude","model":"opus","effort":"high","working_dir":"/home/me/git/app","session":{"native_id":"s-1"},"permission_mode":"ask","created_at":1,"updated_at":2,"status_changed_at":2},"items":[{"id":"e-1","kind":"error","message":"No"},{"id":"m-1","kind":"machine_changed","from":"pc"}],"images":["a.png"],"code":{"branch":"polar/fix","tip":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","uncommitted":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","bundle":"IyBB"}},"arrival":{"chat":"019b0000-0000-7000-8000-000000000002","base":"/home/me/git","own_folders":"/home/me/polar-code","repo":"app","from":"pc","to":"laptop"}}}}}}
+{"to_host":{"ask":{"id":63,"settled":1,"ask":{"let_go":{"chat":"019b0000-0000-7000-8000-000000000001","last_item":"e-1"}}}}}
+{"to_host":{"ask":{"id":64,"settled":1,"ask":{"history_of":"019b0000-0000-7000-8000-000000000001"}}}}
+{"to_host":{"ask":{"id":65,"settled":1,"ask":{"repo_with":{"history":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],"base":"/home/me/git","likely":"app"}}}}}
+{"to_app":{"welcome":{"protocol":13,"build":"0123","run":"r-1","home":"/home/me","folder":"/home/me/git","harnesses":[{"id":"claude","name":"Claude Code","permission_modes":["ask","plan"],"resume":true,"interrupt":true,"switch_model":true,"app_tools":true,"rewind":true,"usage":true,"steer":true,"background":true,"plan":true}],"models":[["claude",[{"id":"opus","name":"Opus","description":"Best","is_default":true,"efforts":["low","high"],"default_effort":"high","toggles":[]}]]],"chats":[{"meta":{"version":1,"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build","harness":"claude","model":"opus","effort":"high","working_dir":"/home/me/git/app","session":{"native_id":"s-1"},"permission_mode":"ask","created_at":1,"updated_at":2,"status_changed_at":2},"glance":{"activity":"working","busy":true}}]}}}
 {"to_app":{"refused":"Too old."}}
-{"to_app":{"status":{"protocol":10,"build":"0123","is_idle":false}}}
+{"to_app":{"status":{"protocol":13,"build":"0123","is_idle":false}}}
 {"to_app":{"retiring":true}}
 {"to_app":{"reply":{"id":1,"result":{"Ok":null}}}}
 {"to_app":{"reply":{"id":35,"result":{"Ok":{"version":"2.1.352","by":"itself","channel":"latest"}}}}}

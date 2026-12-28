@@ -33,10 +33,11 @@ struct Node {
 
 impl Node {
     fn is_control(&self) -> bool {
-        const NOT_CONTROLS: [&str; 14] = [
+        const NOT_CONTROLS: [&str; 15] = [
             "Window",
             "Dialog",
             "AlertDialog",
+            "Form",
             "Group",
             "Label",
             "List",
@@ -666,6 +667,17 @@ fn the_model_menu_with_scores() {
     });
     app.check(
         "home, models with scores",
+        &[
+            "Fable 5.2, coding score 58",
+            "Haiku 5.5, coding score 30",
+            "Opus 5.5, Default, coding score 58",
+            "Sonnet 5.5",
+        ],
+    );
+    app.tab_to("Best coding score first");
+    app.press("space");
+    app.check(
+        "home, models sorted by score",
         &[
             "Fable 5.2, coding score 58",
             "Haiku 5.5, coding score 30",
@@ -1335,6 +1347,11 @@ fn another_machine_and_a_chat_on_it() {
     let (thread, _) = app.chat();
     app.wait_until("the chat is read", |cx| !thread.read(cx).is_unread());
     app.check("a chat on another machine", &["Edit message"]);
+    let (_, view) = app.chat();
+    view.update(&mut app.cx, |view, cx| view.toggle_machines(cx));
+    assert_eq!(app.names("Menu"), ["Machine"]);
+    app.check("a chat, Machine menu", &["Edit message"]);
+    view.update(&mut app.cx, |view, cx| view.toggle_machines(cx));
 
     app.act(|workspace, window, cx| workspace.open_settings(window, cx));
     app.check("settings, a machine", &[]);

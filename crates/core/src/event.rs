@@ -66,6 +66,12 @@ pub enum ItemKind {
         from: HarnessId,
         to: HarnessId,
     },
+    MachineChanged {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -866,3 +866,282 @@ fn a_removal_cut_short_is_finished_later() {
     assert!(!home.join(".removing-1-old").exists());
     assert!(home.join("mine/a").exists() && worktree.path.is_dir());
 }
+
+impl Desk {
+    fn elsewhere(&self) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path().canonicalize().unwrap();
+        let app = self.app();
+        git(&root, &["clone", "-q", app.to_str().unwrap(), "app"]);
+        git(&root.join("app"), &["remote", "remove", "origin"]);
+        Self {
+            _folder: folder,
+            root,
+        }
+    }
+
+    fn send(&self, folder: &Path, own: Option<&Worktree>, there: &Self) -> parcel::Unpacked {
+        let known = parcel::commits_in(&there.app()).unwrap().unwrap();
+        let carried = parcel::pack(folder, own, &known).unwrap();
+        let sent = serde_json::to_string(&carried).unwrap();
+        let carried = serde_json::from_str(&sent).unwrap();
+        let refs = git(&self.app(), &["for-each-ref", "refs/polar-code"]);
+        assert_eq!(refs, "");
+        parcel::unpack(&carried, &there.app(), "Moved chat", &[], None).unwrap()
+    }
+}
+
+fn read(folder: &Path, file: &str) -> String {
+    fs::read_to_string(folder.join(file)).unwrap()
+}
+
+#[test]
+fn a_worktree_moves_with_its_commits_and_what_is_not_committed_and_back() {
+    let here = Desk::new();
+    let there = here.elsewhere();
+    let mine = here.worktree();
+    commit(&mine.path, &[("notes.md", "one"), ("old.md", "old")]);
+    write(
+        &mine.path,
+        &[
+            ("notes.md", "two"),
+            ("new/file with space.md", "new"),
+            (".env", "secret"),
+        ],
+    );
+    fs::remove_file(mine.path.join("old.md")).unwrap();
+    let before = git(&mine.path, &["status", "--porcelain"]);
+
+    let landed = here.send(&mine.path, Some(&mine), &there).created;
+    let theirs = landed.worktree;
+    assert!(theirs.path.starts_with(&there.root));
+    assert_eq!(theirs.branch, mine.branch);
+    assert_eq!(
+        git(&theirs.path, &["rev-parse", "HEAD"]),
+        git(&mine.path, &["rev-parse", "HEAD"])
+    );
+    assert_eq!(git(&theirs.path, &["status", "--porcelain"]), before);
+    assert_eq!(git(&mine.path, &["status", "--porcelain"]), before);
+    assert_eq!(read(&theirs.path, "notes.md"), "two");
+    assert_eq!(read(&theirs.path, "new/file with space.md"), "new");
+    assert!(!theirs.path.join("old.md").exists());
+    assert!(!theirs.path.join(".env").exists(), "git ignores it");
+    assert_eq!(git(&there.app(), &["status", "--porcelain"]), "");
+
+    git(&mine.path, &["reset", "-q", "--hard"]);
+    git(&mine.path, &["clean", "-qfdx"]);
+    assert_eq!(
+        mine.remove().unwrap(),
+        Fate::Goes {
+            unmerged_commits: 1
+        }
+    );
+    commit(&theirs.path, &[("more.md", "more")]);
+    let back = there.send(&theirs.path, Some(&theirs), &here).created;
+    assert_eq!(back.worktree.path, mine.path);
+    assert_eq!(back.worktree.branch, mine.branch);
+    assert_eq!(read(&back.worktree.path, "more.md"), "more");
+    assert_eq!(
+        git(&here.app(), &["rev-parse", &mine.branch]),
+        git(&theirs.path, &["rev-parse", "HEAD"])
+    );
+}
+
+#[test]
+fn a_chat_in_the_repository_itself_moves_to_a_worktree_and_leaves_both_checkouts_alone() {
+    let here = Desk::new();
+    let there = here.elsewhere();
+    commit(&here.app(), &[("ahead.md", "not there yet")]);
+    write(&here.app(), &[("src/main.rs", "half done")]);
+    let landed = here.send(&here.app(), None, &there).created;
+    assert_eq!(landed.worktree.branch, "polar/moved-chat");
+    assert_eq!(read(&landed.working_dir, "src/main.rs"), "half done");
+    assert_eq!(read(&landed.working_dir, "ahead.md"), "not there yet");
+    assert_eq!(read(&there.app(), "src/main.rs"), "fn main() {}");
+    assert_eq!(read(&here.app(), "src/main.rs"), "half done");
+    assert!(!there.app().join("ahead.md").exists());
+}
+
+#[test]
+fn a_moved_worktree_still_knows_where_its_work_began() {
+    let here = Desk::new();
+    let there = here.elsewhere();
+    let mine = here.worktree();
+    commit(&mine.path, &[("mine.md", "mine")]);
+    let landed = here.send(&mine.path, Some(&mine), &there);
+    let tip = landed.created.worktree.base.clone();
+    assert_ne!(tip, mine.base);
+    assert_eq!(landed.worktree_begun_with(&mine).base, mine.base);
+    let missing = Worktree {
+        base: "a".repeat(40),
+        ..mine.clone()
+    };
+    assert_eq!(landed.worktree_begun_with(&missing).base, tip);
+}
+
+#[test]
+fn nothing_is_sent_that_the_other_machine_has() {
+    let here = Desk::new();
+    let there = here.elsewhere();
+    commit(&there.app(), &[("theirs.md", "only there")]);
+    let mine = here.worktree();
+    let known = parcel::commits_in(&there.app()).unwrap().unwrap();
+    let carried = parcel::pack(&mine.path, Some(&mine), &known).unwrap();
+    assert_eq!((carried.uncommitted, carried.bundle), (None, None));
+}
+
+#[test]
+fn an_edit_in_the_same_second_as_the_commit_comes_along() {
+    let here = Desk::new();
+    let there = here.elsewhere();
+    let app = here.app();
+    git(&app, &["config", "core.trustctime", "false"]);
+    commit(&app, &[("notes.md", "one")]);
+    let notes = app.join("notes.md");
+    let at = fs::metadata(&notes).unwrap().modified().unwrap();
+    fs::write(&notes, "two").unwrap();
+    for file in [notes, app.join(".git/index")] {
+        let file = fs::File::options().write(true).open(file).unwrap();
+        file.set_modified(at).unwrap();
+    }
+    let landed = here.send(&app, None, &there).created;
+    assert_eq!(read(&landed.working_dir, "notes.md"), "two");
+}
+
+#[test]
+fn a_repository_is_known_by_its_history_and_not_by_its_name() {
+    let here = Desk::new();
+    let there = here.elsewhere();
+    commit(&here.app(), &[("new.md", "new")]);
+    let history = parcel::history_of(&here.app(), None).unwrap();
+    let find = |likely: &str| {
+        let names = crate::paths::visible_folders(&there.root);
+        parcel::repository_with(&history, &there.root, likely, &names)
+    };
+    assert_eq!(find("app").as_deref(), Some("app"));
+
+    fs::rename(there.app(), there.root.join("renamed")).unwrap();
+    let stranger = there.app();
+    fs::create_dir(&stranger).unwrap();
+    git(&stranger, &["init", "-q"]);
+    commit(&stranger, &[("other.md", "other")]);
+    fs::create_dir_all(there.root.join("renamed/inside")).unwrap();
+    assert_eq!(find("app").as_deref(), Some("renamed"));
+
+    let newer = there.root.join("z-newer");
+    let from = here.app();
+    git(
+        &there.root,
+        &["clone", "-q", from.to_str().unwrap(), "z-newer"],
+    );
+    assert_eq!(find("app").as_deref(), Some("z-newer"), "it has more of it");
+    assert_eq!(find("renamed").as_deref(), Some("renamed"));
+
+    fs::remove_dir_all(newer).unwrap();
+    fs::remove_dir_all(there.root.join("renamed")).unwrap();
+    assert_eq!(find("app"), None);
+}
+
+#[test]
+fn a_branch_that_went_on_there_is_left_alone() {
+    let here = Desk::new();
+    let there = here.elsewhere();
+    let mine = here.worktree();
+    commit(&mine.path, &[("mine.md", "mine")]);
+    git(&there.app(), &["checkout", "-q", "-b", &mine.branch]);
+    commit(&there.app(), &[("theirs.md", "theirs")]);
+    git(&there.app(), &["checkout", "-q", "main"]);
+    let theirs = git(&there.app(), &["rev-parse", &mine.branch]);
+    let landed = here.send(&mine.path, Some(&mine), &there).created;
+    assert_eq!(landed.worktree.branch, "polar/moved-chat");
+    assert_eq!(git(&there.app(), &["rev-parse", &mine.branch]), theirs);
+}
+
+#[test]
+fn a_worktree_that_was_put_away_moves_from_its_branch() {
+    let here = Desk::new();
+    let there = here.elsewhere();
+    let mut mine = here.worktree();
+    commit(&mine.path, &[("mine.md", "mine")]);
+    mine.left_at = mine.ready_to_go();
+    mine.set_aside().unwrap().finish().unwrap();
+    assert!(!mine.is_there());
+    let landed = here.send(&mine.path, Some(&mine), &there).created;
+    assert_eq!(landed.worktree.branch, mine.branch);
+    assert_eq!(read(&landed.working_dir, "mine.md"), "mine");
+}
+
+#[test]
+fn what_would_be_lost_on_the_way_is_refused() {
+    let here = Desk::new();
+    let refused = |because: &str| {
+        let known = parcel::commits_in(&here.app()).unwrap().unwrap();
+        let error = parcel::pack(&here.app(), None, &known).unwrap_err();
+        assert!(error.to_string().contains(because), "{error}");
+        assert_eq!(git(&here.app(), &["for-each-ref", "refs/polar-code"]), "");
+    };
+    let stranger = tempfile::tempdir().unwrap();
+    git(stranger.path(), &["init", "-q"]);
+    assert_eq!(parcel::commits_in(stranger.path()).unwrap(), None);
+    commit(stranger.path(), &[("other.md", "other")]);
+    let known = parcel::commits_in(stranger.path()).unwrap().unwrap();
+    let error = parcel::pack(&here.app(), None, &known).unwrap_err();
+    assert!(error.to_string().contains("another repository"), "{error}");
+
+    let inner = here.app().join("inner");
+    fs::create_dir(&inner).unwrap();
+    git(&inner, &["init", "-q"]);
+    commit(&inner, &[("a.md", "a")]);
+    refused("a repository of its own");
+    fs::remove_dir_all(&inner).unwrap();
+
+    git(&here.app(), &["checkout", "-q", "-b", "side"]);
+    commit(&here.app(), &[("src/main.rs", "side")]);
+    git(&here.app(), &["checkout", "-q", "main"]);
+    commit(&here.app(), &[("src/main.rs", "main")]);
+    let merge = Command::new("git")
+        .arg("-C")
+        .arg(here.app())
+        .args(["merge", "-q", "side"])
+        .output()
+        .unwrap();
+    assert!(!merge.status.success());
+    refused("not finished");
+}
+
+#[test]
+fn a_changed_submodule_does_not_move() {
+    let desk = Desk::new();
+    let worktree = desk.with_submodule();
+    let known = parcel::commits_in(&desk.app()).unwrap().unwrap();
+    parcel::pack(&worktree.path, Some(&worktree), &known).unwrap();
+    write(&worktree.path.join("lib"), &[("src/main.rs", "changed")]);
+    let error = parcel::pack(&worktree.path, Some(&worktree), &known).unwrap_err();
+    assert!(error.to_string().contains("submodule"), "{error}");
+}
+
+#[test]
+fn a_move_that_fails_or_is_undone_leaves_the_other_repository_as_it_was() {
+    let here = Desk::new();
+    let there = here.elsewhere();
+    let mine = here.worktree();
+    commit(&mine.path, &[("mine.md", "one")]);
+    here.send(&mine.path, Some(&mine), &there).undo();
+    there.assert_untouched();
+
+    let old = git(&here.app(), &["rev-parse", "main"]);
+    git(&there.app(), &["branch", &mine.branch, &old]);
+    here.send(&mine.path, Some(&mine), &there).undo();
+    assert_eq!(git(&there.app(), &["rev-parse", &mine.branch]), old);
+    assert_eq!(there.registered(), 0);
+
+    git(&there.app(), &["branch", "-D", &mine.branch]);
+    commit(&mine.path, &[("mine.md", "never sent")]);
+    let known = parcel::commits_in(&there.app()).unwrap().unwrap();
+    let mut carried = parcel::pack(&mine.path, Some(&mine), &known).unwrap();
+    carried.bundle = None;
+    assert!(parcel::unpack(&carried, &there.app(), "Moved chat", &[], None).is_err());
+    carried.tip = "--help".into();
+    assert!(parcel::unpack(&carried, &there.app(), "Moved chat", &[], None).is_err());
+    there.assert_untouched();
+}

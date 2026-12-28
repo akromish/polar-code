@@ -1,9 +1,10 @@
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use polar_core::{Harness, How, InstalledBy, Version};
 use polar_harness_claude::ClaudeHarness;
+use polar_harness_testkit::write_program;
 
 fn install(home: &Path, version: &str, recorded: &str, updates_to: &str) -> PathBuf {
     let versions = home.join(".local/share/claude/versions");
@@ -19,8 +20,7 @@ fn install(home: &Path, version: &str, recorded: &str, updates_to: &str) -> Path
             next.display(),
             launcher.display(),
         );
-        fs::write(&file, script).unwrap();
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&file, &script);
     }
     symlink(versions.join(version), &launcher).unwrap();
     launcher

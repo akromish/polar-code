@@ -75,12 +75,23 @@ scripts/one-at-a-time.sh cargo clippy --workspace --all-targets   # no warnings
 scripts/one-at-a-time.sh cargo test --workspace
 ```
 
-Several chats work in worktrees of this repository at once, and one test run
+Nothing else runs the tests, so run both of these over the whole workspace once,
+when the work is done. Until then check only what you changed:
+`scripts/one-at-a-time.sh cargo test -p <crate> <name>`, and `clippy` with
+`-p <crate>`. If only documents or scripts changed, neither is needed.
+
+Several chats work in worktrees of this repository at once, and compiling
 can keep every core busy. Start every `cargo build`, `check`, `clippy` and
 `test` through `scripts/one-at-a-time.sh`, also the ones named elsewhere in this
-file. It waits until no other worktree is running one, then runs the command.
+file. It waits for a turn, then runs the command. There is one turn for every 8
+cores and 7 GB of memory, and at least one; `POLAR_CODE_TURNS` sets another number.
+`cargo test` gives its turn back once the tests are compiled, so tests of several
+worktrees run at the same time: a test must not use a fixed port or a fixed path
+outside its worktree. That only works if `cargo test` is the command itself, so do not
+wrap it in `bash -c` or `timeout`.
 Run one after the other, not side by side. The wait can take minutes, so give
-the command a long time limit or run it in the background; do not go around the
+the command a long time limit or run it in the background, and never put `timeout`
+in front of the script, because it would count the wait. Do not go around the
 script because it waits. Do not start the app or a server through it: that
 would hold everyone else up until it quits.
 
@@ -97,8 +108,8 @@ turns and validates what it emits.
    is an assistant message or reasoning.
 5. `ItemCompleted` keeps the item's kind, and for streamed text the
    completed text equals what was streamed.
-6. Harnesses never emit user messages, error items, turn times or switches of
-   harness. A failure is reported through `TurnEnded`.
+6. Harnesses never emit user messages, error items, turn times, switches of
+   harness or changes of machine. A failure is reported through `TurnEnded`.
 7. A request id is used once. A request about an item names one that is
    still open. An approval offers at least one option. A question offers
    choices or takes typing, and only one with choices takes several.
@@ -419,6 +430,10 @@ turns and validates what it emits.
   - Time to first token and speed are left out. OpenRouter gives them only to a caller
     with a key, and they would be those of its own routes and not of the user's plan.
   - With `model_scores` off nothing is asked and nothing is shown.
+  - `CodingScores::best_first` sorts a harness's models. Models with the same score or
+    none keep the harness's order. `KnownScores` holds the `ModelOrder` for all model
+    menus, and the workspace saves it as `model_order`. Only what the menu lists is
+    sorted (`Offer::listed`); `ModelPick` always gets the harness's own list.
   - `cargo test -p polar-scores -- --ignored live` asks the real list. It uses no quota.
 - A harness that can say how much of its plan is used declares `usage` and
   answers `Harness::usage` with its limits (`UsageLimit`). The usage screen
@@ -1273,6 +1288,31 @@ host program, and `snapshot/machines.rs` drives the app against a host.
   is on its way it stands with the queued ones, and one that did not arrive comes
   back to the composer. `deliver` first copies its files to the machine.
 - A mention, a subagent and a chat tool reach only chats of the same machine.
+- A chat moves to another machine through the app; machines never talk to each other.
+  `core`'s `moving` packs and lands it, `worktree/parcel.rs` carries the git part,
+  `remote`'s `Journey` takes the steps and `workspace/moving.rs` asks and tidies up.
+  `core/tests/moving.rs` and `connection.rs` test it. T3 Code and Codex do it alike.
+  - The order must stay: `HistoryOf`, `RepoWith`, `CommitsIn`, `Pack`, `KeepImage`, `Land`, and only then
+    `LetGo`. It arrives under a new id, so the chat is never gone from both. `LetGo`
+    names the last item that was packed and is refused if the chat went on since; the
+    copy is then deleted. If its answer never comes both stay, and the user is told.
+  - `RepoWith` finds the repository by the commits it shares, first under the name it has
+    here, then in the other folders. A name alone is never enough for a git repository.
+  - A machine without the chat's harness takes it all the same. The chat's own model menu
+    then offers what is there, and the switch goes by the usual rules.
+  - This is apart from `carry`, which sends a repo along when a chat starts. That one makes
+    the repo there if it is missing; a move does not, and says that it has to be cloned.
+  - A chat whose files stay, because it has no repo or no git, lands with `wants_folder`.
+  - `may_leave` says what may move: nothing running, waiting or asking, and no
+    subagent at work. Never wait for a turn and move by itself later.
+  - The git part is a bundle of what the other side lacks, with the uncommitted files
+    in one commit on top that is undone after landing. It always lands in a new
+    worktree and never touches a checkout. An existing branch is only moved forward.
+    The copy of the index keeps the original's time, or git misses an edit made in the
+    same second as a commit. No hooks run, nothing is fetched, and a failure undoes all of it.
+  - The old worktree goes only by the rules of `Fate`, so one with uncommitted files stays.
+  - No session is taken along. The next one gets the conversation as `Message::history`,
+    like after a switch of harness, and earlier messages lose their `sent_from`.
 - The host's data is in `host` in the data folder there, apart from what an app on
   that machine would keep.
 - `scripts/build-hosts.sh` builds the host for Linux as a static program with
@@ -1357,7 +1397,7 @@ runs it all against an SSH server of its own, in a home of its own. It needs
 - `Programs` looks for the hosts the app carries in `Resources/hosts/<triple>`, and in
   `target/hosts` for `cargo run`. `scripts/build-hosts.sh` builds them.
 
-## Repos that go to another machine and back
+## Repos that go to another machine
 
 `core`'s `carry` module does the git work, `remote`'s `take_along.rs` the order of it,
 `home_view/bringing.rs` what the home screen offers and `workspace/bringing.rs` the
@@ -1376,12 +1416,10 @@ question and the copying. `carry/tests.rs` tests it on real git.
 - `origin` is copied without a password in it.
 - What a machine sends is untrusted: a file that leaves the repository or enters `.git`
   is refused.
-- `bring_back` fetches the chat's commit and puts a branch on it. It never moves a
-  branch that is checked out or that has commits of its own, but takes another name.
 - A shallow clone's refs are pushed one at a time, or git refuses them.
 - `Choices::brings` keeps in a draft that its repo comes from this Mac.
-- Only a repo in this Mac's base folder is offered to go along, and work comes back
-  into the base folder. Without one, bringing back says so.
+- Only a repo in this Mac's base folder is offered to go along. Work comes back by a
+  push from there (decision 70).
 - A chat whose repo is copied starts with no repo. `Arrived::settle` gives it the repo
   that arrived, and it then no longer wants a folder of its own.
 
@@ -1572,6 +1610,9 @@ draws the switch. `worktree/on_request/tests.rs`, `engine/tests/pulls/starting.r
   (`PullStart::warning`). While the app makes its worktree or brings it back, git runs without hooks
   (`Worktree::careful`), because a local hook often runs a script of the checkout, and nothing of
   `.worktreeinclude` is copied, because it may be a secret. Do not loosen either.
+- A chat that moves to another machine takes `Worktree::request` along, so the same care is taken there.
+  `known_in` looks up what the remote is called on that machine, and a branch there that is not the request's
+  own is never moved.
 - `Worktree::request` keeps the commit the chat started at. It is on GitHub, so it does not count as lost
   when the worktree goes. While that is only put away, its tip stays under `refs/polar-code/merged/`.
 
@@ -1689,6 +1730,8 @@ draws the switch. `worktree/on_request/tests.rs`, `engine/tests/pulls/starting.r
 - `parent` in `meta.json` is the chat that started this one, and `reports_to` the
   chats that wait for its report. Both are left out when empty. Either may name a
   chat that has been deleted.
+- `machine_changed` in the log is a move: `from` and `to` name the machines as the app
+  calls them, and a missing one is the Mac the app ran on.
 - `beside` in `meta.json` makes a chat a side chat: the `chat` it stands beside, which
   may have been deleted, and `was_read`, whether what was said there was handed over.
 - A user message in the log has an `origin` if the user did not write it: another

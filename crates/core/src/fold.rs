@@ -81,7 +81,9 @@ impl Layout {
         let mut start = 0;
         for (index, item) in items.iter().enumerate() {
             let end = match item.kind {
-                ItemKind::UserMessage { .. } | ItemKind::HarnessSwitched { .. } => index,
+                ItemKind::UserMessage { .. }
+                | ItemKind::HarnessSwitched { .. }
+                | ItemKind::MachineChanged { .. } => index,
                 ItemKind::TurnTime { .. } => index + 1,
                 _ => continue,
             };
@@ -176,11 +178,7 @@ impl Layout {
             return None;
         }
         let items = transcript.items();
-        if self
-            .groups
-            .last()
-            .is_some_and(|group| group.is_at_end(items))
-        {
+        if self.group_at_end(items).is_some() {
             return Some(Now::Step);
         }
         let is_writing = items.last().is_some_and(|item| {
@@ -190,6 +188,10 @@ impl Layout {
             true => Now::Writing,
             false => Now::Between,
         })
+    }
+
+    pub fn group_at_end(&self, items: &[Item]) -> Option<&Group> {
+        self.groups.last().filter(|group| group.is_at_end(items))
     }
 
     pub fn place(&self, index: usize) -> Place {

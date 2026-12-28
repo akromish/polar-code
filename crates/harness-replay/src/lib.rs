@@ -486,6 +486,7 @@ mod tests {
                 ItemKind::Error { .. } => "error",
                 ItemKind::TurnTime { .. } => "time",
                 ItemKind::HarnessSwitched { .. } => "switch",
+                ItemKind::MachineChanged { .. } => "move",
             })
             .collect()
     }

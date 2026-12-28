@@ -1,8 +1,9 @@
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 
 use polar_core::{Harness, How, InstalledBy, Version};
 use polar_harness_codex::CodexHarness;
+use polar_harness_testkit::write_program;
 
 #[test]
 fn its_own_install_is_updated_by_its_own_command() {
@@ -21,8 +22,7 @@ fn its_own_install_is_updated_by_its_own_command() {
             current.display(),
         );
         let file = bin.join("codex");
-        fs::write(&file, script).unwrap();
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&file, &script);
     }
     symlink(
         standalone.join("releases/0.178.0-aarch64-apple-darwin"),

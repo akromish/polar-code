@@ -274,6 +274,7 @@ impl ThreadRuntime {
             told: Told::MovedFrom(&self.name_of(&handoff.from)),
             image_path: &|file| self.image_path(file),
             log: self.store.log_path(&self.state.meta.id),
+            folder: &self.state.meta.working_dir,
         }
         .written()
     }
@@ -288,6 +289,7 @@ impl ThreadRuntime {
             told: Told::Beside(&ChatRef::from(&known)),
             image_path: &|file| self.store.image_path(chat, file),
             log: self.store.log_path(chat),
+            folder: &self.state.meta.working_dir,
         }
         .written()
     }

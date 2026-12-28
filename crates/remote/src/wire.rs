@@ -6,6 +6,7 @@ use polar_core::carry::{Delivery, Identity};
 use polar_core::changes::Wanted;
 use polar_core::delegation::Outline;
 use polar_core::message::as_base64;
+use polar_core::moving::{Arrival, Luggage};
 use polar_core::pulls::{Follow, NewRequest, PullChange, Repository, Step};
 use polar_core::{
     Excerpt, HarnessId, MergedChats, Message, Model, ThreadId, ThreadMeta, TitleChoice, Version,
@@ -18,7 +19,7 @@ use serde_json::Value;
 
 use crate::harnesses::HarnessInfo;
 
-pub const PROTOCOL: u32 = 11;
+pub const PROTOCOL: u32 = 13;
 
 pub const BUILD: &str = env!("POLAR_HOST_BUILD");
 
@@ -166,8 +167,32 @@ pub enum Ask {
         base: PathBuf,
         delivery: Delivery,
     },
-    Outgoing(ThreadId),
     Load,
+    HistoryOf(ThreadId),
+    RepoWith {
+        history: Vec<String>,
+        base: PathBuf,
+        likely: String,
+    },
+    CommitsIn(PathBuf),
+    Pack {
+        chat: ThreadId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        known: Option<Vec<String>>,
+    },
+    KeepImage {
+        chat: ThreadId,
+        file: String,
+        bytes: Bytes,
+    },
+    Land {
+        luggage: Box<Luggage>,
+        arrival: Arrival,
+    },
+    LetGo {
+        chat: ThreadId,
+        last_item: String,
+    },
 }
 
 impl Ask {
@@ -190,6 +215,9 @@ impl Ask {
                 | Self::PullTell { .. }
                 | Self::MakeRoom { .. }
                 | Self::Unpack { .. }
+                | Self::KeepImage { .. }
+                | Self::Land { .. }
+                | Self::LetGo { .. }
         )
     }
 }
@@ -275,6 +303,8 @@ pub struct ActReply {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
 }
+
+pub type LetGo = std::result::Result<(), String>;
 
 pub type FoundMessages = Vec<(ThreadId, Excerpt)>;
 

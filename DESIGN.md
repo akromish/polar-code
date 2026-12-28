@@ -504,7 +504,12 @@ number from 0 to 100, stands in 12 px `muted` at the right of its row, before th
 check; a model without a known score has nothing there. The row's tooltip says what
 the number means. While any model in the menu has a score, "Coding scores by Artificial
 Analysis" stands in a 24 px line of 12 px `muted` under the list, at the right, and
-opens their site. Looking at another
+opens their site. As long as that line is there, a switch at the right end of the
+search field (`Icon::Sort`, `ui::icon_switch`), "Best coding score first", puts the
+models with the highest score on top and those without one last. Off, they stand in
+the harness's own order. It moves the `button` fill to the first row, leaves the
+keyboard in the field, and holds for every model menu until it is pressed again.
+Harnesses in the rail never change places. Looking at another
 harness changes nothing until one of its models is picked. The model that names
 chats is picked in the same menu in Settings: every harness that can name one is in
 the rail, whatever the chats run on, with no reasoning levels or scores, and "Off" stands
@@ -541,6 +546,14 @@ own, with "Copied from this Mac" beside them in 12 px `muted`. While a repo is c
 what the machine gets, the files by name, and a switch for each kind. Uncommitted
 changes are off and ignored files on. Nothing is destroyed, so "Send" is an ordinary
 button and not a `danger` one.
+
+A chat has the same picker, also first in its row, with the machine it is on. Its
+menu says "Move this chat to" at its top, and a machine that cannot be reached
+says why in its row. One without the chat's harness says so there too, and in the
+question, but can be picked. Picking another opens a question with a plain "Move", since
+nothing is lost. While the chat moves, "Moving to pc…" in `muted` stands where the
+picker was, and what is written stays in the composer. A chat in the panel has no
+such picker.
 
 On the home screen the repo picker comes first after it: "No repo" in `muted`, or the
 folder's name in `text`. It starts on the last chat's choice. "No repo" tops its
@@ -777,9 +790,10 @@ After two seconds the time follows: "12s", "1m 4s". It is the time of the whole
 turn and does not start again with a step or a reply.
 
 **Plan** (`plan_card.rs`). While a turn runs, the steps the harness means to take
-stand as a card under the line that says what is happening now, at the very end
-of the transcript: `surface`, a border, radius 10, 14 px text on 20 px lines. A
-step that is done has a 16 px check, the one it is on the working mark at 16, and one
+stand as a card right above the line that says what is happening now, so that line
+always comes last. Above a running step it also stands above the thought that led to
+it, and above the steps if they are open. The card is `surface`, a border, radius 10,
+14 px text on 20 px lines. A step that is done has a 16 px check, the one it is on the working mark at 16, and one
 still to come an empty 8 px dot, so the state is told by shape and not by color alone.
 While a request is open the harness waits, and a filled dot takes the mark's place.
 Only the step it is on is in `text`; the others, their marks too, are `muted`. A long step runs on
@@ -801,7 +815,9 @@ has taken effect a line of 13 px `muted` at the left of the pickers says when it
 will: "Codex takes over when this turn ends", then "Codex reads this chat with
 your next message". In the transcript a row between two hairlines, in 13 px
 `muted` with the new harness's logo, says "Switched from Claude Code to Codex"
-above the first message that went to it. It is not there before that message.
+above the first message that went to it. It is not there before that message. A chat
+that moved to another machine has the same row without a logo, "Moved from this Mac to
+pc", from the moment it arrives.
 
 **Work.** Everything a harness does on the way to its answer is a step: one
 `muted` line with a chevron (`ui::disclosure`), closed until clicked.
@@ -1010,8 +1026,7 @@ which opens the menu of the chat's row in the sidebar right under itself and has
 one, the chat's repo if it has one, the
 branch of its worktree if it has one, how its pull request stands if it has one, and
 the harness's logo and what the chat runs on, all in 13 px `muted`, over a
-hairline. A chat with a repo on a machine that is connected ends it with a download
-icon, "Bring back as a branch". The repo, the branch and the pull request are each cut short
+hairline. The repo, the branch and the pull request are each cut short
 at 200. The pull request alone has a color, the one of its phrase, takes `hover` under the
 pointer and opens its tab. In a chat that
 another one started, that one's title comes first, in `muted` and cut short at

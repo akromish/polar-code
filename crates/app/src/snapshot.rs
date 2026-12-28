@@ -17,8 +17,8 @@ use polar_core::pulls::Site;
 use polar_core::{
     Attachment, BackgroundOutcome, BackgroundTask, Cancel, Capabilities, ChatRef, Choice,
     CompletedWorktrees, Decision, Drafts, Effort, Fate, FollowUp, Harness, HarnessEvent, HarnessId,
-    HarnessRegistry, Item, ItemKind, Load, MergedChats, Message, Model, ModelScores, Origin,
-    PermissionChoice, PermissionMode, PlanStatus, PlanStep, Request, RequestKind, Response,
+    HarnessRegistry, Item, ItemKind, Load, MergedChats, Message, Model, ModelOrder, ModelScores,
+    Origin, PermissionChoice, PermissionMode, PlanStatus, PlanStep, Request, RequestKind, Response,
     RunSettings, Section, Session, SessionHandle, SessionOptions, Snooze, ThemeChoice, ThreadId,
     ThreadMeta, ThreadStore, TitleChoice, Toggle, ToolStatus, TurnOutcome, Unseen, UpdateChecks,
     Upload, UsageLimit, now_millis, snooze_choices,
@@ -226,6 +226,7 @@ fn stand_in_options(
         merged_chats: MergedChats::default(),
         update_checks: UpdateChecks::default(),
         model_scores: ModelScores::default(),
+        model_order: ModelOrder::default(),
         sidebar_width: None,
         sidebar_hidden: false,
         panel_width: None,
@@ -960,6 +961,10 @@ fn gallery_of_every_transcript_state() {
                 from: HarnessId::new("claude"),
                 to: HarnessId::new(ReplayHarness::ID),
             },
+            ItemKind::MachineChanged {
+                from: Some("pc".into()),
+                to: None,
+            },
             ItemKind::UserMessage {
                 text: "An earlier message with attachments, loaded from disk".into(),
                 attachments: vec![
@@ -1067,9 +1072,18 @@ fn gallery_of_every_transcript_state() {
                 ItemKind::Error { .. } => "error",
                 ItemKind::TurnTime { .. } => "time",
                 ItemKind::HarnessSwitched { .. } => "switch",
+                ItemKind::MachineChanged { .. } => "move",
             })
             .collect();
-        for kind in ["user", "assistant", "reasoning", "tool", "error", "switch"] {
+        for kind in [
+            "user",
+            "assistant",
+            "reasoning",
+            "tool",
+            "error",
+            "switch",
+            "move",
+        ] {
             assert!(kinds.contains(&kind), "no {kind} row in {kinds:?}");
         }
         let awaiting = transcript

@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use super::{Created, Source, Worktree, fill, home_of, short_name};
@@ -12,6 +12,7 @@ const HEADS: &str = "refs/heads/";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FromRequest {
+    pub repository: Repository,
     pub branch: String,
     pub commit: String,
     pub remote: String,
@@ -157,6 +158,7 @@ fn claim(
         left_at: None,
         merged: None,
         request: Some(Box::new(FromRequest {
+            repository: start.repository.clone(),
             branch: start.branch.clone(),
             commit: fetched.commit.clone(),
             remote: remote.to_owned(),
@@ -174,7 +176,36 @@ fn address_of(remote: &str, repository: &Repository) -> Option<String> {
     Some(format!("{before}{}{after}", repository.path()))
 }
 
+fn is_a_ref(git: &Git, name: &str) -> Result<bool> {
+    Ok(name.starts_with("refs/") && git.succeeds(["check-ref-format", name])?)
+}
+
 impl FromRequest {
+    pub(super) fn known_in(&self, root: &Path) -> Result<Self> {
+        let git = Git::at(root);
+        let there = format!("{HEADS}{}", self.branch);
+        if !is_a_ref(&git, &self.reads)? || !is_a_ref(&git, &there)? {
+            bail!("what arrived does not name its request");
+        }
+        let checkout = Checkout::of(root)?;
+        let remote = checkout.remote_for(&self.repository);
+        let elsewhere = || format!("https://{}.git", self.repository);
+        Ok(Self {
+            remote: remote.map_or_else(elsewhere, str::to_owned),
+            ..self.clone()
+        })
+    }
+
+    pub(super) fn is_on(&self, git: &Git, branch: &str) -> bool {
+        let marked = git.line([
+            "config",
+            "--local",
+            "--get",
+            &request_branch_setting(branch),
+        ]);
+        marked.is_ok_and(|marked| marked == self.branch)
+    }
+
     fn pushes_to(&self, git: &Git) -> Result<(String, String)> {
         let fork = self.from.as_ref().filter(|_| self.is_from_a_fork);
         if !self.can_push || (self.is_from_a_fork && fork.is_none()) {
@@ -185,8 +216,8 @@ impl FromRequest {
             return Ok((self.remote.clone(), there));
         };
         let url = format!("remote.{}.url", self.remote);
-        let url = git.line(["config", "--get", &url])?;
-        let address = address_of(&url, fork);
+        let url = git.line(["config", "--get", &url]);
+        let address = address_of(url.as_deref().unwrap_or(&self.remote), fork);
         let address = address.unwrap_or_else(|| format!("https://{fork}.git"));
         Ok((address, there))
     }

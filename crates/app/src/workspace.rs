@@ -4,6 +4,7 @@ mod desk;
 mod drafts;
 mod families;
 mod machines;
+mod moving;
 mod pulls;
 mod roster;
 mod updates;
@@ -29,9 +30,9 @@ use polar_core::pulls::{Method, Proposal, PullChange};
 use polar_core::{
     Activity, ChatRef, CompletedWorktrees, Direction, Draft, Drafts, Excerpt, Fate, FileLink,
     FollowUp, HarnessId, HarnessRegistry, Machine, Matches, MergedChats, Message, MessageSearch,
-    Model, ModelScores, PermissionChoice, Query, Section, Sections, Settings, Snooze, SnoozeChoice,
-    ThemeChoice, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice, Unseen,
-    UpdateChecks, Visit, Visits, Worktree, age_label, delegation, files, now_millis, paths,
+    Model, ModelOrder, ModelScores, PermissionChoice, Query, Section, Sections, Settings, Snooze,
+    SnoozeChoice, ThemeChoice, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice,
+    Unseen, UpdateChecks, Visit, Visits, Worktree, age_label, delegation, files, now_millis, paths,
     snooze_choices, worktree,
 };
 use polar_engine::office::{self, Change};
@@ -54,7 +55,7 @@ use crate::chat_menu::KnownChats;
 use crate::dictation::Dictation;
 use crate::glass::{self, Glass};
 use crate::home_view::{FindStart, HomeEvent, HomeView, ThisMac, Turn};
-use crate::known_scores::{FindScores, KnownScores};
+use crate::known_scores::{FindScores, KnownScores, OrderChosen};
 use crate::message_input::MessageInput;
 use crate::panel::{Kind, Opened, Panel, PanelEvent};
 use crate::pull_view::PullView;
@@ -62,7 +63,7 @@ use crate::quran_view::{LOOK_AGAIN, QuranEvent, QuranView};
 use crate::settings_view::{SavedChoices, SettingsEvent, SettingsView};
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
-use crate::thread_view::{self, ThreadView, ThreadViewEvent};
+use crate::thread_view::{self, ThreadView, ThreadViewEvent, machine_in_words};
 use crate::ui::{
     self, Choice, Control, Icon, LineInput, LineInputEvent, Placement, RunCommand, button, control,
     danger_button, disclosure_in, icon, icon_button, icon_button_in, icon_control, menu, popup,
@@ -256,6 +257,7 @@ pub struct WorkspaceOptions {
     pub merged_chats: MergedChats,
     pub update_checks: UpdateChecks,
     pub model_scores: ModelScores,
+    pub model_order: ModelOrder,
     pub sidebar_width: Option<f32>,
     pub sidebar_hidden: bool,
     pub panel_width: Option<f32>,
@@ -341,12 +343,12 @@ pub struct Workspace {
     peek_armed: bool,
     peek_timer: Option<Task<()>>,
     problem: Option<SharedString>,
-    notice: Option<SharedString>,
     copying: Option<Copying>,
-    returning: HashMap<ThreadId, Task<()>>,
     hovered_row: Option<ThreadId>,
     row_menu: Option<RowMenu>,
     asking: Option<Question>,
+    chat_folders: PathBuf,
+    moving: HashMap<ThreadId, Option<String>>,
     prompt_focus: FocusHandle,
     image_focus: FocusHandle,
     quran_focus: FocusHandle,
@@ -361,7 +363,7 @@ pub struct Workspace {
     search_focused: bool,
     search: Option<Search>,
     search_scroll: ScrollHandle,
-    _subscriptions: [Subscription; 9],
+    _subscriptions: [Subscription; 10],
 }
 
 struct Search {
@@ -395,7 +397,6 @@ enum RowAction {
     MarkUnread,
     Rename,
     CopyLink,
-    BringBack,
     Delete,
     Discard,
 }
@@ -425,7 +426,6 @@ impl RowAction {
             Self::MarkUnread => "Mark as unread",
             Self::Rename => "Rename\u{2026}",
             Self::CopyLink => "Copy link",
-            Self::BringBack => "Bring back as a branch",
             Self::Delete => "Delete",
             Self::Discard => "Discard",
         }
@@ -443,6 +443,10 @@ enum Question {
     },
     Discard {
         draft: ThreadId,
+    },
+    Move {
+        chat: ThreadId,
+        to: Option<String>,
     },
     Merge {
         view: WeakEntity<PullView>,
@@ -578,6 +582,7 @@ impl Workspace {
             merged_chats,
             update_checks,
             model_scores,
+            model_order,
             sidebar_width,
             sidebar_hidden,
             panel_width,
@@ -628,7 +633,13 @@ impl Workspace {
         tidied.sort();
         tidied.dedup();
         let known_chats = cx.new(|_| KnownChats::default());
-        let known_scores = cx.new(|cx| KnownScores::new(find_scores, model_scores, cx));
+        let known_scores =
+            cx.new(|cx| KnownScores::new(find_scores, model_scores, model_order, cx));
+        let order_chosen = cx.subscribe(&known_scores, |this, _, OrderChosen(order), cx| {
+            let saved = Settings::write_one(&this.settings_file, "model_order", order);
+            this.report_save(saved);
+            cx.notify();
+        });
         let find_start: FindStart = Arc::new({
             let forge = forge.clone();
             move |folder, repository, number| {
@@ -641,7 +652,7 @@ impl Workspace {
             let here = ThisMac {
                 draft,
                 base: working_dir,
-                own_folders: chat_folders,
+                own_folders: chat_folders.clone(),
                 read_load,
                 find_start,
             };
@@ -823,9 +834,7 @@ impl Workspace {
             peek_armed: true,
             peek_timer: None,
             problem: startup_problem.or(list_problem),
-            notice: None,
             copying: None,
-            returning: HashMap::new(),
             hovered_row: None,
             row_focus: HashMap::new(),
             was_beside: None,
@@ -833,6 +842,8 @@ impl Workspace {
             subagents_clock: None,
             row_menu: None,
             asking: None,
+            chat_folders: chat_folders.clone(),
+            moving: HashMap::new(),
             prompt_focus: cx.focus_handle(),
             image_focus: cx.focus_handle(),
             quran_focus: cx.focus_handle(),
@@ -853,6 +864,7 @@ impl Workspace {
                 appearance,
                 search_events,
                 focus_lost,
+                order_chosen,
             ],
         };
         for machine in machines {
@@ -1820,11 +1832,13 @@ impl Workspace {
                 ThreadViewEvent::MenuRequested(position) => {
                     this.open_title_menu(id.clone(), *position, cx);
                 }
-                ThreadViewEvent::BringBack => this.bring_back(&id, cx),
                 ThreadViewEvent::ShowBackground => this.show_background(&id, window, cx),
                 ThreadViewEvent::ShowSubagents => this.show_subagents(window, cx),
                 ThreadViewEvent::ShowPull => this.show_pull(window, cx),
                 ThreadViewEvent::OpenOnPage => this.select(id.clone(), window, cx),
+                ThreadViewEvent::MoveRequested(to) => {
+                    this.ask_to_move(&id, to.clone(), window, cx);
+                }
             },
         );
         let panel = cx.new(|cx| Panel::new(thread.clone(), self.terminal_command.clone(), cx));
@@ -2224,10 +2238,7 @@ impl Workspace {
         let activity = self.activity(&id, cx);
         let section = meta.section(families.now, families.is_running(&id, activity));
         let can_mark_unread = !activity.is_in_turn() && meta.can_mark_unread(families.now);
-        let mut offered = RowAction::offered_in(section, can_mark_unread);
-        if self.can_bring_back(&id) {
-            offered.insert(offered.len() - 1, RowAction::BringBack);
-        }
+        let offered = RowAction::offered_in(section, can_mark_unread);
         self.row_menu = Some(RowMenu {
             id,
             position,
@@ -2276,7 +2287,6 @@ impl Workspace {
                 Some(RowAction::MarkUnread) => self.change(&id, &Change::Unread, cx),
                 Some(RowAction::Rename) => self.ask_to_rename(id, window, cx),
                 Some(RowAction::CopyLink) => self.copy_link(&id, cx),
-                Some(RowAction::BringBack) => self.bring_back(&id, cx),
                 Some(RowAction::Delete) => self.ask_to_delete(id, window, cx),
                 Some(RowAction::Discard) => self.ask_to_discard(id, window, cx),
                 None => {}
@@ -2415,6 +2425,7 @@ impl Workspace {
                 cx.notify();
             }
             Some(Question::Discard { draft }) => self.discard(&draft, window, cx),
+            Some(Question::Move { chat, to }) => self.move_chat(chat, to, window, cx),
             Some(Question::Merge {
                 view,
                 proposal,
@@ -3284,6 +3295,7 @@ impl Workspace {
             Question::Delete { worktree, .. } => worktree.as_ref(),
             Question::Edit { .. }
             | Question::Discard { .. }
+            | Question::Move { .. }
             | Question::Merge { .. }
             | Question::Rename { .. }
             | Question::Bring(_) => None,
@@ -3297,6 +3309,7 @@ impl Workspace {
             _ => None,
         };
         let mut leaves_subagents = false;
+        let mut lacks_harness = None;
         let mut has_attachments = false;
         let mut own_folder = None;
         let (question, consequence, action) = match self.asking.as_ref()? {
@@ -3341,6 +3354,29 @@ impl Workspace {
                     "Discard",
                 )
             }
+            Question::Move { chat, to } => {
+                lacks_harness = self
+                    .threads
+                    .get(chat)
+                    .and_then(|meta| self.lacks_harness_of(meta, to.as_deref()))
+                    .map(|lacks| format!("{lacks}, so pick another model after the move."));
+                leaves_subagents = delegation::subagents_of(chat, &self.threads)
+                    .next()
+                    .is_some();
+                let meta = self.threads.get(chat)?;
+                let from = machine_in_words(meta.machine.as_deref());
+                let to = machine_in_words(to.as_deref());
+                (
+                    format!("Move \u{201c}{}\u{201d} to {to}?", meta.title),
+                    format!(
+                        "It goes on there with its conversation. In a git repository its commits \
+                         and uncommitted changes go along, into a new worktree. It is then \
+                         removed from {from}. Files that git ignores, and files you attached, \
+                         stay behind."
+                    ),
+                    "Move",
+                )
+            }
             Question::Merge { proposal, .. } => (
                 proposal.question.clone(),
                 proposal.consequence.clone(),
@@ -3356,10 +3392,12 @@ impl Workspace {
             Question::Merge { proposal, .. } => proposal.warnings.clone(),
             _ => Vec::new(),
         };
+        let is_a_move = matches!(self.asking, Some(Question::Move { .. }));
         let method = self.render_method(cx);
         let question = SharedString::from(question);
         let explained = [
             (!consequence.is_empty()).then_some(consequence),
+            lacks_harness,
             leaves_subagents.then(|| SUBAGENTS_STAY.to_owned()),
             has_attachments.then(|| ATTACHED_FILES_STAY.to_owned()),
             own_folder,
@@ -3377,7 +3415,7 @@ impl Workspace {
             Some(_) => Role::Dialog,
             None => Role::AlertDialog,
         };
-        let confirm = match name.is_some() || packing.is_some() {
+        let confirm = match name.is_some() || packing.is_some() || is_a_move {
             true => button("confirm-question", action),
             false => danger_button("confirm-question", action),
         };
@@ -3813,8 +3851,10 @@ impl Render for Workspace {
         let page_width = self.width_beside_sidebar(window) - beside_page;
         let main = div().relative().flex_1().min_w_0().h_full();
         if let Some(beside) = self.view_beside(cx) {
-            let family = self.family_of(&beside.read(cx).chat(cx), cx);
+            let chat = beside.read(cx).chat(cx);
+            let (family, moves) = (self.family_of(&chat, cx), self.moves_of(&chat));
             beside.update(cx, |view, _| {
+                view.set_moves(moves);
                 view.set_beside(true);
                 view.set_page_width(beside_page - PANEL_BORDER);
                 view.set_family(family);
@@ -3825,6 +3865,8 @@ impl Render for Workspace {
             Some((view, panel)) => {
                 let family = self.active.as_ref().map(|id| self.family_of(id, cx));
                 let family = family.unwrap_or_default();
+                let moves = self.active.as_ref().map(|id| self.moves_of(id));
+                let moves = moves.unwrap_or_default();
                 let starts_at_edge = self.sidebar_hidden;
                 panel.update(cx, |panel, _| {
                     panel.set_family(family.clone());
@@ -3833,6 +3875,7 @@ impl Render for Workspace {
                 let menu_open = self.row_menu.as_ref().is_some_and(|menu| menu.under_title);
                 view.update(cx, |view, _| {
                     view.set_beside(false);
+                    view.set_moves(moves);
                     view.set_page_width(page_width);
                     view.set_family(family);
                     view.set_menu_open(menu_open);
@@ -3871,7 +3914,6 @@ impl Render for Workspace {
                     .when(!fills_window, |row| row.child(main))
                     .children(panel),
             )
-            .children(self.render_notice(cx))
             .children(self.problem.clone().map(problem_banner))
             .when(self.sidebar_hidden, |root| {
                 root.child(self.render_pointer_watch(cx))

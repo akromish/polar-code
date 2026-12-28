@@ -3,7 +3,6 @@ mod on_request;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
@@ -11,8 +10,8 @@ use gpui::{
     Window, div, prelude::*, px, relative, size,
 };
 use polar_core::{
-    Cancel, Choices, CodingScores, Draft, Drafts, HarnessId, Lacks, Load, Message, Model,
-    PermissionMode, Query, Source, ThreadId, ThreadMeta, Unsent, paths,
+    Cancel, Choices, Draft, Drafts, HarnessId, Lacks, Load, Message, Model, PermissionMode, Query,
+    Source, ThreadId, ThreadMeta, Unsent, paths,
 };
 
 use polar_remote::{Ask, Link, ReadLoad};
@@ -25,7 +24,7 @@ use crate::chat_menu::KnownChats;
 use crate::composer::{self, HOME_WIDTH};
 use crate::dictation::Dictation;
 use crate::greeting;
-use crate::known_scores::KnownScores;
+use crate::known_scores::{KnownScores, Ranking};
 use crate::message_input::{MessageInput, MessageInputEvent};
 use crate::model_menu::{Change, ModelMenuEvent, ModelPicker, Offer, RailItem};
 use crate::search_menu::{self, ListSearch, Searchable, Searched};
@@ -39,7 +38,7 @@ const NO_REPO_MEANS: &str = "A folder of its own";
 const BASE_MEANS: &str = "The folder that holds them all";
 const ONLY_HERE_MEANS: &str = "Copied from this Mac";
 const CHOOSE_FOLDER: &str = "Choose folder\u{2026}";
-const THIS_MAC: &str = "This Mac";
+pub(crate) const THIS_MAC: &str = "This Mac";
 const FROM_THIS_MAC: &str = "From this Mac";
 const ANY_MACHINE: &str = "Any machine";
 const ANY_MACHINE_MEANS: &str = "Starts where there is the most room.";
@@ -1397,7 +1396,7 @@ impl HomeView {
                                 });
                             })
                     });
-            let height = offer(&self.site.draft, self.scores.read(cx).scores())
+            let height = offer(&self.site.draft, self.scores.read(cx).ranking())
                 .map_or(0., |offer| offer.menu_height())
                 .max(search_menu::height_for(FEWEST_REPO_ROWS));
             let size = size(px(REPO_MENU_WIDTH), px(height));
@@ -1411,7 +1410,7 @@ impl HomeView {
 
     fn render_model_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         Some(self.model_picker.render(
-            &offer(&self.site.draft, self.scores.read(cx).scores())?,
+            &offer(&self.site.draft, self.scores.read(cx).ranking())?,
             self.open_menu == Some(HomeMenu::Harness),
             window,
             cx.listener(|this, _, window, cx| this.open_models(window, cx)),
@@ -1424,7 +1423,7 @@ impl HomeView {
 
     pub(crate) fn open_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.toggle_menu(HomeMenu::Harness, cx);
-        if let Some(offer) = offer(&self.site.draft, self.scores.read(cx).scores()) {
+        if let Some(offer) = offer(&self.site.draft, self.scores.read(cx).ranking()) {
             self.model_picker.open(&offer, window, cx);
         }
     }
@@ -1440,12 +1439,12 @@ impl HomeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(offer) = offer(&self.site.draft, self.scores.read(cx).scores()) else {
+        let Some(offer) = offer(&self.site.draft, self.scores.read(cx).ranking()) else {
             return;
         };
         match self.model_picker.typed(event, &offer) {
             Some(Searched::Chose(change)) => {
-                self.change_pick(change);
+                self.change_pick(change, cx);
                 self.keep_soon(cx);
                 self.close_models(window, cx);
             }
@@ -1456,16 +1455,16 @@ impl HomeView {
     }
 
     fn handle_menu(&mut self, event: &ModelMenuEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let change = offer(&self.site.draft, self.scores.read(cx).scores())
+        let change = offer(&self.site.draft, self.scores.read(cx).ranking())
             .and_then(|offer| self.model_picker.handle(event, &offer, window, cx));
         if let Some(change) = change {
-            self.change_pick(change);
+            self.change_pick(change, cx);
             self.keep_soon(cx);
         }
         cx.notify();
     }
 
-    fn change_pick(&mut self, change: Change) {
+    fn change_pick(&mut self, change: Change, cx: &mut Context<Self>) {
         match change {
             Change::Model(harness, model) => {
                 self.site.draft.select_model(&harness, model.as_deref())
@@ -1473,6 +1472,7 @@ impl HomeView {
             Change::Effort(Some(effort)) => self.site.draft.select_effort(effort),
             Change::Effort(None) => self.site.draft.leave_effort_to_model(),
             Change::Toggle(toggle, on) => self.site.draft.set_toggle(&toggle, on),
+            Change::Order(order) => self.scores.update(cx, |scores, cx| scores.sort(order, cx)),
         }
     }
 
@@ -1681,7 +1681,7 @@ impl HomeView {
     }
 }
 
-fn offer(draft: &Draft, scores: Rc<CodingScores>) -> Option<Offer<'_>> {
+fn offer(draft: &Draft, ranking: Ranking) -> Option<Offer<'_>> {
     let harness = draft.harness()?;
     Some(Offer {
         harnesses: draft.harnesses().map(RailItem::of).collect(),
@@ -1690,7 +1690,7 @@ fn offer(draft: &Draft, scores: Rc<CodingScores>) -> Option<Offer<'_>> {
         current_name: harness.name().to_owned(),
         is_off: false,
         pick: draft.pick().clone(),
-        scores,
+        ranking,
     })
 }
 

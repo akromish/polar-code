@@ -268,3 +268,69 @@ fn a_merge_request_is_fetched_from_where_gitlab_keeps_it() {
     let theirs = hub.head_of("sam", "cache");
     assert_eq!(theirs, head(&made.worktree.path).1);
 }
+
+#[test]
+fn a_chat_that_moves_takes_along_where_its_request_came_from() {
+    let hub = Hub::new();
+    let there = hub.desk.root.join("pc/git/app");
+    fs::create_dir_all(there.parent().unwrap()).unwrap();
+    let app = hub.app();
+    git(
+        &hub.desk.root,
+        &[
+            "clone",
+            "-q",
+            app.to_str().unwrap(),
+            there.to_str().unwrap(),
+        ],
+    );
+    let origin = "git@github.com:acme/app.git";
+    let ssh = hub.desk.root.join("ssh");
+    git(&there, &["remote", "rename", "origin", "hub"]);
+    git(&there, &["remote", "set-url", "hub", origin]);
+    for (name, value) in [
+        ("core.sshCommand", ssh.to_str().unwrap()),
+        ("ssh.variant", "simple"),
+        ("user.name", "A"),
+        ("user.email", "a@example.com"),
+    ] {
+        git(&there, &["config", name, value]);
+    }
+    git(&there, &["branch", "cache"]);
+    let cache_was_at = git(&there, &["rev-parse", "cache"]);
+    fs::write(there.join(".git/info/exclude"), "secret\n").unwrap();
+    fs::write(there.join("secret"), "key").unwrap();
+    fs::write(there.join(".worktreeinclude"), "secret\n").unwrap();
+
+    let start = from_a_fork();
+    hub.propose(&start, &[("cache.rs", "")]);
+    let made = hub.create(&start).worktree;
+    let known = parcel::commits_in(&there).unwrap().unwrap();
+    let carried = parcel::pack(&made.path, Some(&made), &known).unwrap();
+    let request = made.request.as_deref();
+    let landed = parcel::unpack(&carried, &there, "Moved", &[], request).unwrap();
+
+    let worktree = landed.worktree_begun_with(&made);
+    assert!(worktree.is_from_a_fork());
+    assert_eq!(worktree.request.as_ref().unwrap().remote, "hub");
+    assert!(landed.created.problems[0].contains(NOT_COPIED));
+    assert!(!worktree.path.join("secret").exists());
+    assert_ne!(
+        worktree.branch, "cache",
+        "a branch of the user's is left alone"
+    );
+    assert_eq!(git(&there, &["rev-parse", "cache"]), cache_was_at);
+    assert_eq!(
+        Checkout::of(&worktree.path).unwrap().name_there(),
+        Some("cache")
+    );
+    commit(&worktree.path, &[("more.rs", "")]);
+    pushed(&worktree.path);
+    assert_eq!(hub.head_of("sam", "cache"), head(&worktree.path).1);
+
+    let hostile = FromRequest {
+        reads: "--upload-pack=evil".into(),
+        ..made.request.as_deref().unwrap().clone()
+    };
+    assert!(parcel::unpack(&carried, &there, "Moved", &[], Some(&hostile)).is_err());
+}

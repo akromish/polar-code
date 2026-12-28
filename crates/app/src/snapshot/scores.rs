@@ -1,4 +1,6 @@
-use polar_core::CodingScores;
+use std::path::Path;
+
+use polar_core::{CodingScores, Settings};
 
 use super::*;
 
@@ -28,7 +30,7 @@ fn has_scores(app: &mut Harnessed) -> bool {
     app.cx.run_until_parked();
     app.cx.update(|cx| {
         let scores = window.read(cx).known_scores();
-        *scores.read(cx).scores() != CodingScores::default()
+        *scores.read(cx).ranking().scores != CodingScores::default()
     })
 }
 
@@ -69,4 +71,34 @@ fn turning_scores_off_takes_them_out_of_the_menu() {
         });
         assert_eq!(has_scores(&mut app), shown);
     }
+}
+
+#[test]
+fn sorting_puts_the_best_first_everywhere_and_is_remembered() {
+    let mut app = open_scored(score_models);
+    let home = app.home();
+    let settings_file = app._data.path().join("settings.json");
+    let open_models = |app: &mut Harnessed| {
+        app.window
+            .update(&mut app.cx, |_, window, cx| {
+                home.update(cx, |home, cx| home.open_models(window, cx));
+            })
+            .unwrap();
+    };
+    let sort = |app: &mut Harnessed| app.click(792., 201.);
+    let order = |settings_file: &Path| Settings::load(settings_file).unwrap().model_order;
+
+    open_models(&mut app);
+    app.save_snapshot("home-models-unsorted.png", SIZE);
+    sort(&mut app);
+    assert_eq!(order(&settings_file), ModelOrder::Score);
+    app.save_snapshot("home-models-sorted.png", SIZE);
+    app.press("down down enter");
+    let picked = app.cx.update(|cx| home.read(cx).model_id());
+    assert_eq!(picked.as_deref(), Some("haiku"));
+
+    open_models(&mut app);
+    app.save_snapshot("home-models-sorted-again.png", SIZE);
+    sort(&mut app);
+    assert_eq!(order(&settings_file), ModelOrder::Harness);
 }
