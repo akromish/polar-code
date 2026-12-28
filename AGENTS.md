@@ -1694,6 +1694,18 @@ draws the switch. `worktree/on_request/tests.rs`, `engine/tests/pulls/starting.r
   and `cargo run` do not share the browser's sign-ins. Changing the identifier
   loses the bundled app's sign-ins and its permissions.
 - Opened from Finder, the app gets macOS's short `PATH`, not the shell's.
+- With a certificate in `POLAR_CODE_SIGN_AS` the bundle gets Apple's hardened
+  runtime, which notarizing requires. It takes the microphone away unless
+  `Entitlements.plist` asks for it; anything else it guards has to be added there.
+  The Mac hosts inside the bundle are signed the same way, without entitlements, or
+  Apple refuses the whole app.
+- `scripts/release-macos.sh` makes the zip for a release. It refuses changes that
+  are not committed, a version whose tag is another commit, and a program that
+  links a library outside macOS. Keep it from uploading or tagging by itself.
+- `scripts/notices.py` collects the licenses that go into the bundle, those of
+  the Linux hosts in it too, and fails if a crate has none. Those of the libraries inside libghostty-vt are copies in
+  `crates/ghostty-sys/licenses`, because Zig's download of them is not kept. Check
+  them, and the list in the script, when moving the Ghostty pin.
 
 ## Tests
 
