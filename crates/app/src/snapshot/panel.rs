@@ -222,18 +222,18 @@ fn files_open_from_the_folder_of_the_chat() {
     let files = files_of(&mut app);
     let told = |cx: &mut App| files.read(cx).told();
     app.wait_until("the folder is read", |cx| !told(cx).is_empty());
-    assert_eq!(app.cx.update(told), ["docs/", "jobradar/", "README.md"]);
+    assert_eq!(app.cx.update(told), ["docs/", "README.md"]);
     app.save_snapshot("files-closed.png", SIZE);
     app.click(900., 106.);
-    app.wait_until("the folder opens", |cx| told(cx).len() > 3);
+    app.wait_until("the folder opens", |cx| told(cx).len() > 2);
     assert_eq!(
         app.cx.update(told),
-        ["docs/", "  notes/", "  plan.md", "jobradar/", "README.md"]
+        ["docs/", "  notes/", "  plan.md", "README.md"]
     );
     app.save_snapshot("files.png", SIZE);
     std::fs::remove_file(folder.join("README.md")).unwrap();
     look_again(&mut app);
-    app.wait_until("the deleted file is gone", |cx| told(cx).len() == 4);
+    app.wait_until("the deleted file is gone", |cx| told(cx).len() == 3);
     draw(&mut app);
     app.click(900., 162.);
     document_of(&mut app);

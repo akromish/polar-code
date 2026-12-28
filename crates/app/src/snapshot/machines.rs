@@ -877,11 +877,10 @@ fn take_jobradar_there(app: &mut Harnessed) {
     });
 }
 
-fn open_with_repo_here(pc: &Arc<Pc>) -> (Harnessed, PathBuf) {
-    let demo = Arc::new(ReplayHarness::demo(Duration::ZERO));
+fn open_with_repo_here(pc: &Arc<Pc>, here: Arc<dyn Harness>) -> (Harnessed, PathBuf) {
     let known = pc.known();
     let mut app = open_workspace_changed(
-        vec![demo],
+        vec![here],
         SIZE,
         |_| {},
         |options| {
@@ -912,7 +911,8 @@ fn wait_for_place(app: &mut Harnessed, wanted: &str) {
 fn a_repo_only_this_mac_has_is_copied_with_the_first_message() {
     let crew = Crew::default();
     let pc = Pc::new(&crew);
-    let (mut app, repo) = open_with_repo_here(&pc);
+    let demo = Arc::new(ReplayHarness::demo(Duration::ZERO));
+    let (mut app, repo) = open_with_repo_here(&pc, demo);
     std::fs::write(repo.join("notes.txt"), "not committed").unwrap();
     std::fs::write(repo.join(".gitignore"), ".env\n").unwrap();
     std::fs::write(repo.join(".worktreeinclude"), ".env\n").unwrap();
@@ -964,7 +964,8 @@ fn a_repo_only_this_mac_has_is_copied_with_the_first_message() {
 fn a_repo_both_have_gets_the_commits_from_here_and_gives_the_work_back() {
     let crew = Crew::default();
     let pc = Pc::new(&crew);
-    let (mut app, repo) = open_with_repo_here(&pc);
+    let demo = Arc::new(ReplayHarness::demo(Duration::ZERO));
+    let (mut app, repo) = open_with_repo_here(&pc, demo);
     let there = pc.dir.path().join("git/jobradar");
     let (from, to) = (repo.display().to_string(), there.display().to_string());
     git(pc.dir.path(), &["clone", "-q", &from, &to]);
@@ -1008,10 +1009,14 @@ fn a_repo_both_have_gets_the_commits_from_here_and_gives_the_work_back() {
 fn any_machine_takes_back_a_repo_that_was_to_be_copied() {
     let crew = Crew::default();
     let pc = Pc::new(&crew);
-    let (mut app, _) = open_with_repo_here(&pc);
+    let (mut app, _) = open_with_repo_here(&pc, Arc::new(crew.clone()));
+    let home = app.home();
+    app.wait_until("both machines list their models", |cx| {
+        let home = home.read(cx);
+        home.knows_models_of(None) && home.knows_models_of(Some("pc"))
+    });
     take_jobradar_there(&mut app);
     wait_for_place(&mut app, "Will be copied to pc");
-    let home = app.home();
     app.cx.update(|cx| {
         home.update(cx, |home, cx| home.select_any_machine(cx));
         let home = home.read(cx);
