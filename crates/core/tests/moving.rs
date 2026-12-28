@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use polar_core::moving::{self, Arrival, Landed, Luggage};
 use polar_core::{
-    Attachment, Handoff, Harness, HarnessId, HarnessRegistry, Item, ItemKind, Parked, SessionRef,
-    ThreadId, ThreadMeta, ThreadRuntime, ThreadStore,
+    Attachment, Beside, Handoff, Harness, HarnessId, HarnessRegistry, Item, ItemKind, Parked,
+    SessionRef, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore,
 };
 use polar_harness_replay::ReplayHarness;
 
@@ -27,6 +27,7 @@ impl Machine {
         Arrival {
             chat: ThreadId::generate(),
             base: self.dir.path().join("git"),
+            own_folders: self.dir.path().join("own"),
             repo: Some("radio".into()),
             from: None,
             to: Some("pc".into()),
@@ -195,9 +196,30 @@ fn what_another_machine_says_cannot_leave_the_folder_for_repos() {
     assert!(pc.store.keep_image(&id, "../a.png", b"x").is_err());
 
     fs::remove_dir(pc.dir.path().join("git/radio")).unwrap();
-    let error = moving::land(&pc.store, luggage, pc.arrival()).unwrap_err();
-    assert!(error.to_string().contains("There is no folder"), "{error}");
+    arrival.chat = ThreadId::generate();
+    arrival.repo = Some("../etc".into());
+    assert!(moving::land(&pc.store, luggage, arrival).is_err());
     assert!(pc.store.list().unwrap().is_empty());
+}
+
+#[test]
+fn a_chat_whose_files_stay_gets_a_folder_of_its_own() {
+    let (mac, pc) = (Machine::new(), Machine::new());
+    fs::remove_dir(pc.dir.path().join("git/radio")).unwrap();
+    let mut meta = chat_on(&mac);
+    meta.beside = Some(Beside {
+        chat: ThreadId::generate(),
+        was_read: true,
+    });
+    let (_, landed) = moved(&mac, &pc, meta);
+    assert!(landed.problems[0].contains("Only the conversation"));
+    assert_eq!((&landed.meta.repo, &landed.meta.beside), (&None, &None));
+    assert!(landed.meta.wants_folder);
+    let mut runtime = pc.open(*landed.meta);
+    runtime.send("Go on").unwrap();
+    let folder = &runtime.meta().working_dir;
+    assert!(folder.is_dir() && folder.starts_with(pc.dir.path().join("own")));
+    assert!(runtime.meta().own_folder);
 }
 
 #[test]

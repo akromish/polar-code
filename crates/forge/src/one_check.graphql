@@ -1,0 +1,19 @@
+fragment OneCheck on StatusCheckRollupContext {
+  __typename
+  ... on CheckRun {
+    name
+    status
+    conclusion
+    completedAt
+    detailsUrl
+    isRequired(pullRequestNumber: $number)
+    checkSuite { workflowRun { workflow { name } } }
+  }
+  ... on StatusContext {
+    context
+    state
+    createdAt
+    targetUrl
+    isRequired(pullRequestNumber: $number)
+  }
+}

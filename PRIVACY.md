@@ -19,6 +19,9 @@ These are in `~/Library/Application Support/Polar Code` unless noted:
   return to them.
 - **Drafts** of new chats, with their attached images, until you send or discard
   them.
+- **A folder for each chat that you start with no repo picked**, in
+  `~/polar-code` unless you set another place. The coding agent works there, and
+  what it writes there is yours.
 - **The Quran's text and fonts**, so it opens without a connection.
 - **The verse and reading you were last on**, so the reader can return there.
   This can say something about your religion, which many laws treat as
@@ -45,23 +48,35 @@ receives under its own policy.
 - **The coding agent you choose**, such as Claude Code, Codex or OpenCode. It
   gets your messages, attachments and what its tools read, including pages it
   opens in the app's browser. It passes these to the model provider you use it
-  with. If you move a chat to another agent, that one gets what was said and done
-  in it so far. An agent can also find and read your other chats, write to them
+  with. When you press the play button beside a command in a reply, the agent of that
+  chat can read the terminal it runs in, with all that is printed there until you
+  close it. It cannot read a terminal you opened yourself. If you move a chat to another agent, that one gets what was said and done
+  in it so far, and so does the agent of a side chat you open beside it. An agent can also find and read your other chats, write to them
   and start other agents, for example when you refer to a chat or ask for
   several agents. What one of your chats holds can this way reach another agent
   and its model provider. Unless you turn titles off, the first message of a chat is also sent to
-  your default agent to name it.
+  your default agent, or the one you chose in Settings, to name it. When you press "Create
+  pull request", the same agent gets what the branch changes, the chat's first message and
+  last answer, the latest commits' titles and the repository's template, to write the
+  title and the description. With titles off nothing is sent for that.
   See the policies of [Anthropic](https://www.anthropic.com/legal/privacy) and
   [OpenAI](https://openai.com/policies/privacy-policy/), or of the provider you
   set up.
 - **Other machines of yours**, if you add them in Settings. The app reaches them
   with SSH and your own keys. Chats you start on such a machine are stored there,
   with what you attach to them, and its agents send what they need to their
-  providers, as above. An agent there can show you files of that machine. It can
+  providers, as above. If you start a chat there on a repo of this Mac, the repo's
+  commits are copied to that machine. Uncommitted changes, and ignored files that the
+  repo's `.worktreeinclude` names, are copied only if you agree when asked. To offer
+  machines to add, the app reads the names in your SSH settings. It puts its own
+  program on a machine you add, and adds the machine's key to your list of known hosts
+  when you accept it. An agent there can show you files of that machine. It can
   use the browser on your Mac, with your sign-ins, only if you allow it for that
   machine. If you move a chat to another machine, its conversation, its images and,
   from a git repository, its commits and uncommitted changes are copied there through
-  this app, and the chat is then removed from where it was.
+  this app, and the chat is then removed from where it was. The app also asks such a machine how busy its
+  processor and memory are, to show it in the menu of machines and to choose one for a chat you send to
+  "Any machine". The answer is not saved.
 - **Quran Foundation**, when you use the Quran. It gets your keys, and requests
   for the text, its corrections and the fonts. Once there is a copy, the app
   asks for corrections about once a day while it runs. The page you are on is
@@ -81,6 +96,26 @@ receives under its own policy.
   which version you have. You can turn this off in Settings. When you press "Update",
   the agent's own updater downloads the new version from its maker, on the machine
   that is being updated.
+- **GitHub**, about the pull requests of your chats, if you have its `gh` program and are
+  signed in with it. The app asks through `gh`, with your account, on the machine the chat
+  runs on: which request belongs to a chat's branch, and how it stands. It does so when a
+  turn ends, about every ten minutes while a request is open, and more often while you look
+  at it. With "Follow up" on it asks every two minutes, every 30 seconds while checks run, and
+  also whether the people who commented can push to the repository. It changes something there only when you press "Merge", "Merge when ready", "Mark as
+  ready", "Update branch", "Push" or the button of the form for a new pull request, or when your
+  agent opens or merges one with the app's tools. Opening one sends the branch's commits with
+  git, and the title and the description you see in the form. Which request a
+  chat has, how it stands and the commit that was merged are saved with the chat; its comments
+  and logs are not, unless they go to the agent. "Fix checks" and "Address comments" send
+  them, "Follow up" does so by itself for as long as it is on, and the agent can read them with a tool of the app, so they reach the agent's model
+  provider. See
+  [GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
+- **OpenRouter**, when the app starts and about once a day while it runs, for its public
+  list of models, which has the coding scores shown in the model menu. The request is
+  the same for everyone: it does not say which models or agents you use. The list is
+  not saved on your Mac. You can turn this off in Settings.
+  See [its privacy policy](https://openrouter.ai/privacy). The scores are made by
+  Artificial Analysis, which is only contacted if you click its name.
 - **Hugging Face**, once, to download the dictation model when you first use
   dictation. See [its privacy policy](https://huggingface.co/privacy).
 - **Websites you or your agent open** in the app's browser. Words typed in its
@@ -98,9 +133,12 @@ allow to read files on your Mac could read the app's files too.
 
 The files are yours to open, copy or correct. To delete:
 
-- **A chat:** delete it in the app. This removes its folder. The coding agent
+- **A chat:** delete it in the app. This removes what the app kept of it. The
+  folder the agent worked in stays, with one exception: a folder that was made
+  for the chat is removed if it is empty. The coding agent
   may keep its own history of the chat, on your Mac or with its provider; delete
   that with the agent. After a move this also holds for the machine it left.
+- **Repos copied to another machine:** delete their folders there.
 - **Chats on another machine:** delete them in the app while it is connected.
   Removing the machine in Settings leaves them there. To delete everything there,
   run `polar-code-host stop` on it, then delete `~/.local/share/Polar Code/host`

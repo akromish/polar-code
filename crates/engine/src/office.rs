@@ -7,14 +7,17 @@ use polar_core::delegation::{
     self, Choice, Ended, MOST_WORKING_SUBAGENTS, Offered, Report, Wish, mode_in_effect,
     reports_message,
 };
+use polar_core::pulls::Following;
 use polar_core::{
     Activity, ChatRef, ChatState, DEFAULT_TITLE, Harness, HarnessId, HarnessRegistry, Item,
-    Message, MessageSearch, Model, Origin, Query, RequestKind, RunSettings, Snooze, Source,
-    ThreadId, ThreadMeta, ThreadStore, TitleChoice, Transcript, moving, now_millis, title,
+    Message, MessageSearch, Model, ModelChoice, Origin, PullLink, Query, RequestKind, RunSettings,
+    Snooze, Source, ThreadId, ThreadMeta, ThreadStore, TitleChoice, Transcript, moving, now_millis,
+    title,
 };
 use polar_mcp::{Call, ChatState as WantedState, ChatTool, StartChat, ToolOutput};
 
 use crate::chat::Chat;
+use crate::pulls::Pulls;
 
 const HOUR_MILLIS: f64 = 3_600_000.;
 const LONGEST_QUESTION: usize = 400;
@@ -53,6 +56,8 @@ pub trait Office {
     fn in_background(&mut self, work: Work);
 
     fn report(&mut self, problem: String);
+
+    fn pulls(&mut self) -> &mut Pulls;
 }
 
 fn output(answer: Result<String>) -> ToolOutput {
@@ -139,7 +144,7 @@ impl dyn Office + '_ {
             .collect()
     }
 
-    fn meta_of(&self, id: &ThreadId) -> Result<&ThreadMeta> {
+    pub(crate) fn meta_of(&self, id: &ThreadId) -> Result<&ThreadMeta> {
         let meta = self.chats().iter().find(|meta| meta.id == *id);
         meta.context("This chat has been deleted.")
     }
@@ -308,9 +313,13 @@ pub enum Change {
     Completed(bool),
     Snoozed(Option<Snooze>),
     Seen,
+    Unread,
     Renamed(String),
     ForgetReportTo(ThreadId),
     ReportedTo(ThreadId),
+    PullRequests(Vec<PullLink>),
+    Merged { branch: String, commit: String },
+    Following(Option<Following>),
 }
 
 impl Change {
@@ -319,9 +328,13 @@ impl Change {
             Self::Completed(completed) => chat.set_completed(*completed),
             Self::Snoozed(snoozed) => chat.set_snoozed(*snoozed),
             Self::Seen => chat.mark_seen(),
+            Self::Unread => chat.mark_unread(),
             Self::Renamed(title) => chat.rename(title),
             Self::ForgetReportTo(receiver) => chat.forget_report_to(receiver),
             Self::ReportedTo(receiver) => chat.reported_to(receiver),
+            Self::PullRequests(links) => chat.set_pull_requests(links),
+            Self::Merged { branch, commit } => chat.set_merged(branch, commit),
+            Self::Following(following) => chat.set_following(following.as_ref()),
         }
     }
 
@@ -330,9 +343,13 @@ impl Change {
             Self::Completed(completed) => meta.set_completed(*completed),
             Self::Snoozed(snoozed) => meta.set_snoozed(*snoozed),
             Self::Seen => meta.mark_seen(now_millis()),
+            Self::Unread => meta.mark_unread(now_millis()),
             Self::Renamed(title) => meta.rename(title),
             Self::ForgetReportTo(receiver) => meta.forget_report_to(receiver),
             Self::ReportedTo(receiver) => meta.reported_to(receiver),
+            Self::PullRequests(links) => meta.set_pull_requests(links),
+            Self::Merged { branch, commit } => meta.set_merged(branch, commit),
+            Self::Following(following) => meta.set_following(following.as_ref()),
         }
     }
 }
@@ -465,7 +482,11 @@ fn start_subagent(
     ))
 }
 
-fn deliver(office: &mut dyn Office, id: &ThreadId, message: Message) -> Result<(), String> {
+pub(crate) fn deliver(
+    office: &mut dyn Office,
+    id: &ThreadId,
+    message: Message,
+) -> Result<(), String> {
     let mut message = Some(message);
     let mut received = false;
     let problem = office.with_chat(id, &mut |chat| {
@@ -477,17 +498,23 @@ fn deliver(office: &mut dyn Office, id: &ThreadId, message: Message) -> Result<(
     }
 }
 
+pub(crate) fn writer_for(
+    office: &dyn Office,
+    meta: &ThreadMeta,
+) -> Option<(Arc<dyn Harness>, ModelChoice)> {
+    let (preferred, choice) = office.title_choice();
+    let harness = title::harness_for(office.harnesses(), choice, preferred, &meta.harness)?;
+    let models = office.models().get(&harness.id());
+    let models = models.map_or(&[][..], Vec::as_slice);
+    let model = title::model_for(choice, harness.as_ref(), models)?;
+    Some((harness, model))
+}
+
 pub fn name_chat(office: &mut dyn Office, id: &ThreadId, first_message: &str) {
     let Ok(meta) = office.meta_of(id) else {
         return;
     };
-    let (preferred, choice) = office.title_choice();
-    let Some(harness) = title::harness_for(office.harnesses(), preferred, &meta.harness) else {
-        return;
-    };
-    let models = office.models().get(&harness.id());
-    let models = models.map_or(&[][..], Vec::as_slice);
-    let Some(model) = title::model_for(choice, harness.as_ref(), models) else {
+    let Some((harness, model)) = writer_for(office, meta) else {
         return;
     };
     let provisional = meta.title.clone();

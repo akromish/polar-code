@@ -32,10 +32,34 @@ pub enum CompletedWorktrees {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum MergedChats {
+    #[default]
+    Complete,
+    Keep,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum UpdateChecks {
     #[default]
     On,
     Off,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelScores {
+    #[default]
+    On,
+    Off,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelOrder {
+    #[default]
+    Harness,
+    Score,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,32 +90,42 @@ impl PermissionChoice {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "Option<String>", into = "Option<String>")]
+#[serde(from = "SavedTitleChoice", into = "SavedTitleChoice")]
 pub enum TitleChoice {
     #[default]
     HarnessDefault,
     Off,
     Model(String),
+    ModelOf(HarnessId, String),
 }
 
 const TITLES_OFF: &str = "off";
 
-impl From<Option<String>> for TitleChoice {
-    fn from(value: Option<String>) -> Self {
-        match value.as_deref() {
-            None => TitleChoice::HarnessDefault,
-            Some(TITLES_OFF) => TitleChoice::Off,
-            Some(model) => TitleChoice::Model(model.to_owned()),
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum SavedTitleChoice {
+    ModelOf { harness: HarnessId, model: String },
+    Word(Option<String>),
+}
+
+impl From<SavedTitleChoice> for TitleChoice {
+    fn from(saved: SavedTitleChoice) -> Self {
+        match saved {
+            SavedTitleChoice::ModelOf { harness, model } => TitleChoice::ModelOf(harness, model),
+            SavedTitleChoice::Word(None) => TitleChoice::HarnessDefault,
+            SavedTitleChoice::Word(Some(word)) if word == TITLES_OFF => TitleChoice::Off,
+            SavedTitleChoice::Word(Some(model)) => TitleChoice::Model(model),
         }
     }
 }
 
-impl From<TitleChoice> for Option<String> {
+impl From<TitleChoice> for SavedTitleChoice {
     fn from(choice: TitleChoice) -> Self {
         match choice {
-            TitleChoice::HarnessDefault => None,
-            TitleChoice::Off => Some(TITLES_OFF.to_owned()),
-            TitleChoice::Model(model) => Some(model),
+            TitleChoice::HarnessDefault => SavedTitleChoice::Word(None),
+            TitleChoice::Off => SavedTitleChoice::Word(Some(TITLES_OFF.to_owned())),
+            TitleChoice::Model(model) => SavedTitleChoice::Word(Some(model)),
+            TitleChoice::ModelOf(harness, model) => SavedTitleChoice::ModelOf { harness, model },
         }
     }
 }
@@ -109,13 +143,17 @@ pub struct AgentCommand {
 #[serde(default)]
 pub struct Settings {
     pub working_dir: Option<PathBuf>,
+    pub chat_folders: Option<PathBuf>,
     pub permission_mode: PermissionChoice,
     pub default_harness: Option<HarnessId>,
     pub theme: ThemeChoice,
     pub follow_up: FollowUp,
     pub title_model: TitleChoice,
     pub completed_worktrees: CompletedWorktrees,
+    pub merged_chats: MergedChats,
     pub update_checks: UpdateChecks,
+    pub model_scores: ModelScores,
+    pub model_order: ModelOrder,
     pub sidebar_width: Option<f32>,
     pub sidebar_hidden: bool,
     pub panel_width: Option<f32>,
@@ -126,6 +164,7 @@ pub struct Settings {
     pub acp_agents: BTreeMap<HarnessId, AgentCommand>,
     pub machines: Vec<Machine>,
     pub last_machine: Option<String>,
+    pub any_machine: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,6 +175,8 @@ pub struct Machine {
     pub folder: PathBuf,
     #[serde(default)]
     pub browser: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_build: Option<String>,
 }
 
 fn home_folder() -> PathBuf {
@@ -165,6 +206,7 @@ impl Machine {
             ssh: ssh.to_owned(),
             folder,
             browser: false,
+            host_build: None,
         }
     }
 }
@@ -179,10 +221,14 @@ impl Settings {
         }
     }
 
-    pub fn resolve_working_dir(&self, data_dir: &Path) -> PathBuf {
-        match &self.working_dir {
+    pub fn resolve_working_dir(&self) -> Option<PathBuf> {
+        self.working_dir.as_deref().map(paths::expand_home)
+    }
+
+    pub fn resolve_chat_folders(&self, data_dir: &Path) -> PathBuf {
+        match &self.chat_folders {
             Some(configured) => paths::expand_home(configured),
-            None => paths::default_working_dir(data_dir),
+            None => paths::default_chat_folders(data_dir),
         }
     }
 
@@ -251,7 +297,7 @@ mod tests {
     }
 
     #[test]
-    fn the_title_model_is_a_model_id_or_off_and_absent_means_the_harnesss_own() {
+    fn the_title_model_is_a_model_or_off_and_absent_means_the_harnesss_own() {
         let read = |json: &str| serde_json::from_str::<Settings>(json).unwrap().title_model;
         assert_eq!(read("{}"), TitleChoice::HarnessDefault);
         assert_eq!(
@@ -266,6 +312,14 @@ mod tests {
         assert_eq!(
             serde_json::to_value(TitleChoice::Off).unwrap(),
             serde_json::json!("off")
+        );
+
+        let of_another = r#"{"title_model": {"harness": "codex", "model": "mini"}}"#;
+        let choice = TitleChoice::ModelOf(HarnessId::new("codex"), "mini".into());
+        assert_eq!(read(of_another), choice);
+        assert_eq!(
+            serde_json::to_value(choice).unwrap(),
+            serde_json::json!({ "harness": "codex", "model": "mini" })
         );
     }
 
@@ -311,6 +365,17 @@ mod tests {
             read(r#"{"completed_worktrees": "keep"}"#),
             CompletedWorktrees::Keep
         );
+    }
+
+    #[test]
+    fn a_chat_is_completed_when_its_request_is_merged_unless_the_file_says_keep() {
+        let read = |json: &str| serde_json::from_str::<Settings>(json).unwrap().merged_chats;
+        assert_eq!(read("{}"), MergedChats::Complete);
+        assert_eq!(
+            read(r#"{"merged_chats": "complete"}"#),
+            MergedChats::Complete
+        );
+        assert_eq!(read(r#"{"merged_chats": "keep"}"#), MergedChats::Keep);
     }
 
     #[test]
@@ -394,13 +459,17 @@ mod tests {
         let path = dir.path().join("nested").join("settings.json");
         let settings = Settings {
             working_dir: Some("~/git".into()),
+            chat_folders: Some("~/scratch".into()),
             permission_mode: PermissionChoice::Mode(PermissionMode::AcceptEdits),
             default_harness: Some(HarnessId::new("claude")),
             theme: ThemeChoice::Light,
             follow_up: FollowUp::Queue,
             title_model: TitleChoice::Model("haiku".into()),
             completed_worktrees: CompletedWorktrees::Keep,
+            merged_chats: MergedChats::Keep,
             update_checks: UpdateChecks::Off,
+            model_scores: ModelScores::Off,
+            model_order: ModelOrder::Score,
             sidebar_width: Some(320.),
             sidebar_hidden: true,
             panel_width: Some(520.),
@@ -418,23 +487,37 @@ mod tests {
             )]),
             machines: vec![Machine::named_in("me@pc", "~/git", &[])],
             last_machine: Some("pc".into()),
+            any_machine: true,
         };
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path).unwrap(), settings);
     }
 
     #[test]
-    fn the_working_folder_is_the_configured_one_or_the_apps_own() {
-        let data_dir = Path::new("/data");
-        assert_eq!(
-            Settings::default().resolve_working_dir(data_dir),
-            Path::new("/data/workspace")
-        );
+    fn there_is_a_base_folder_only_if_one_is_configured() {
+        assert_eq!(Settings::default().resolve_working_dir(), None);
 
         let configured: Settings = serde_json::from_str(r#"{"working_dir": "~/git"}"#).unwrap();
         assert_eq!(
-            configured.resolve_working_dir(data_dir),
-            dirs::home_dir().unwrap().join("git")
+            configured.resolve_working_dir(),
+            Some(dirs::home_dir().unwrap().join("git"))
+        );
+    }
+
+    #[test]
+    fn the_chats_own_folders_are_in_the_home_folder_unless_configured() {
+        let data_dir = Path::new("/data");
+        let home = dirs::home_dir().unwrap();
+        assert_eq!(
+            Settings::default().resolve_chat_folders(data_dir),
+            home.join("polar-code")
+        );
+
+        let configured: Settings =
+            serde_json::from_str(r#"{"chat_folders": "~/scratch"}"#).unwrap();
+        assert_eq!(
+            configured.resolve_chat_folders(data_dir),
+            home.join("scratch")
         );
     }
 

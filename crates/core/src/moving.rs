@@ -12,12 +12,13 @@ use crate::state::ChatState;
 use crate::store::ThreadStore;
 use crate::thread::{META_VERSION, ThreadId, ThreadMeta};
 use crate::transcript::new_item_id;
-use crate::worktree::carry::{self, Carried};
+use crate::worktree::parcel::{self, Carried};
 use crate::worktree::{self, Worktree};
 
-pub use crate::worktree::carry::commits_in;
+pub use crate::worktree::parcel::commits_in;
 
-const FILES_STAYED: &str = "Only the conversation moved, because the chat's folder is not a git repository with a commit. Its files are still on the other machine.";
+const FILES_STAYED: &str =
+    "Only the conversation moved. The files in the chat's folder are still on the other machine.";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Luggage {
@@ -33,6 +34,7 @@ pub struct Luggage {
 pub struct Arrival {
     pub chat: ThreadId,
     pub base: PathBuf,
+    pub own_folders: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -83,7 +85,7 @@ pub fn folder_for(base: &Path, repo: Option<&str>) -> Result<PathBuf> {
 }
 
 pub fn history_of(meta: &ThreadMeta) -> Result<Vec<String>> {
-    carry::history_of(&meta.working_dir, meta.worktree.as_ref())
+    parcel::history_of(&meta.working_dir, meta.worktree.as_ref())
 }
 
 pub fn repo_with(history: &[String], base: &Path, likely: &str) -> Result<Option<String>> {
@@ -92,7 +94,7 @@ pub fn repo_with(history: &[String], base: &Path, likely: &str) -> Result<Option
         return Ok(Some(likely.to_owned()));
     }
     let names = paths::visible_folders(base);
-    Ok(carry::repository_with(history, base, likely, &names))
+    Ok(parcel::repository_with(history, base, likely, &names))
 }
 
 pub fn worktree_left_by(id: &ThreadId, chats: &[ThreadMeta]) -> Option<Worktree> {
@@ -120,7 +122,8 @@ pub fn pack(store: &ThreadStore, meta: ThreadMeta, known: Option<&[String]>) -> 
     if !is_away && !meta.working_dir.is_dir() {
         bail!("Its folder {} is gone.", meta.working_dir.display());
     }
-    let has_code = is_away || worktree::Source::of(&meta.working_dir).is_ok();
+    let has_code =
+        meta.repo.is_some() && (is_away || worktree::Source::of(&meta.working_dir).is_ok());
     let code = match (has_code, known) {
         (false, _) => None,
         (true, None) => bail!(
@@ -128,7 +131,7 @@ pub fn pack(store: &ThreadStore, meta: ThreadMeta, known: Option<&[String]>) -> 
             meta.repo.as_deref().unwrap_or("the folder for repos")
         ),
         (true, Some(known)) => Some(
-            carry::pack(&meta.working_dir, own, known)
+            parcel::pack(&meta.working_dir, own, known)
                 .map_err(|error| anyhow::anyhow!("Its files could not be packed: {error:#}."))?,
         ),
     };
@@ -184,7 +187,12 @@ pub fn land(store: &ThreadStore, luggage: Luggage, arrival: Arrival) -> Result<L
         bail!("This chat has already arrived.");
     }
     let folder = folder_for(&arrival.base, arrival.repo.as_deref())?;
-    if !folder.is_dir() {
+    let wants_folder = code.is_none() && (arrival.repo.is_none() || !folder.is_dir());
+    let (folder, repo) = match wants_folder {
+        true => (arrival.own_folders, None),
+        false => (folder, arrival.repo),
+    };
+    if !wants_folder && !folder.is_dir() {
         bail!(
             "There is no folder {} on the other machine.",
             folder.display()
@@ -195,7 +203,7 @@ pub fn land(store: &ThreadStore, luggage: Luggage, arrival: Arrival) -> Result<L
         Some(code) => {
             let named = store.list()?.into_iter().filter_map(|chat| chat.worktree);
             let named: Vec<PathBuf> = named.map(|worktree| worktree.path).collect();
-            let unpacked = carry::unpack(code, &folder, &meta.title, &named)
+            let unpacked = parcel::unpack(code, &folder, &meta.title, &named)
                 .with_context(|| format!("Its files could not be put into {}", folder.display()))?;
             Some(unpacked)
         }
@@ -203,7 +211,10 @@ pub fn land(store: &ThreadStore, luggage: Luggage, arrival: Arrival) -> Result<L
     let (worktree, working_dir, problems) = match &unpacked {
         None => (None, folder, vec![FILES_STAYED.to_owned()]),
         Some(unpacked) => (
-            Some(unpacked.created.worktree.clone()),
+            Some(match &meta.worktree {
+                Some(own) => unpacked.worktree_begun_with(own),
+                None => unpacked.created.worktree.clone(),
+            }),
             unpacked.created.working_dir.clone(),
             unpacked.created.problems.clone(),
         ),
@@ -215,10 +226,14 @@ pub fn land(store: &ThreadStore, luggage: Luggage, arrival: Arrival) -> Result<L
     let meta = ThreadMeta {
         version: META_VERSION,
         id: arrival.chat.clone(),
-        repo: arrival.repo,
+        repo,
         working_dir,
         worktree,
         wants_worktree: false,
+        wants_folder,
+        own_folder: false,
+        carried: None,
+        beside: None,
         session: None,
         rewound: false,
         handoff: Some(Handoff {

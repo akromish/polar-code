@@ -32,8 +32,21 @@ pub struct ChatRef {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Origin {
-    Chat { chat: ChatRef },
-    Reports { chats: Vec<ChatRef> },
+    Chat {
+        chat: ChatRef,
+    },
+    Reports {
+        chats: Vec<ChatRef>,
+    },
+    PullRequest {
+        number: u64,
+        about: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        is_news: bool,
+    },
+    NewPullRequest {
+        about: String,
+    },
 }
 
 impl ChatRef {
@@ -74,6 +87,8 @@ pub(crate) fn sender(origin: Option<&Origin>) -> String {
         None => "user".to_owned(),
         Some(Origin::Chat { chat }) => format!("agent of the chat {chat}"),
         Some(Origin::Reports { .. }) => "reports of other chats".to_owned(),
+        Some(Origin::PullRequest { number, .. }) => format!("news of pull request #{number}"),
+        Some(Origin::NewPullRequest { .. }) => "request about a new pull request".to_owned(),
     }
 }
 

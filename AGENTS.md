@@ -33,6 +33,10 @@
   playing a word's recording. No GPUI.
 - `crates/releases`: asks each harness's release feed for its newest version. The
   only part of updating that uses the network itself. No GPUI.
+- `crates/forge`: reads pull requests from GitHub with the user's own `gh`. It knows
+  nothing about chats. No GPUI, and nothing that uses the network itself.
+- `crates/scores`: asks OpenRouter's public model list for how well each model does
+  as a coding agent. No GPUI.
 - `crates/app`: the GPUI window, and the only crate that depends on GPUI.
 
 Put logic in `core`, where it is tested without a window. In `app`,
@@ -70,12 +74,23 @@ scripts/one-at-a-time.sh cargo clippy --workspace --all-targets   # no warnings
 scripts/one-at-a-time.sh cargo test --workspace
 ```
 
-Several chats work in worktrees of this repository at once, and one test run
+Nothing else runs the tests, so run both of these over the whole workspace once,
+when the work is done. Until then check only what you changed:
+`scripts/one-at-a-time.sh cargo test -p <crate> <name>`, and `clippy` with
+`-p <crate>`. If only documents or scripts changed, neither is needed.
+
+Several chats work in worktrees of this repository at once, and compiling
 can keep every core busy. Start every `cargo build`, `check`, `clippy` and
 `test` through `scripts/one-at-a-time.sh`, also the ones named elsewhere in this
-file. It waits until no other worktree is running one, then runs the command.
+file. It waits for a turn, then runs the command. There is one turn for every 8
+cores and 7 GB of memory, and at least one; `POLAR_CODE_TURNS` sets another number.
+`cargo test` gives its turn back once the tests are compiled, so tests of several
+worktrees run at the same time: a test must not use a fixed port or a fixed path
+outside its worktree. That only works if `cargo test` is the command itself, so do not
+wrap it in `bash -c` or `timeout`.
 Run one after the other, not side by side. The wait can take minutes, so give
-the command a long time limit or run it in the background; do not go around the
+the command a long time limit or run it in the background, and never put `timeout`
+in front of the script, because it would count the wait. Do not go around the
 script because it waits. Do not start the app or a server through it: that
 would hold everyone else up until it quits.
 
@@ -163,6 +178,13 @@ turns and validates what it emits.
   dropped without a word, which is why images go inline; the CLI shrinks
   those itself. It does not read a mention whose name holds `#` or `"`, or
   a very long file; the path is still in the text for the model to open.
+- An image pasted, dropped or picked with the paperclip once a text has begun leaves
+  `[Image N]` at the cursor. Pasting replaces what is selected; the other two put the
+  mark after it. N is its place among the message's images. `core`'s `image_marks` finds the
+  marks, and renumbers or removes them when an image is taken away; words that look
+  like one but name no attached image are only words. Every adapter names each image
+  by the same number, and `MARKS_EXPLAINED` tells the model what the marks mean, only
+  in a message that has one.
 - The text also names the original of an attached image, so the agent can
   work on the real file. An original in the temporary folder is left out:
   a dragged screenshot thumbnail is gone moments later.
@@ -194,7 +216,9 @@ turns and validates what it emits.
   levels it supports in this app's own terms (`Effort`), which level it
   uses by default, whether it is the default model, and its on/off
   switches (`Toggle`). Ask the harness for all of it; do not hard-code a
-  list or a default. `models` may start a process, so the app calls it off
+  list or a default. A model with levels and no default level starts on a level
+  of its own that has no name here: `ModelPick::effort_stops` then has a first
+  stop that leaves the level to the model, which the slider calls "Auto". `models` may start a process, so the app calls it off
   the main thread and the home screen works before it answers.
 - The UI never shows the word "default" as a choice. It shows the model and
   level that will be used and badges the harness's defaults. The chat is
@@ -210,11 +234,25 @@ turns and validates what it emits.
   the model it points at. `record.py --models` records the exchange and the
   fake CLI replays recorded answers in order. Ultracode and fast mode are
   switched on with `--settings`.
+- `Harness::full_access_still_asks` is one sentence about what a harness asks for
+  even in full access, or nothing if it asks for nothing. The permission menu shows it,
+  and a chat in full access says it above its first message (`ThreadView::still_asked`);
+  the app knows no such cases itself. Claude Code's sentence was checked against the CLI:
+  ask rules in its settings, plan mode and its `rm` check on the chat's folder, the home
+  folder and top-level folders all still reach the app in `bypassPermissions`. No flag
+  takes them away without the app answering for the user or dropping the user's deny
+  rules too, so do not look for one again. Claude Code can also
+  refuse the mode, when its settings forbid it: it answers `set_permission_mode` with
+  an error or starts in another mode. The adapter then reports the mode the session is
+  really in, and the runtime says that the harness did not take the one that was asked
+  for. `record.py --refuse-full-access` records it.
 - Chats are named by a model. `core`'s `title` module decides everything:
-  which harness (the default harness, or the chat's own when the default
-  is "Last used"), which model (`settings.title_model`, else the harness's
-  `Harness::title_model`), the prompt, and how a reply is cut down to a
-  title. A harness only runs the prompt, through `Harness::complete`.
+  which harness (the one `settings.title_model` names, else the default harness,
+  or the chat's own when the default is "Last used"), which model
+  (`settings.title_model`, else the harness's `Harness::title_model`), the prompt,
+  and how a reply is cut down to a title. Settings offers every harness that has a
+  `title_model`. A `title_model` that is only a model's name, as older versions
+  wrote it, still means that model on the default harness. A harness only runs the prompt, through `Harness::complete`.
   The first line of the first message is the title until the reply comes;
   a title is only replaced if it is still that first line, and naming does
   not move the chat in the sidebar. A failed naming is silent.
@@ -259,14 +297,45 @@ turns and validates what it emits.
   - The level goes along if the new model has it. Switches never do.
   - A message sent to an earlier harness can be edited too. The chat then stays
     on the harness it is on now, which gets what is left as history.
-- A chat works in the base folder (`working_dir` in the settings) or in one of
-  its visible subfolders, its `repo`. A new chat starts on the choice of the
-  chat created last. `None` is a full choice and is remembered like any other:
-  never require a repo or warn about its absence. A remembered repo whose
-  folder is gone is dropped when the home screen opens. Only the base folder is
-  created when it is missing; starting in a repo that is gone is an error,
-  because an empty folder in its place would look like lost work. A chat cannot
-  change its repo.
+- A chat works in a folder that was picked for it, or in a folder of its own.
+  Any folder can be picked. `repo` in `meta.json` is only its name, for the
+  chat's header; `working_dir` says where it is. The picker offers the base
+  folder (`working_dir` in the settings), its visible subfolders, the folders
+  that earlier chats were started in, and macOS's own dialog, which can also
+  make a new folder. `Draft::folders` puts them in order. Without a base folder
+  only the last two are offered. A new chat starts on the choice of the chat
+  created last. `None` is a full choice and is remembered like any other: never
+  require a repo or warn about its absence. A remembered folder that is gone is
+  dropped when the home screen opens. Starting in a picked folder that is gone
+  is an error, because an empty folder in its place would look like lost work.
+  A chat cannot change its folder.
+- A chat with no repo works in a folder of its own, which `core`'s `own_folder`
+  module makes and gives up. `core/tests/runtime.rs` tests it.
+  - It lives in `chat_folders` from the settings, or in `polar-code` in the
+    home folder: visible, because what an agent writes there is the user's, and
+    without spaces in the path. Nothing is made before a chat needs it.
+  - The chat makes it with its first message, not the home screen, so it is
+    also made on another machine, in `polar-code` in the home folder there.
+    `wants_folder` in `meta.json` says it is still to be made, inside
+    `working_dir`. It is named after the chat's title, as a worktree is. A
+    message that cannot be sent leaves no folder behind.
+  - Never give it a path that a chat names as its `working_dir`, also when
+    that folder is gone, or the old chat would come back into the new one's
+    files.
+  - `own_folder` says that `working_dir` was made for this chat, and only that
+    chat gives it up. A subagent works in its parent's and a side chat in the folder
+    of the chat it stands beside; neither has an `own_folder`.
+  - Deleting the chat removes the folder only if it holds nothing
+    (`ThreadStore::delete`). Finder's `.DS_Store` counts as nothing. Never
+    remove one that holds something: it is the user's work.
+  - A chat's own folder and a worktree are never offered as a place to start
+    (`started_in` in `draft.rs`). A chat in a worktree counts for the folder
+    its worktree was made from.
+  - A chat from before all this with no `repo` worked in the base folder of its
+    time. It counts for the base folder if that is still the base, so the next
+    chat starts there too. `workspace` in the data folder, which chats shared
+    when no base folder was set, is not offered: those chats stay there, and
+    new ones get a folder of their own.
 - A chat can start in a git worktree of its own, which `core`'s `worktree`
   module makes and removes. The harness is only started in that folder and is
   told nothing. The home screen offers it when `Source::of` finds a git
@@ -298,9 +367,13 @@ turns and validates what it emits.
     the original's, commits on no branch, work in a submodule or a lock, and
     also if any of that cannot be checked. Never add `--force` to get past it.
   - Its branch goes only if its commits are on another branch, a remote branch
-    of another name or a tag. A squash-merged branch looks unmerged and stays.
+    of another name or a tag. A squash-merged branch looks unmerged, so `Worktree::merged`
+    keeps the commit GitHub merged, and the branch goes if all its commits are in that one.
+    While the worktree is only put away, its tip stays under `refs/polar-code/merged/<branch>`,
+    so that the next message can bring it back. Deleting the chat drops that ref.
   - The folder is renamed aside before it is deleted, so it goes whole or not
-    at all. `finish_removals` deletes what a quit left half done. Never run
+    at all. `finish_removals` deletes what a quit left half done, beside the
+    base folder and beside every repository a chat has a worktree from. Never run
     `git worktree prune`: it forgets worktrees on a disk that is not mounted.
   - A completed chat gives its worktree up after a day (`worktree::due`), if
     `Fate` says that nothing would be lost. `workspace/worktrees.rs` looks at start
@@ -339,6 +412,28 @@ turns and validates what it emits.
   frame of that menu and of the repo menu are `search_menu.rs`. The model menu's
   height comes from all the harnesses it offers (`Offer::menu_height`), never from
   the one that is looked at, or it would jump.
+- The model menu shows a coding score beside a model. `core`'s `scores` module reads
+  the list and says which score is a model's, `crates/scores` asks for the list,
+  and the app's `KnownScores` decides when: at the start and then once a day, or an
+  hour after a failure. Nothing is saved.
+  - The score is Artificial Analysis's Coding Agent Index, 0 to 100, which OpenRouter's
+    `/api/v1/models` carries and which needs no key. It is the model's best over the
+    agents and reasoning levels they tried, so it does not follow the slider, and the
+    hint says so.
+  - A model is matched by its whole id or whole name, never by a part of it. Claude Code
+    calls a model `opus` and names it "Opus 5.6", so the name counts too. A model without
+    a match shows no score: never show a guess or the score of a version near it.
+  - Artificial Analysis has to be named wherever a score is shown, which is what the line
+    under the list is for. Do not put scores into this repository or a build: their
+    terms restrict redistribution. The tests use made-up lists.
+  - Time to first token and speed are left out. OpenRouter gives them only to a caller
+    with a key, and they would be those of its own routes and not of the user's plan.
+  - With `model_scores` off nothing is asked and nothing is shown.
+  - `CodingScores::best_first` sorts a harness's models. Models with the same score or
+    none keep the harness's order. `KnownScores` holds the `ModelOrder` for all model
+    menus, and the workspace saves it as `model_order`. Only what the menu lists is
+    sorted (`Offer::listed`); `ModelPick` always gets the harness's own list.
+  - `cargo test -p polar-scores -- --ignored live` asks the real list. It uses no quota.
 - A harness that can say how much of its plan is used declares `usage` and
   answers `Harness::usage` with its limits (`UsageLimit`). The usage screen
   asks each time it opens, off the main thread. Pace is worked out in
@@ -371,11 +466,32 @@ turns and validates what it emits.
   Protocol. OpenCode is built in; others come from `acp_agents` in the
   settings. Prefer a harness's own protocol where it has one, because ACP
   has no permission modes (so none are declared, and no menu is shown), no
-  way to run a prompt outside a chat (so no titles), and reports reasoning
-  levels only for the model in use.
-- An ACP agent lists its models only in answer to a session, and OpenCode
-  cannot delete one. `ask::models` therefore keeps a single session in a
-  folder of its own under the temporary folder and resumes it each time.
+  way to run a prompt outside a chat (so no titles, but for OpenCode), and
+  reports reasoning levels only for the model in use.
+- An ACP agent lists its models only in answer to a session. `ask::models`
+  therefore keeps a single session in a folder of its own under the temporary
+  folder and resumes it each time. For the levels it sets each model in turn in
+  that session and reads what the agent then offers, about 10 ms a model with
+  OpenCode, and puts the session back on the model it was on, because that one
+  is what the list marks as the default. A model it could not ask in
+  `LEVELS_WITHIN` has no levels.
+- OpenCode starts every model on the level `default`, which is none of this app's
+  levels, so its models have no default level. A level that is no longer wanted
+  is set back to `default`.
+- OpenCode names chats with `opencode run --agent title`: its own hidden agent
+  with a short prompt, so a title costs one small request. The app's
+  instructions go in the message, before the text. Its title model is
+  the default model of the last listing, so it has none before the models are
+  listed. `opencode::without_tools` denies that agent every tool through
+  `OPENCODE_CONFIG_CONTENT`, which OpenCode merges over the user's own config:
+  with a `permission` setting of the user's the agent would otherwise get tools.
+  `--title` keeps OpenCode from asking a second model for a title of its own,
+  `--standalone` from leaving its background service running, and the session is
+  deleted afterwards. A message that starts with `-` would be read as a flag, so
+  the instructions come first. `record.py` records `complete` with the same
+  arguments; change both together.
+- `json-rpc`'s fake agent answers a method that was recorded several times in
+  the order it was recorded, then with the last answer.
 - OpenCode's own diff of an edit is cropped and starts at line 1. The
   adapter keeps whichever diff of the edit compared the most lines.
   OpenCode also asks for `fs/write_text_file` after an allowed edit though
@@ -388,7 +504,9 @@ turns and validates what it emits.
   steered into the turn (`Session::steer`) or queued for after it. Both wait
   in the chat's queue (`ThreadMeta::queue`, `Queued`). A steered one leaves it
   at `SteerTaken` and joins the transcript there, marked `steered`. One the
-  turn never took goes out as a turn of its own, like a queued one. The
+  turn never took goes out as a turn of its own, like a queued one. The setting
+  says which of the two is meant, and Command-Return or the button beside Send does
+  the other for one message. The
   runtime decides all of this; `thread.rs` calls `send_next` after each event.
 - The queue sends one message per turn. Stop, a failed turn and a restart
   pause it, so nothing goes out that the user may have thought better of;
@@ -399,7 +517,15 @@ turns and validates what it emits.
 - Claude Code takes a steer as a `user` line with a `uuid` and `priority:
   "next"`, and reports it in `command_lifecycle` lines: `queued` at once,
   `started` when read. During a tool it is read after the tool, in the same
-  turn. During the last reply it is read after the `result`, in a second turn
+  turn. A long command would hold it up for as long as it runs, so the adapter
+  asks the CLI to go on without it, as T3 Code does: `background_tasks` with the
+  call's id, which is what Ctrl+B does. The CLI answers `backgrounded: false`
+  until the command has run for about three seconds, so `process.rs` asks once a
+  second while a steer is unread (`Translator::move_aside`), at most 15 times a
+  call. The call then ends with "manually backgrounded by user" and the command
+  is background work like any other. Only the chat's own `Bash` calls are asked
+  about: a subagent already starts in the background, and no other tool can
+  move. Nothing is interrupted. `record.py --move-aside` records this. During the last reply it is read after the `result`, in a second turn
   of the CLI's own, so the adapter holds the first `result` back and the app
   sees one turn. An unread steer would run by itself after an interrupt, so
   the adapter sends `cancel_async_message` first. A CLI that sends no
@@ -573,7 +699,7 @@ turns and validates what it emits.
   before anything else lets the work run.
 - A question before something that cannot be undone is a `Question` in
   `workspace.rs`, drawn by `render_question`. Add a kind there rather than
-  another dialog.
+  another dialog. Renaming a chat is one too, with a field instead of a warning.
 - Both screens write in a `MessageInput` (`message_input.rs`): the text
   field, what is attached, and why something could not be. It turns drops,
   pasted files and pasted images into uploads. Pasted text wins over a
@@ -603,6 +729,10 @@ turns and validates what it emits.
   how much room there is. An image in a reply therefore takes its greatest width
   from `ui::set_reply_width`, which a `ThreadView` sets before each row it draws,
   because two chats of different widths can be on screen.
+- The menu of a chat's row in the sidebar also opens from the "More" button beside
+  the open chat's title. The view only says where its button is
+  (`ThreadViewEvent::MenuRequested`); the workspace owns the menu and what it does
+  (`open_title_menu`), so the two can never offer different things.
 - Menus are this app's own (`ui/menu.rs`), not the library's. `ui::popup`
   must be a child of a `.relative()` element wrapping the control it opens
   from, added only while open. It catches every press outside the menu, so
@@ -670,6 +800,16 @@ turns and validates what it emits.
 - The list in `thread_view.rs` has one entry per transcript item, so an
   index means the same thing everywhere. A hidden item draws as nothing.
   After changing what is hidden, remeasure the entries that changed.
+- GPUI's list does not know how tall a row is before it has drawn it, and counts it
+  as nothing, so a scrollbar on it would jump and could not reach the top.
+  `ui::TallList` holds the list and an expected height for each row, which
+  `ThreadView::expected_height` works out from the layout and the length of the text.
+  The height a row was seen with replaces it until what is expected changes. A new kind
+  of row needs a rough height there, and a hidden one 0. Do not use GPUI's
+  `measure_all` instead: it draws the whole chat again whenever the width changes.
+- What the message arrows and "Jump to the end" offer depends on where the list
+  stands, which it only settles while it is laid out, after the view was drawn.
+  `watch_standing` compares the two and draws once more if they differ.
 - A thread writes its own switches of harness and times its own turns: the runtime appends a `TurnTime` item when
   a turn ends. A harness never emits one.
 - When a turn ended is the time in its `TurnTime`'s id, a UUID v7
@@ -756,6 +896,29 @@ choices on the home screen, which a draft keeps as its `Choices`.
   here.
 - What is written in a chat's own composer is not a draft and is not saved.
 
+## Back and forward
+
+The rules come from how Orca does it, and the shortcuts from T3 Code. `core`'s `visits`
+module keeps the list, and `workspace/visits.rs` carries a step out.
+`snapshot/visits.rs` tests them in the window.
+
+- There are no buttons for it: Cmd+[ and Cmd+], "Go Back" and "Go Forward" in the View
+  menu, and a mouse's side buttons.
+- A `Visit` is what was on the page: a chat, a draft or a blank page. The panel, a
+  dialog and the Quran are none. The list is not saved.
+- Whatever puts something else on the page calls `note_page_left` first and adds a visit
+  after, as `select`, `new_chat` and `open_draft` do. `go` uses `show_chat` and
+  `show_home` below them, which add nothing, so that a step keeps what is ahead.
+- A blank page that was written on is left as a draft, so `note_page_left` makes its
+  visit that draft's. A chat takes the place of the page it was sent from
+  (`note_page_became`).
+- What is gone is not taken out of the list but passed over (`is_there`), because a chat
+  on another machine can come back. A step never leads to what is already shown.
+- GPUI's text field binds Cmd+[ and Cmd+] to indenting, but passes them on where it
+  cannot indent, as in the composer. In the panel's browser they stay the browser's.
+- macOS reports some swipes, and the side buttons of some mice, as a press of
+  `MouseButton::Navigate` without a release, so the step is taken on the press.
+
 ## The terminal
 
 - `crates/terminal` owns the shell and its screen and is tested without a
@@ -774,8 +937,18 @@ choices on the home screen, which a draft keeps as its `Choices`.
   Tab and Shift-Tab to move the focus, so `bind_keys` gives both back to the
   terminal with `NoAction`.
 - What happens in a terminal reaches a chat only when the user chooses
-  "Add to chat". Never send terminal text to a harness on your own: it can
+  "Add to chat", or in a terminal that the user started with "Run in terminal" on a
+  command from that chat's reply. The agent can read that one with `terminal_read`,
+  and only when it asks. Never send terminal text to a harness on your own: it can
   hold secrets, and it costs tokens.
+- `core`'s `runnable` decides which code blocks get the button: shell languages, and
+  console sessions of which only the lines behind a prompt are run. It refuses text
+  with control, invisible or direction-changing characters, because what is run must be
+  what is read. Nothing but the user's press runs a command. An agent has no tool that does.
+- `Panel::run_command` never types into a terminal the user opened. `Tab::runs_for`
+  marks the ones it opened and for which chat, `read_for` reads only those, and a
+  free one is used again. The command waits until the shell takes pasted text
+  (`awaits_a_command`), or `READY_WITHIN` for a shell that never says so.
 - A test may start `/bin/sh -c` with a fixed script (`snapshot::test_shell`
   does), never the user's login shell, whose startup files change what it
   prints.
@@ -834,9 +1007,76 @@ choices on the home screen, which a draft keeps as its `Choices`.
   blocks. `ui::Document` puts the place back with `KeepPlace`, an empty element
   that must come right after the text in the tree: it runs once the text is laid
   out and before anything is painted.
+- `ui::Document` finds its headings off the main thread with the library's own parser
+  and the same extensions as the preview, so a heading's block has the same number in
+  the preview's list.
 - `EditorState` reveals a selected line at the nearest edge and ignores
   `cursor_surrounding_lines` while doing so. `ui::SourceView` therefore selects
   the line in one frame and moves it up in the next.
+- `FilesView` is the "Files" tab: the chat's folder through `Disk::list`, one folder
+  at a time as it is opened. It lists ignored files too, and leaves out `.git`.
+
+## What the panel shows
+
+- `Kind` in `panel.rs` names everything the panel can open, in the order both the
+  empty panel and the menu of the `+` show it. A new part goes there. Its shortcut from
+  anywhere is an action in `main.rs`, which `BrowserView::new` also has to reserve.
+- `Changes` and `Files` look again every two seconds, but only while they are drawn
+  (`is_drawn`), and less often where looking takes long. Neither has a file watcher.
+- `OpenThread::panel_full` says that the panel stands in place of the chat. The chat's
+  view is then not drawn, so `is_on_screen` is false for it, a reply marks it
+  unseen, and its dictation is ended. It is not saved, and ends when another chat is
+  selected.
+
+## Changes in the panel
+
+`core`'s `changes` module asks git and holds the rules and the limits, tested on real
+repositories. `changes/base.rs` finds what a branch is compared with. `changes_view.rs`
+draws them; `snapshot/panel.rs` and `snapshot/changes.rs` test it.
+
+- "Branch" is everything since the branch left its base, with what is not committed, so that
+  the numbers are those of the files as they are now. "Not committed" is what differs from
+  the last commit.
+- The base is `git merge-base HEAD` with all that the base is known as: the local branch, its
+  upstream, the one on `origin` and the commit the worktree began at (`Worktree::base`). git
+  then answers with the newest point they share, so a merge from main does not show up as
+  the chat's work, whichever of them it came from.
+- `Worktree::from` names the branch a worktree started from. Older ones have none, nor has
+  one that was made from a commit of another machine, and both use the default branch. So does
+  a chat without a worktree; on the default branch itself it is compared with `origin`'s.
+  Without any of these there is only "Not committed", and no control to choose with.
+- It never writes to the repository, its index included. New files are in it though git does
+  not track them, so one that was moved without `git mv` is a deleted and a new file. Ignored
+  ones are not in it.
+- What the user's or a repository's settings could change about a diff is spelled out in the
+  call to git. `--no-ext-diff` and `--no-textconv` also keep a diff from starting a program.
+- `Wanted` is the whole question and `Look` the whole answer, here and in `Ask::Changes`.
+  `Changes::mark` is what the last look saw, so an answer about another machine is `Same`
+  instead of the whole diff again.
+- Files are text from anywhere: draw them as plain text. `lines_of` leaves out control
+  characters and cuts a line after 1,000 characters.
+- Lines are chosen by their place in `lines_of` and stay chosen until their file's diff
+  changes. `ChangedFile::quoted` words them for the chat.
+
+## Side chats
+
+- A side chat is an ordinary chat whose `meta.json` has `beside`: the chat it stands
+  beside, and whether it has read what was said there. It is not a subagent. It
+  has no `parent`, owes no report, counts in no family and has its own row.
+- It is told what was said with the same excerpt as a switch of harness
+  (`handoff.rs`, `Told::Beside`), with its first message. It is told once: `was_read` is
+  set when a turn shows that the history was read, and what is said in the other chat
+  after that does not reach it. Rewinding it to its start tells it again. The excerpt
+  says that it is background.
+- It works in the same folder, also if that is a worktree. It has no `worktree` of its
+  own, like a subagent that shares its parent's.
+- Until its first message it is only open, not saved and not listed.
+  `Workspace::list_once_started` adds it then, and names it. On another machine it is
+  a `Thread` with `not_started`, and its first message is an `Ask::Start`.
+  Such a thread may only report a change when something changed: the workspace answers
+  every change by marking what is on screen as seen, so a false one never ends.
+- `delegation::is_under` counts it as under its chat, so a panel can show it, and a
+  chat is still never drawn twice.
 
 ## Background work in the panel
 
@@ -1048,7 +1288,7 @@ host program, and `snapshot/machines.rs` drives the app against a host.
   back to the composer. `deliver` first copies its files to the machine.
 - A mention, a subagent and a chat tool reach only chats of the same machine.
 - A chat moves to another machine through the app; machines never talk to each other.
-  `core`'s `moving` packs and lands it, `worktree/carry.rs` carries the git part,
+  `core`'s `moving` packs and lands it, `worktree/parcel.rs` carries the git part,
   `remote`'s `Journey` takes the steps and `workspace/moving.rs` asks and tidies up.
   `core/tests/moving.rs` and `connection.rs` test it. T3 Code and Codex do it alike.
   - The order must stay: `HistoryOf`, `RepoWith`, `CommitsIn`, `Pack`, `KeepImage`, `Land`, and only then
@@ -1059,6 +1299,9 @@ host program, and `snapshot/machines.rs` drives the app against a host.
     here, then in the other folders. A name alone is never enough for a git repository.
   - A machine without the chat's harness takes it all the same. The chat's own model menu
     then offers what is there, and the switch goes by the usual rules.
+  - This is apart from `carry`, which sends a repo along when a chat starts. That one makes
+    the repo there if it is missing; a move does not, and says that it has to be cloned.
+  - A chat whose files stay, because it has no repo or no git, lands with `wants_folder`.
   - `may_leave` says what may move: nothing running, waiting or asking, and no
     subagent at work. Never wait for a turn and move by itself later.
   - The git part is a bundle of what the other side lacks, with the uncommitted files
@@ -1071,9 +1314,243 @@ host program, and `snapshot/machines.rs` drives the app against a host.
     like after a switch of harness, and earlier messages lose their `sent_from`.
 - The host's data is in `host` in the data folder there, apart from what an app on
   that machine would keep.
-- `scripts/install-host.sh` builds the host for Linux as a static program with
+- `scripts/build-hosts.sh` builds the host for Linux as a static program with
   Rust's own linker, so a Mac needs no other toolchain. Keep C code out of the
   crates the host uses, or that ends.
+
+### Any machine
+
+The rules come from how T3 Code does it ("Auto balance"), without its mistake of
+keeping a pick that was made when the draft was opened. `core`'s `load` module
+measures a machine and ranks them, `Draft::start_as` says whether the same chat can
+start elsewhere, `home_view.rs` asks the machines and `workspace/machines.rs` picks.
+`snapshot/machines.rs` tests it against a host with a load the test sets.
+
+- "Any machine" is a choice of the home screen, not a machine. The pick is made
+  when the message is sent, from numbers asked for at that moment (`Ask::Load`, and
+  `Load::read` for this Mac). Never pick from numbers kept from before.
+- `Load` is the cores, how many of them were in use during one second, and the
+  memory that is free. Linux reads `/proc`. A Mac runs `iostat`, whose first line is
+  the average since it started and is skipped, and `sysctl`, whose
+  `kern.memorystatus_level` is the share of memory macOS calls free. No crate and no C
+  code, so the host still builds for Linux from a Mac.
+- Never use the load average for this. On a Mac it counts threads that only wait
+  a moment for their turn: it can say 6 while seven of eight cores are idle.
+- `Load::read` takes that second, so call it off the main thread. A row of the machine
+  menu keeps its place with "Measuring how busy it is…" until the first answer.
+- `Load::room` is how many more chats fit: the cores that are not busy, or the free
+  memory at 2 GB a chat, whichever is less. A chat that works counts as one busy
+  core even while it waits for its model, because it uses hardly any CPU then and will
+  again later. Without that, chats sent one after the other all land on the
+  same machine. The workspace counts them (`chats_working_on`), since only it knows
+  every machine's chats.
+- A busy machine is still picked if it is the least busy. Nothing is refused for
+  load: the user asked for a machine, not for a free one.
+- A machine can take the chat only if it is connected and has the harness, the
+  model, the permission mode and, by its name, the repo; with "New worktree" the
+  repo must also be one git can make a worktree of. Never fall back to another model
+  or mode there (`Lacks`). Its row in the menu says what is missing.
+- A repo has a name another machine can know only if it lies in the base folder
+  (`Draft::repo_in`). The base folder itself and a folder elsewhere are on one machine
+  only (`Lacks::Repo`), and with "Any machine" the repo menu does not offer them. A
+  chat with no repo can start anywhere and gets a folder of its own on the machine
+  that is picked.
+- A path never goes from one machine's choices to another's. What moves along is the
+  repo's name (`Site::carried`), which the other machine looks up in its own base.
+- The home screen still shows one machine's choices (`site`). With "Any machine"
+  that machine is always connected (`keep_to_a_connected_machine`) and has the repo
+  that is chosen: the repo menu lists every connected machine's repos, and picking
+  one that the shown machine lacks moves to a machine that has it, with the choices
+  made so far (`move_with_choices`).
+- The chat that starts elsewhere is the same chat (`start_as` keeps its id) in that
+  machine's folder. Only the machine that is picked is asked to start anything.
+- A machine that has not answered after `ROOM_IS_KNOWN_WITHIN` is passed over. One
+  that answers but cannot say how busy it is comes after all that can.
+- A message that mentions a chat stays on the machine that is shown, because a
+  mention reaches only chats of the same machine.
+- "Any machine" never copies a repo: the choice is only among machines that have one of
+  that name, and what is checked out there is the user's business. `copy_nothing` drops
+  a copy that was offered for one machine and shows this Mac, where the repo is.
+- An agent's `chat_start` does not pick a machine. A subagent runs where its parent
+  runs.
+
+## Setting up a machine
+
+The rules come from how T3 Code, Claude Code, Codex and Orca do it. `remote`'s
+`setup.rs` looks at a machine and installs on it, `ssh_config.rs` finds machines to
+offer, and `add_machine_view.rs` draws the steps. `SetUp` is the trait the app knows,
+so its tests reach no machine. `cargo test -p polar-remote --test over_ssh -- --ignored`
+runs it all against an SSH server of its own, in a home of its own. It needs
+`/usr/sbin/sshd` and touches neither `~/.ssh` nor a host that runs here.
+
+- A new key is only fetched, into a file of its own, and shown. It joins the user's
+  known hosts, exactly as shown, once they accept it. A key that changed is never
+  offered for acceptance.
+- The program goes to a file beside the old one, has to be whole and say that it is of
+  this app's build, and only then takes the old one's name. The running host is not
+  stopped: `attach` replaces it when it is idle.
+- `host_build` in a machine's settings is the build that this Mac and the host last had
+  in common. Without asking, the app replaces only a host that still has it. Otherwise
+  two Macs on different versions would replace each other's host over and over. It
+  tries once each time the app runs.
+- `Programs` looks for the hosts the app carries in `Resources/hosts/<triple>`, and in
+  `target/hosts` for `cargo run`. `scripts/build-hosts.sh` builds them.
+
+## Repos that go to another machine
+
+`core`'s `carry` module does the git work, `remote`'s `take_along.rs` the order of it,
+`home_view/bringing.rs` what the home screen offers and `workspace/bringing.rs` the
+question and the copying. `carry/tests.rs` tests it on real git.
+
+- Two copies are the same repo if their `origin` is, written either way, and else if
+  they have the same name and the first commit of one is in the other.
+- Commits go with `git push` to a path on the machine, over the app's own ssh options.
+  No forge is involved. They arrive under `refs/polar-code/`, never on a branch.
+- A repo that is missing is put together in `.polar-code/incoming` and moved into place
+  whole. One that is there is never touched: `ThreadMeta::carried` says which commit
+  the chat's worktree starts at, and is cleared once it is made.
+- Uncommitted changes travel as a commit made with an index of its own, so nothing of
+  the user's changes, and are put back as uncommitted. Ignored files go only if
+  `.worktreeinclude` names them, only to a new copy, and only after they were shown.
+- `origin` is copied without a password in it.
+- What a machine sends is untrusted: a file that leaves the repository or enters `.git`
+  is refused.
+- A shallow clone's refs are pushed one at a time, or git refuses them.
+- `Choices::brings` keeps in a draft that its repo comes from this Mac.
+- Only a repo in this Mac's base folder is offered to go along. Work comes back by a
+  push from there (decision 70).
+- A chat whose repo is copied starts with no repo. `Arrived::settle` gives it the repo
+  that arrived, and it then no longer wants a folder of its own.
+
+## Pull requests
+
+`docs/pull-requests.md` is the plan; its first four steps are built. `core`'s `pulls`
+module holds the rules, `crates/forge` asks GitHub, `engine`'s `pulls.rs` decides when to
+look and carries a step out, and `pull_view.rs` draws the tab.
+`engine/tests/pulls.rs` and `snapshot/pulls.rs` test them.
+
+- Everything goes through `gh api`, on the machine the chat runs on. The app holds no
+  token and the host needs no TLS. `gh` is looked for again each time, so installing it
+  or signing in needs no restart.
+- A chat's own request is found by its branch only in a worktree of its own. In a shared
+  folder the branch proves nothing, so there only a `gh pr create` in the chat's own steps
+  counts. Either way the repository must be one of the checkout's remotes, or what a model
+  printed could link any request.
+- `PullRequest::verdict` alone decides the phrase, its color and the one step
+  offered. The first thing in the way wins. GitHub's answer is the only one on what can be
+  merged; the app works out no conflicts itself.
+- The phrase and its tone are saved in the chat's `PullLink`, so the header and the sidebar
+  ask nobody. The address is not saved: it is made from the repository and the number,
+  and so always leads to that host.
+- `look_at_what_is_due` runs every 5 seconds and starts at most two looks at once: ten
+  minutes after the last one, when a turn ends and once more ten seconds later, and when
+  the window comes to the front. The tab on screen looks every minute, every 30 seconds
+  while checks run. Under a tenth of GitHub's hourly limit only the tab still looks. With no app
+  connected the host looks only at requests that are followed.
+- A step reads the request again before it sends anything, and sends nothing if the
+  request has changed. It only writes to the chat, like a message of the user's, and is
+  marked with `Origin::PullRequest`.
+- `Verdict::next` is the one step offered: `Ask` sends the agent a message, `Push` pushes the
+  branch, the others are a `PullChange` on GitHub. `PullRequest::can_be_merged` looks past open comments, so "Merge"
+  can stand beside "Address comments". Which steps there are comes from what GitHub allows the
+  user (`Merging`), never from the host's name.
+- `change_request` alone changes something on GitHub, for the button, for an app on another
+  machine and for the agent. It reads the request, asks `PullReport::allows`, sends the
+  change and reads again. A change names the commit it is about, and GitHub is told that commit
+  too. If the answer is lost, the second reading decides whether it was done
+  (`PullChange::is_done_in`); it is never sent twice.
+- Looks are numbered (`Pulls::begin`), so one that began before a change cannot put the old
+  state back.
+- A merge asks first (`Question::Merge`), with a `Proposal` that `core` words. With a merge
+  queue there is no method: `gh` too always turns on auto-merge there, and GitHub puts the
+  request in the queue.
+- A merged request completes its chat once the chat is at rest, read and without work that
+  is only here. That happens at most once, not if the user has written since, and is not
+  remembered over a restart. `merged_chats` on `keep` turns it off; the app tells each
+  machine with `Ask::AfterAMerge`.
+- `pull_request_read`, `pull_request_create`, `pull_request_merge` and `pull_request_follow` are `core`'s rules again, for the agent of the
+  chat only. They are always listed, because a chat has no request yet when its session
+  starts. The merge goes through the permission mode, and is refused if the checkout has work
+  that is not in the request, where the button only warns.
+- After "Update branch" the checkout here is behind GitHub. The app does not pull.
+- What GitHub says is untrusted, also in what goes to the agent: `request_for` puts it
+  in a tag it cannot close. The tab draws it with `Folders::Elsewhere(Vec::new())`, so
+  drawing a comment never looks at the disk. A thread's file opens only if its path stays
+  inside the chat's folder, and a check's page only if it is http.
+- The queries and mutations are in `crates/forge/src/*.graphql`. The fixtures were made up from
+  GitHub's published schema, because nobody was signed in where they were written. They
+  are not recordings. `crates/forge/tools/record.py` records real answers and replaces
+  what people wrote; use those as soon as there are any.
+- `POLAR_CODE_PULL_REQUEST=<address> cargo test -p polar-forge -- --ignored live` reads one
+  real request with the user's `gh`. It changes nothing.
+
+### Following one up
+
+`core`'s `pulls/following.rs` holds the rules, with no clock and no process; `engine`'s
+`pulls/following.rs` carries them out. `following/tests.rs` has a case for each reason to stay
+quiet, and `engine/tests/pulls/following.rs` runs them on a chat.
+
+- `Following` in a chat's `meta.json` says that its request is followed, what the agent was told
+  and why it is paused. `PullRequest::news` compares it with what was just read. Failed checks
+  and conflicts are told once for each commit, comments up to a time (`comments_until`).
+- News is never queued. It is only sent to a chat that is in no turn and has an empty queue. When
+  a turn ends the request is read again, so the agent hears of the commit it pushed and not of
+  the one before. Do not queue it: a queued one would be out of date when it is sent.
+- Checks are told once those that count have ended, or five minutes after the first failure. A
+  cancelled one wakes nobody. Nothing is told of checks or conflicts while the checkout has
+  commits that are not pushed, because they are about an older one.
+- Comments are told two minutes after the last one. GitHub's `publishedAt` is their time, since a
+  comment of a review was created long before the review was sent. One that is still pending has
+  none and is not heard.
+- Only people who can push are heard, and GitHub Apps (`Bot`). GitHub is asked for each person's
+  permission (`Forge::can_push`), because the label beside a name does not say it. A no holds
+  for an hour. If it cannot be asked, the comments wait. GitHub answers only somebody who can push,
+  so for a request to a repository of others only Apps are heard. What the rest wrote is left out
+  of the message, also in a thread that is told.
+- `Following::is_worn_out` counts the news since the user's last message in the transcript, so an
+  agent cannot reset it by turning following off and on.
+- A turn that fails or is stopped pauses it in the runtime, and a restart in the first
+  `look_at_what_is_due`. A message of the user's, or "Go on", lets it continue. "Go on" tells again
+  what is still wrong, but not after a restart.
+- It is no activity of the user's: a snoozed chat stays snoozed. Completing the chat ends it, and
+  so does a request that is merged or closed.
+- Its messages are `Origin::PullRequest` with `is_news`. They never ask for a merge.
+
+### Opening one
+
+`core`'s `pulls/publish.rs` does the git work and `pulls/opening.rs` holds the rules and the
+words. `engine`'s `pulls/opening.rs` carries it out, `pull_form.rs` draws the form in the Changes
+tab, and `pull_attempt.rs` draws what the form and "Push" share: the stage, Stop and what went
+wrong. `publish/tests.rs`, `engine/tests/pulls/opening.rs` and `snapshot/opening.rs` test them.
+
+- `Checkout::opening` says what there is to open, or `None` where there is nothing: no commit and
+  no changed file, or no repository on GitHub. `Opening::blocked` says why only the agent can do
+  it. In a shared folder that is so once a file is not committed, because it may be another chat's.
+- It commits exactly the files that were shown and chosen, with `git commit --only`, and leaves
+  the user's index as it was, also after a failure. Hooks run, and nothing goes around one.
+- It pushes only the branch that is checked out, under its own name, and never by force. "Push"
+  refuses if another branch than the request's is checked out.
+- The request goes to the remote that `gh repo set-default` names, else to `upstream`, else to
+  where the branch is pushed. The form names it if it is another repository than the branch's.
+- Everything is looked at again before the first step, and refused if it is no longer what the form
+  showed. `Forge::find` is asked before anything is committed, so a missing sign-in costs
+  nothing, and a request that is there already is shown and not opened twice. If the answer to
+  creating one is lost, `find` decides.
+- What was done stays done after a failure (`Failure::stage`). A chat has one attempt at a time
+  (`Known::job`), and a host with one is not idle.
+- There is no time limit on a commit or a push, because signing may wait for a touch and a hook
+  may run the tests. Stop ends it, with the programs it started.
+- Commits and pushes run in the environment of a login shell (`core`'s `login`), or a hook would
+  not find what it finds in a terminal. The app starts itself with `environment` in that shell and
+  reads what it prints, once, when it is first needed. The host has that environment already.
+- `Words` come from the model that names chats (`writer_for`), with the diff, the first message,
+  the last answer, earlier commits and the repository's template in a tag they cannot close.
+  Without a model it is the chat's title and the template. They only fill fields that are empty.
+- `ChangesView` asks what there is to open when the changes, the links or the chat's work change,
+  and every ten seconds. The form gets each answer too, so its files are those of now.
+- `pull_request_create` pushes what is committed and opens a request, and commits nothing: the
+  agent commits by itself. It may do so in a shared folder, but not from the default branch.
+- What the app sends the agent about this is marked with `Origin::NewPullRequest`.
 
 ## The agent's tools for the panel
 
@@ -1095,6 +1572,10 @@ host program, and `snapshot/machines.rs` drives the app against a host.
   the answer is back. `BrowserView::run_tool` does the work; the actions run
   as scripts in the isolated world (`polar_browser::Action`), and element
   references from a snapshot (`e12`) live there until the page changes.
+- `terminal_read` gives the end of the terminal that the chat's last "Run in terminal"
+  ran in, and says whether something still runs there. What it shows is untrusted like
+  a page. If there is none the answer is an error that says so. For a chat on another
+  machine the app answers it here, since the terminal is here.
 - `file_open` shows a file in a tab, at a line if one is given. A file that
   cannot be read is an error and opens nothing. It never takes the keyboard, and
   while the user is typing in the panel it opens the tab behind and says so
@@ -1187,13 +1668,35 @@ host program, and `snapshot/machines.rs` drives the app against a host.
   chat that has been deleted.
 - `machine_changed` in the log is a move: `from` and `to` name the machines as the app
   calls them, and a missing one is the Mac the app ran on.
+- `beside` in `meta.json` makes a chat a side chat: the `chat` it stands beside, which
+  may have been deleted, and `was_read`, whether what was said there was handed over.
 - A user message in the log has an `origin` if the user did not write it: another
-  chat, or the reports of several.
+  chat, the reports of several, a button about the chat's pull request or a
+  new one, or news of the request it follows.
+- `pull_requests` in `meta.json` names the requests of a chat: the repository as
+  `host/owner/name`, the number, the branch, and how each stood when it was last read. It is
+  left out when empty. Comments, checks and logs are never saved.
+- `following` in `meta.json` says that the chat follows its request: which one, since when, why
+  it is paused, and in `told` the commit, the failed checks and the time of the last comment the
+  agent was told about. It is left out when the switch is off.
 - `machines` in `settings.json` lists the other machines, each with a `name`, its
-  `ssh` name and a `folder`. The name is what the app calls it and is also the
-  folder of its images. `last_machine` is where the last new chat was started.
+  `ssh` name, a `folder` and its `host_build`. The name is what the app calls it and is
+  also the folder of its images. `last_machine` is where the last new chat was started,
+  and `any_machine` says that its machine was left to the app. A draft has `any_machine`
+  too, beside the `machine` whose choices it shows.
 - A draft is a folder in the data folder's `drafts`: `draft.json`, with a `version`,
   and its images in `images`, like a chat's. An attached file or folder is only a path.
+- `folder` in a `draft.json` is the folder picked for the draft. Older drafts have
+  `repo` instead, the name of a subfolder of the base folder, which is still read
+  and no longer written. A draft with neither gets a folder of its own, also an
+  older one, which meant the base folder.
+- `wants_folder` and `own_folder` in `meta.json` are about a chat's own folder, and
+  are left out when false. `repo` is the name of the folder that was picked. In
+  files from before any folder could be picked, it is a subfolder of the base.
+- `chat_folders` in `settings.json` is where the chats' own folders are made on this
+  Mac. Changing it moves nothing: a chat keeps the folder it has.
+- `carried` in `meta.json` is the commit from another machine that the chat's worktree is
+  still to be made from. It is left out once the worktree is there.
 - `queue` in `meta.json` holds the messages that wait to be sent, with their
   images already in the chat's `images` folder. Whether one was being steered
   is not saved: after a restart it is an ordinary waiting message.
@@ -1216,6 +1719,9 @@ host program, and `snapshot/machines.rs` drives the app against a host.
   turn the user stopped sets nothing). The runtime does not know what is on
   screen, so the workspace clears it with `mark_seen`: at once for the open
   chat, else when the chat is opened. Seeing is not activity either.
+  `Unseen::Marked` is the user's own mark. It can be put on the open chat, so what
+  marks a chat seen only because it is on screen goes through `see_news`, which
+  leaves it alone. Opening the chat or writing to it clears it.
 - `status_changed_at` in `meta.json` is when a chat last started working,
   stopped working, asked, was answered, or was completed, reopened, snoozed or
   woken. The sidebar's sections (`core`'s `Sections`) are ordered by it through
@@ -1228,6 +1734,8 @@ host program, and `snapshot/machines.rs` drives the app against a host.
   repository it came from, its branch and the commit it started at. The chat's
   `working_dir` is inside it, and `repo` still names the original. `left_at` in it
   is where it stood when it was put away, and is cleared when a session starts.
+  `merged` in it is the commit of its branch that GitHub merged. `from` is the branch it
+  started from, and is missing in files from before the Changes tab.
   It alone does not mean that the folder is gone: ask `Worktree::is_there`.
 - Deleting removes the chat's folder (`ThreadStore::delete`, which refuses
   an id that is not a single folder name). An open chat is deleted through

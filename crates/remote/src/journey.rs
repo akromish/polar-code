@@ -20,13 +20,13 @@ pub struct Journey {
     pub arrival: Arrival,
 }
 
-pub struct Arrived {
+pub struct Moved {
     pub landed: Landed,
     pub last_item: String,
 }
 
 impl Journey {
-    pub async fn travel(self) -> Result<Arrived> {
+    pub async fn travel(self) -> Result<Moved> {
         let chat = self.arrival.chat.clone();
         let to = self.to.clone();
         let arrived = self.carry().await;
@@ -36,7 +36,7 @@ impl Journey {
         arrived
     }
 
-    async fn carry(self) -> Result<Arrived> {
+    async fn carry(self) -> Result<Moved> {
         let Self {
             meta,
             from,
@@ -55,8 +55,13 @@ impl Journey {
             })?;
             arrival.repo = Some(found);
         }
-        let folder = moving::folder_for(&arrival.base, arrival.repo.as_deref())?;
-        let known = to.commits_in(folder).await?;
+        let known = match &arrival.repo {
+            Some(repo) => {
+                let folder = moving::folder_for(&arrival.base, Some(repo))?;
+                to.commits_in(folder).await?
+            }
+            None => None,
+        };
         let luggage = from.pack(meta, known).await?;
         for file in &luggage.images {
             let bytes = from.image(&left, file).await?;
@@ -64,7 +69,7 @@ impl Journey {
         }
         let last_item = luggage.last_item().to_owned();
         let landed = to.land(luggage, arrival).await?;
-        Ok(Arrived { landed, last_item })
+        Ok(Moved { landed, last_item })
     }
 }
 

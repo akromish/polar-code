@@ -6,9 +6,10 @@ use anyhow::Result;
 use polar_core::{
     Activity, Capabilities, FollowUp, Harness, HarnessId, HarnessRegistry, Item, ItemKind, Message,
     ModelChoice, Origin, Prompt, SessionHandle, SessionOptions, SessionRef, Snapshot, ThreadId,
-    ThreadMeta, ThreadStore,
+    ThreadMeta, ThreadStore, Unseen,
 };
 use polar_engine::{Action, AppTools, Engine, EngineOptions, Input, Notice, Taken};
+use polar_forge::FakeForge;
 use polar_harness_replay::ReplayHarness;
 use polar_mcp::{BridgeArgs, Call, Content, Request, ToolOutput, bridge_args};
 use serde_json::{Value, json};
@@ -89,6 +90,7 @@ fn rig(tools: impl FnOnce(&tempfile::TempDir) -> Option<AppTools>) -> Rig {
         store: ThreadStore::open(dir.path()).unwrap(),
         harnesses,
         tools: tools(&dir),
+        forge: Arc::new(FakeForge::default()),
         post: Arc::new(move |input| {
             sender.send(input).ok();
         }),
@@ -293,6 +295,15 @@ fn revisions_of_a_watched_chat_have_no_gaps() {
         rig.notices.as_slice(),
         [Notice::Listed { meta, .. }] if meta.title == "Mine"
     ));
+    let is_marked = |rig: &Rig| {
+        let meta = rig.engine.meta(&id).unwrap();
+        meta.unseen == Some(Unseen::Marked)
+    };
+    rig.engine.act(&id, Action::MarkSeen).unwrap();
+    rig.engine.act(&id, Action::MarkUnread).unwrap();
+    assert!(is_marked(&rig));
+    rig.engine.act(&id, Action::MarkSeen).unwrap();
+    assert!(!is_marked(&rig));
 }
 
 #[test]
@@ -356,6 +367,34 @@ fn what_only_the_app_can_show_is_passed_on() {
     assert_eq!(asked, chat);
     call.answer(ToolOutput::text("Opened."));
     assert_eq!(answer.text(), ("Opened.".into(), false));
+}
+
+#[test]
+fn a_chat_with_no_repo_gets_a_folder_of_its_own_and_takes_it_along() {
+    let mut rig = rig(|_| None);
+    let folders = rig.dir.path().join("polar-code");
+    let harness = HarnessId::new(ReplayHarness::ID);
+    let mut meta = ThreadMeta::new(
+        ThreadId::generate(),
+        "Plan the trip",
+        harness,
+        folders.clone(),
+    );
+    meta.wants_folder = true;
+    let id = meta.id.clone();
+    rig.engine
+        .start(meta, Message::from("Plan the trip"))
+        .unwrap();
+    rig.take(Box::new(|_| {}));
+
+    let own = folders.join("plan-the-trip");
+    let meta = rig.engine.meta(&id).unwrap();
+    assert_eq!(meta.working_dir, own);
+    assert!(meta.own_folder && own.is_dir());
+
+    rig.engine.delete(&id, false).unwrap();
+    assert!(!own.exists(), "it held nothing");
+    assert!(folders.is_dir());
 }
 
 #[test]

@@ -214,7 +214,7 @@ impl Workspace {
                 .flex_none()
                 .text_size(px(theme::SMALL_SIZE))
                 .text_color(status.color)
-                .child(status.brief.map_or(status.label, Into::into))
+                .child(status.brief.unwrap_or(status.label))
                 .into_any_element(),
             None => div()
                 .flex_none()
@@ -257,7 +257,8 @@ impl Workspace {
         let Some(meta) = self.threads.iter().find(|meta| meta.id == *id) else {
             return Family::default();
         };
-        let parent = meta.parent.as_ref();
+        let beside = meta.beside.as_ref().map(|beside| &beside.chat);
+        let parent = meta.parent.as_ref().or(beside);
         let parent = parent.and_then(|parent| self.threads.iter().find(|meta| meta.id == *parent));
         let is_awaited = |meta: &ThreadMeta| {
             meta.parent.as_ref() == Some(id)

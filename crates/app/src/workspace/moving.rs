@@ -3,14 +3,19 @@ use std::path::PathBuf;
 use anyhow::{Context as _, Result};
 use gpui::{AppContext as _, Context, SharedString, Window};
 use polar_core::moving::{self, Arrival};
-use polar_core::{ThreadId, ThreadMeta};
+use polar_core::{ThreadId, ThreadMeta, paths};
 use polar_engine::office;
 use polar_remote::wire::LetGo;
-use polar_remote::{Arrived, Ask, End, Journey};
+use polar_remote::{Ask, End, Journey, Moved};
 
 use super::{Question, Workspace};
 use crate::home_view::THIS_MAC;
 use crate::thread_view::{Destination, Moves, machine_in_words};
+
+struct Folders {
+    base: PathBuf,
+    own: PathBuf,
+}
 
 impl Workspace {
     pub(super) fn moves_of(&self, id: &ThreadId) -> Moves {
@@ -111,13 +116,23 @@ impl Workspace {
         moving::may_leave(meta, thread.map(|thread| thread.state()))
     }
 
-    fn end_at(&self, machine: Option<&str>) -> Option<(End, PathBuf)> {
+    fn end_at(&self, machine: Option<&str>) -> Option<(End, Folders)> {
         match machine {
-            None => Some((End::Here(self.store.clone()), self.base.clone())),
+            None => {
+                let folders = Folders {
+                    base: self.base.clone().unwrap_or(self.chat_folders.clone()),
+                    own: self.chat_folders.clone(),
+                };
+                Some((End::Here(self.store.clone()), folders))
+            }
             Some(name) => {
                 let known = self.machine(name)?;
                 let link = known.place.link.clone();
-                Some((End::There(link), known.folder.clone()))
+                let folders = Folders {
+                    base: known.folder.clone(),
+                    own: paths::chat_folders_in(&known.place.home),
+                };
+                Some((End::There(link), folders))
             }
         }
     }
@@ -135,14 +150,15 @@ impl Workspace {
             return;
         };
         let from = self.end_at(meta.machine.as_deref());
-        let (Some((from, _)), Some((end, base))) = (from, self.end_at(to.as_deref())) else {
+        let (Some((from, _)), Some((end, folders))) = (from, self.end_at(to.as_deref())) else {
             self.problem = Some("That machine was removed.".into());
             return;
         };
         let journey = Journey {
             arrival: Arrival {
                 chat: ThreadId::generate(),
-                base,
+                base: folders.base,
+                own_folders: folders.own,
                 repo: None,
                 from: meta.machine.clone(),
                 to: to.clone(),
@@ -191,7 +207,7 @@ impl Workspace {
         &mut self,
         left: &ThreadMeta,
         to: Option<String>,
-        arrived: Arrived,
+        arrived: Moved,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (ThreadMeta, String) {

@@ -12,6 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::chats::{ChatRef, Origin};
 use crate::event::Attachment;
+use crate::image_marks::{MARKS_EXPLAINED, image_marks};
 use crate::paths::file_name;
 
 pub const MAX_IMAGE_BYTES: u64 = 30 * 1024 * 1024;
@@ -54,6 +55,14 @@ struct EncodedImage {
     original: Option<PathBuf>,
 }
 
+pub fn encoded(bytes: &[u8]) -> String {
+    BASE64.encode(bytes)
+}
+
+pub fn decoded(data: &str) -> Result<Vec<u8>> {
+    Ok(BASE64.decode(data)?)
+}
+
 pub mod as_base64 {
     use serde::de::Error as _;
     use serde::{Deserialize, Deserializer, Serializer};
@@ -66,14 +75,6 @@ pub mod as_base64 {
         let data = String::deserialize(deserializer)?;
         super::decoded(&data).map_err(D::Error::custom)
     }
-}
-
-pub fn encoded(bytes: &[u8]) -> String {
-    BASE64.encode(bytes)
-}
-
-pub fn decoded(data: &str) -> Result<Vec<u8>> {
-    Ok(BASE64.decode(data)?)
 }
 
 impl From<ImageUpload> for EncodedImage {
@@ -126,6 +127,24 @@ impl Message {
             Upload::Image(image) => Some(image),
             Upload::File { .. } | Upload::Chat(_) => None,
         })
+    }
+
+    pub fn image_marks_explained(&self) -> Option<&'static str> {
+        let marks = image_marks(&self.text, self.images().count());
+        (!marks.is_empty()).then_some(MARKS_EXPLAINED)
+    }
+
+    pub fn image_notes(&self) -> Vec<String> {
+        let explained = self.image_marks_explained().map(str::to_owned);
+        let originals = self.images().enumerate().filter_map(|(index, image)| {
+            let path = image.original.as_ref()?;
+            Some(format!(
+                "Attached image {} is {}",
+                index + 1,
+                path.display()
+            ))
+        });
+        explained.into_iter().chain(originals).collect()
     }
 
     pub fn files(&self) -> impl Iterator<Item = &Path> {
@@ -367,6 +386,17 @@ mod tests {
             "Why does this fail?\n\nAttached: build.log, src"
         );
         assert_eq!(Message::from("hi").described(), "hi");
+    }
+
+    #[test]
+    fn a_mark_in_the_text_is_explained_to_the_model() {
+        let mut message = Message::from("Make [Image 1] look like this");
+        assert!(message.image_notes().is_empty(), "nothing is attached");
+
+        message.uploads = vec![Upload::from_image("Pasted image", PNG.to_vec()).unwrap()];
+        assert_eq!(message.image_notes(), [MARKS_EXPLAINED]);
+        message.text = "Make it look like this".into();
+        assert!(message.image_notes().is_empty());
     }
 
     #[test]

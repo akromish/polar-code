@@ -76,7 +76,7 @@ impl Desk {
     }
 
     fn create(&self, title: &str) -> Created {
-        create(&self.app(), title, &[], &Cancel::default()).unwrap()
+        create(&self.app(), title, &[], None, &Cancel::default()).unwrap()
     }
 
     fn worktree(&self) -> Worktree {
@@ -155,7 +155,7 @@ fn a_worktree_made_from_another_stands_beside_the_repository() {
     git(&first.working_dir, &["commit", "-q", "-m", "Include"]);
 
     let inside = first.working_dir.join("src");
-    let second = create(&inside, "Second", &[], &Cancel::default()).unwrap();
+    let second = create(&inside, "Second", &[], None, &Cancel::default()).unwrap();
     assert_eq!(
         second.worktree.path,
         desk.root.join(".polar-code/worktrees/app/second")
@@ -231,7 +231,14 @@ fn a_branch_called_polar_does_not_stand_in_the_way() {
 #[test]
 fn a_folder_inside_a_repository_keeps_its_place() {
     let desk = Desk::new();
-    let made = create(&desk.app().join("src"), "Fix it", &[], &Cancel::default()).unwrap();
+    let made = create(
+        &desk.app().join("src"),
+        "Fix it",
+        &[],
+        None,
+        &Cancel::default(),
+    )
+    .unwrap();
     assert_eq!(made.working_dir, made.worktree.path.join("src"));
     assert_eq!(made.worktree.source, desk.app());
 }
@@ -305,7 +312,7 @@ fn hook(desk: &Desk, script: &str) {
 fn a_worktree_that_fails_leaves_nothing_behind() {
     let desk = Desk::new();
     hook(&desk, "#!/bin/sh\necho 'fatal: no tool' >&2\nexit 3\n");
-    let error = create(&desk.app(), "Fix it", &[], &Cancel::default()).unwrap_err();
+    let error = create(&desk.app(), "Fix it", &[], None, &Cancel::default()).unwrap_err();
     assert!(format!("{error:#}").contains("no tool"), "{error:#}");
     desk.assert_untouched();
 }
@@ -317,7 +324,7 @@ fn a_cancelled_worktree_leaves_nothing_behind() {
     let cancel = Cancel::default();
     let maker = thread::spawn({
         let (folder, cancel) = (desk.app(), cancel.clone());
-        move || create(&folder, "Fix it", &[], &cancel)
+        move || create(&folder, "Fix it", &[], None, &cancel)
     });
     let started = desk.root.join(".polar-code/worktrees/app/fix-it/started");
     while !started.exists() {
@@ -489,6 +496,61 @@ fn a_merged_worktree_comes_back_as_it_was_after_its_branch_is_gone() {
     assert_eq!(worktree.fate(), NOTHING_LOST);
 }
 
+fn squash_merged(desk: &Desk) -> Worktree {
+    let worktree = desk.worktree();
+    commit(&worktree.path, &[("a", "")]);
+    git(&desk.app(), &["merge", "-q", "--squash", &worktree.branch]);
+    git(&desk.app(), &["commit", "-q", "-m", "Fix it (#42)"]);
+    Worktree {
+        merged: Some(head(&worktree.path).1),
+        ..worktree
+    }
+}
+
+fn kept_refs(desk: &Desk) -> String {
+    git(&desk.app(), &["for-each-ref", MERGED])
+}
+
+#[test]
+fn a_squash_merged_branch_goes_and_its_commit_is_kept_for_the_chat() {
+    let desk = Desk::new();
+    let worktree = squash_merged(&desk);
+    let before = head(&worktree.path);
+    let gone = put_away(&worktree);
+    desk.assert_untouched();
+    git(&desk.app(), &["reflog", "expire", "--expire=now", "--all"]);
+    git(&desk.app(), &["gc", "-q", "--prune=now"]);
+
+    bring_back(&gone);
+    assert_eq!(head(&worktree.path), before);
+    assert_eq!(kept_refs(&desk), "");
+
+    let gone = put_away(&worktree);
+    assert_ne!(kept_refs(&desk), "");
+    assert_eq!(gone.remove().unwrap(), NOTHING_LOST);
+    assert_eq!(kept_refs(&desk), "");
+}
+
+#[test]
+fn a_squash_merged_branch_stays_once_it_has_commits_that_were_not_merged() {
+    let desk = Desk::new();
+    let worktree = squash_merged(&desk);
+    commit(&worktree.path, &[("b", "")]);
+    let fate = Fate::Goes {
+        unmerged_commits: 1,
+    };
+    assert_eq!(worktree.remove().unwrap(), fate);
+    assert_eq!(desk.branches(), ["main", "polar/fix-it"]);
+
+    let desk = Desk::new();
+    let elsewhere = Worktree {
+        merged: Some("f".repeat(40)),
+        ..squash_merged(&desk)
+    };
+    assert_eq!(elsewhere.remove().unwrap(), fate);
+    assert_eq!(desk.branches(), ["main", "polar/fix-it"]);
+}
+
 #[test]
 fn a_worktree_comes_back_on_its_branch_with_what_was_added_since() {
     let desk = Desk::new();
@@ -615,7 +677,7 @@ fn the_name_of_a_worktree_that_may_come_back_is_not_given_away() {
     let desk = Desk::new();
     let gone = put_away(&desk.worktree());
     let named = [gone.path.clone()];
-    let other = create(&desk.app(), "Fix it", &named, &Cancel::default()).unwrap();
+    let other = create(&desk.app(), "Fix it", &named, None, &Cancel::default()).unwrap();
     assert!(other.worktree.path.ends_with("fix-it-2"));
 }
 
@@ -815,14 +877,14 @@ impl Desk {
         }
     }
 
-    fn send(&self, folder: &Path, own: Option<&Worktree>, there: &Self) -> carry::Unpacked {
-        let known = carry::commits_in(&there.app()).unwrap().unwrap();
-        let carried = carry::pack(folder, own, &known).unwrap();
+    fn send(&self, folder: &Path, own: Option<&Worktree>, there: &Self) -> parcel::Unpacked {
+        let known = parcel::commits_in(&there.app()).unwrap().unwrap();
+        let carried = parcel::pack(folder, own, &known).unwrap();
         let sent = serde_json::to_string(&carried).unwrap();
         let carried = serde_json::from_str(&sent).unwrap();
         let refs = git(&self.app(), &["for-each-ref", "refs/polar-code"]);
         assert_eq!(refs, "");
-        carry::unpack(&carried, &there.app(), "Moved chat", &[]).unwrap()
+        parcel::unpack(&carried, &there.app(), "Moved chat", &[]).unwrap()
     }
 }
 
@@ -898,13 +960,30 @@ fn a_chat_in_the_repository_itself_moves_to_a_worktree_and_leaves_both_checkouts
 }
 
 #[test]
+fn a_moved_worktree_still_knows_where_its_work_began() {
+    let here = Desk::new();
+    let there = here.elsewhere();
+    let mine = here.worktree();
+    commit(&mine.path, &[("mine.md", "mine")]);
+    let landed = here.send(&mine.path, Some(&mine), &there);
+    let tip = landed.created.worktree.base.clone();
+    assert_ne!(tip, mine.base);
+    assert_eq!(landed.worktree_begun_with(&mine).base, mine.base);
+    let missing = Worktree {
+        base: "a".repeat(40),
+        ..mine.clone()
+    };
+    assert_eq!(landed.worktree_begun_with(&missing).base, tip);
+}
+
+#[test]
 fn nothing_is_sent_that_the_other_machine_has() {
     let here = Desk::new();
     let there = here.elsewhere();
     commit(&there.app(), &[("theirs.md", "only there")]);
     let mine = here.worktree();
-    let known = carry::commits_in(&there.app()).unwrap().unwrap();
-    let carried = carry::pack(&mine.path, Some(&mine), &known).unwrap();
+    let known = parcel::commits_in(&there.app()).unwrap().unwrap();
+    let carried = parcel::pack(&mine.path, Some(&mine), &known).unwrap();
     assert_eq!((carried.uncommitted, carried.bundle), (None, None));
 }
 
@@ -931,10 +1010,10 @@ fn a_repository_is_known_by_its_history_and_not_by_its_name() {
     let here = Desk::new();
     let there = here.elsewhere();
     commit(&here.app(), &[("new.md", "new")]);
-    let history = carry::history_of(&here.app(), None).unwrap();
+    let history = parcel::history_of(&here.app(), None).unwrap();
     let find = |likely: &str| {
         let names = crate::paths::visible_folders(&there.root);
-        carry::repository_with(&history, &there.root, likely, &names)
+        parcel::repository_with(&history, &there.root, likely, &names)
     };
     assert_eq!(find("app").as_deref(), Some("app"));
 
@@ -993,17 +1072,17 @@ fn a_worktree_that_was_put_away_moves_from_its_branch() {
 fn what_would_be_lost_on_the_way_is_refused() {
     let here = Desk::new();
     let refused = |because: &str| {
-        let known = carry::commits_in(&here.app()).unwrap().unwrap();
-        let error = carry::pack(&here.app(), None, &known).unwrap_err();
+        let known = parcel::commits_in(&here.app()).unwrap().unwrap();
+        let error = parcel::pack(&here.app(), None, &known).unwrap_err();
         assert!(error.to_string().contains(because), "{error}");
         assert_eq!(git(&here.app(), &["for-each-ref", "refs/polar-code"]), "");
     };
     let stranger = tempfile::tempdir().unwrap();
     git(stranger.path(), &["init", "-q"]);
-    assert_eq!(carry::commits_in(stranger.path()).unwrap(), None);
+    assert_eq!(parcel::commits_in(stranger.path()).unwrap(), None);
     commit(stranger.path(), &[("other.md", "other")]);
-    let known = carry::commits_in(stranger.path()).unwrap().unwrap();
-    let error = carry::pack(&here.app(), None, &known).unwrap_err();
+    let known = parcel::commits_in(stranger.path()).unwrap().unwrap();
+    let error = parcel::pack(&here.app(), None, &known).unwrap_err();
     assert!(error.to_string().contains("another repository"), "{error}");
 
     let inner = here.app().join("inner");
@@ -1031,10 +1110,10 @@ fn what_would_be_lost_on_the_way_is_refused() {
 fn a_changed_submodule_does_not_move() {
     let desk = Desk::new();
     let worktree = desk.with_submodule();
-    let known = carry::commits_in(&desk.app()).unwrap().unwrap();
-    carry::pack(&worktree.path, Some(&worktree), &known).unwrap();
+    let known = parcel::commits_in(&desk.app()).unwrap().unwrap();
+    parcel::pack(&worktree.path, Some(&worktree), &known).unwrap();
     write(&worktree.path.join("lib"), &[("src/main.rs", "changed")]);
-    let error = carry::pack(&worktree.path, Some(&worktree), &known).unwrap_err();
+    let error = parcel::pack(&worktree.path, Some(&worktree), &known).unwrap_err();
     assert!(error.to_string().contains("submodule"), "{error}");
 }
 
@@ -1055,11 +1134,11 @@ fn a_move_that_fails_or_is_undone_leaves_the_other_repository_as_it_was() {
 
     git(&there.app(), &["branch", "-D", &mine.branch]);
     commit(&mine.path, &[("mine.md", "never sent")]);
-    let known = carry::commits_in(&there.app()).unwrap().unwrap();
-    let mut carried = carry::pack(&mine.path, Some(&mine), &known).unwrap();
+    let known = parcel::commits_in(&there.app()).unwrap().unwrap();
+    let mut carried = parcel::pack(&mine.path, Some(&mine), &known).unwrap();
     carried.bundle = None;
-    assert!(carry::unpack(&carried, &there.app(), "Moved chat", &[]).is_err());
+    assert!(parcel::unpack(&carried, &there.app(), "Moved chat", &[]).is_err());
     carried.tip = "--help".into();
-    assert!(carry::unpack(&carried, &there.app(), "Moved chat", &[]).is_err());
+    assert!(parcel::unpack(&carried, &there.app(), "Moved chat", &[]).is_err());
     there.assert_untouched();
 }

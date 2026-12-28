@@ -109,6 +109,8 @@ fn worktree_at(path: &Path) -> Worktree {
         branch: "polar/fix-it".into(),
         base: "abc".into(),
         left_at: None,
+        from: None,
+        merged: None,
     }
 }
 
@@ -250,6 +252,50 @@ fn a_repo_that_is_gone_is_reported_and_not_created() {
         fixture.store.list().unwrap()[0].repo.as_deref(),
         Some("jobradar")
     );
+}
+
+#[test]
+fn a_chat_with_no_repo_makes_a_folder_of_its_own_with_its_first_message() {
+    let mut fixture = fixture();
+    let folders = fixture.dir.path().join("polar-code");
+    fixture.meta.working_dir = folders.clone();
+    fixture.meta.wants_folder = true;
+
+    let mut without_harness = open(&fixture, None);
+    assert!(without_harness.send("Plan the trip").is_err());
+    let meta = without_harness.meta();
+    assert!(meta.wants_folder && !meta.own_folder);
+    assert_eq!(meta.working_dir, folders);
+    assert_eq!(
+        fs::read_dir(&folders).unwrap().count(),
+        0,
+        "nothing is left"
+    );
+
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+    let events = runtime.send("Plan the trip").unwrap().events.unwrap();
+    let own = folders.join("plan-the-trip");
+    let meta = runtime.meta().clone();
+    assert_eq!(meta.working_dir, own);
+    assert!(own.is_dir() && meta.own_folder && !meta.wants_folder);
+    assert_eq!(fixture.store.list().unwrap(), [meta]);
+    pump(&mut runtime, &events, Decision::Accept);
+
+    runtime.send("And the way back").unwrap();
+    assert_eq!(runtime.meta().working_dir, own, "it keeps the one it has");
+
+    let mut second = fixture.meta.clone();
+    second.id = ThreadId::generate();
+    let mut second =
+        ThreadRuntime::open(second, fixture.store.clone(), replay(Duration::ZERO)).unwrap();
+    second.send("Plan the trip").unwrap();
+    assert_eq!(second.meta().working_dir, folders.join("plan-the-trip-2"));
+
+    fs::write(own.join("route.md"), "north").unwrap();
+    runtime.delete().unwrap();
+    second.delete().unwrap();
+    assert!(own.join("route.md").is_file(), "what it holds is kept");
+    assert!(!folders.join("plan-the-trip-2").exists());
 }
 
 #[test]
@@ -801,6 +847,32 @@ fn a_mode_change_the_harness_reports_updates_the_thread() {
 }
 
 #[test]
+fn a_mode_the_harness_refuses_is_told_to_the_user() {
+    let fixture = fixture();
+    let mut runtime = open(&fixture, replay(Duration::from_millis(20)));
+    runtime
+        .set_permission_mode(PermissionMode::FullAccess)
+        .unwrap();
+    let events = runtime.send("go").unwrap().events.unwrap();
+    let mut reports = |mode| {
+        let changed = HarnessEvent::PermissionModeChanged { mode };
+        runtime.handle_event(events.generation, changed).problem
+    };
+
+    let problem = reports(PermissionMode::Ask).unwrap();
+    assert!(
+        problem.contains("did not allow Full access, so this chat is on Ask for approval"),
+        "{problem}"
+    );
+    assert_eq!(reports(PermissionMode::Ask), None);
+    assert_eq!(
+        reports(PermissionMode::FullAccess),
+        None,
+        "more than was asked for is no refusal"
+    );
+}
+
+#[test]
 fn a_generated_title_replaces_the_first_line_and_is_saved() {
     let fixture = fixture();
     let mut runtime = open(&fixture, replay(Duration::ZERO));
@@ -947,6 +1019,13 @@ fn a_finished_turn_is_unseen_until_marked_seen() {
     assert_eq!(saved(), None);
     assert_eq!(runtime.meta().updated_at, updated_at);
     assert!(!runtime.mark_seen().meta_changed);
+
+    let since = runtime.meta().status_changed_at;
+    assert!(runtime.mark_unread().meta_changed);
+    assert_eq!(saved(), Some(Unseen::Marked));
+    assert_eq!(runtime.meta().updated_at, updated_at);
+    assert_eq!(runtime.meta().status_changed_at, since, "it stays in place");
+    assert!(!runtime.mark_unread().meta_changed);
 
     runtime.send("two").unwrap();
     pump(&mut runtime, &events, Decision::Accept);

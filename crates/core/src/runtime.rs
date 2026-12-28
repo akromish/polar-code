@@ -1,5 +1,6 @@
 use std::fs;
 use std::ops::Deref;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -9,20 +10,23 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
 use crate::chats::Activity;
+use crate::chats::ChatRef;
 use crate::delegation::{Mentioned, note};
 use crate::event::{
     Attachment, HarnessEvent, Image, Item, ItemKind, PermissionMode, Response, TurnOutcome,
 };
 use crate::follow_up::{FollowUp, Queued};
-use crate::git::Cancel;
-use crate::handoff::{Handoff, History, Parked, is_command, was_read};
+use crate::handoff::{Handoff, History, Parked, Told, is_command, was_read};
 use crate::harness::{
     Harness, HarnessId, HarnessRegistry, Session, SessionHandle, SessionOptions, ToolServer,
 };
 use crate::message::{Message, Upload};
 use crate::model::RunSettings;
+use crate::own_folder;
 use crate::paths;
 use crate::plan::PLAN_FLAG;
+use crate::program::Cancel;
+use crate::pulls::{Following, PullLink};
 use crate::snooze::Snooze;
 use crate::state::{ChatState, Next, Preparing};
 use crate::store::ThreadStore;
@@ -225,6 +229,9 @@ impl ThreadRuntime {
         self.state.meta.rewound = parked.as_ref().is_some_and(|parked| parked.rewound);
         let seen = parked.map(|parked| parked.seen);
         let missed_nothing = seen == last;
+        if seen.is_none() {
+            self.set_beside_read(false);
+        }
         match missed_nothing {
             true => self.forget_parked_here(),
             false => {
@@ -252,16 +259,54 @@ impl ThreadRuntime {
     }
 
     fn history(&self) -> Option<String> {
+        let told: Vec<String> = [self.told_beside(), self.told_before()]
+            .into_iter()
+            .flatten()
+            .collect();
+        (!told.is_empty()).then(|| told.join("\n\n"))
+    }
+
+    fn told_before(&self) -> Option<String> {
         let handoff = self.state.meta.handoff.as_ref()?;
         History {
             items: self.state.transcript.items(),
             seen: handoff.seen.as_deref(),
-            from: &self.name_of(&handoff.from),
+            told: Told::MovedFrom(&self.name_of(&handoff.from)),
             image_path: &|file| self.image_path(file),
             log: self.store.log_path(&self.state.meta.id),
             folder: &self.state.meta.working_dir,
         }
         .written()
+    }
+
+    fn told_beside(&self) -> Option<String> {
+        let chat = self.unread_beside()?;
+        let items = self.store.load_items(chat).ok()?;
+        let known = self.store.load_meta(chat)?;
+        History {
+            items: &items,
+            seen: None,
+            told: Told::Beside(&ChatRef::from(&known)),
+            image_path: &|file| self.store.image_path(chat, file),
+            log: self.store.log_path(chat),
+            folder: &self.state.meta.working_dir,
+        }
+        .written()
+    }
+
+    fn unread_beside(&self) -> Option<&ThreadId> {
+        let beside = self.state.meta.beside.as_ref()?;
+        (!beside.was_read).then_some(&beside.chat)
+    }
+
+    fn set_beside_read(&mut self, was_read: bool) {
+        if let Some(beside) = &mut self.state.meta.beside {
+            beside.was_read = was_read;
+        }
+    }
+
+    fn has_untold(&self) -> bool {
+        self.state.meta.handoff.is_some() || self.unread_beside().is_some()
     }
 
     pub fn switch_model(&mut self, settings: RunSettings) -> Result<Update> {
@@ -309,6 +354,11 @@ impl ThreadRuntime {
 
     pub fn set_snoozed(&mut self, snoozed: Option<Snooze>) -> Update {
         let changed = self.state.meta.set_snoozed(snoozed);
+        self.meta_update(changed)
+    }
+
+    pub fn mark_unread(&mut self) -> Update {
+        let changed = self.state.meta.mark_unread(now_millis());
         self.meta_update(changed)
     }
 
@@ -381,20 +431,29 @@ impl ThreadRuntime {
         by: SentBy,
     ) -> Result<Sent> {
         let history = self.history();
-        let sent_from = match self.state.meta.handoff {
-            Some(_) => None,
-            None => self.state.meta.session.clone(),
+        let sent_from = match self.has_untold() {
+            true => None,
+            false => self.state.meta.session.clone(),
         };
         let title = match self.state.meta.title == DEFAULT_TITLE {
             true => title_from(&message.headline()),
             false => self.state.meta.title.clone(),
         };
+        let made_in = self.make_own_folder(&title)?;
         let work = self.worktree_work(&title);
-        let events = match work {
-            Some(_) => None,
-            None => self.deliver(&self.with_notes(&message, history.clone()))?,
+        let delivered = match work {
+            Some(_) => Ok(None),
+            None => self.deliver(&self.with_notes(&message, history.clone())),
         };
-        self.carries_history = self.state.meta.handoff.is_some() && !is_command(&message.text);
+        let events = match delivered {
+            Ok(events) => events,
+            Err(error) => {
+                self.unmake_own_folder(made_in);
+                return Err(error);
+            }
+        };
+        self.carries_history = self.has_untold() && !is_command(&message.text);
+        let is_theirs = message.origin.is_none();
         let returnable = message.clone();
         let handoff = self.state.meta.handoff.clone();
         self.state
@@ -431,6 +490,9 @@ impl ThreadRuntime {
             Order::new(work, cancel)
         });
         self.state.meta.set_completed(false);
+        if is_theirs && let Some(following) = &mut self.state.meta.following {
+            following.hear_the_user();
+        }
         if by == SentBy::User {
             self.state.meta.set_snoozed(None);
         }
@@ -460,6 +522,29 @@ impl ThreadRuntime {
         })
     }
 
+    fn make_own_folder(&mut self, title: &str) -> Result<Option<PathBuf>> {
+        if !self.state.meta.wants_folder {
+            return Ok(None);
+        }
+        let named = self.store.list()?.into_iter();
+        let named: Vec<PathBuf> = named.map(|chat| chat.working_dir).collect();
+        let parent = self.state.meta.working_dir.clone();
+        let folder = own_folder::make(&parent, title, &named)?;
+        self.state.meta.work_in_own(folder);
+        Ok(Some(parent))
+    }
+
+    fn unmake_own_folder(&mut self, made_in: Option<PathBuf>) {
+        let Some(parent) = made_in else {
+            return;
+        };
+        let meta = &mut self.state.meta;
+        fs::remove_dir(&meta.working_dir).ok();
+        meta.working_dir = parent;
+        meta.wants_folder = true;
+        meta.own_folder = false;
+    }
+
     fn worktree_work(&self, title: &str) -> Option<Work> {
         let working_dir = self.meta.working_dir.clone();
         if self.meta.wants_worktree {
@@ -467,6 +552,7 @@ impl ThreadRuntime {
                 folder: working_dir,
                 title: title.to_owned(),
                 chats: self.store.clone(),
+                carried: self.meta.carried.clone(),
             });
         }
         let (worktree, is_own) = match &self.meta.worktree {
@@ -553,6 +639,9 @@ impl ThreadRuntime {
             },
             None => TurnOutcome::Interrupted,
         });
+        if let Some(outcome) = &self.state.last_outcome {
+            self.state.meta.follow_after(outcome);
+        }
         self.state.meta.unseen = problem.as_ref().map(|_| Unseen::Failure);
         if problem.is_some() {
             self.state.meta.set_snoozed(None);
@@ -663,6 +752,21 @@ impl ThreadRuntime {
 
     pub fn reported_to(&mut self, receiver: &ThreadId) -> Update {
         let changed = self.state.meta.reported_to(receiver);
+        self.meta_update(changed)
+    }
+
+    pub fn set_merged(&mut self, branch: &str, commit: &str) -> Update {
+        let changed = self.state.meta.set_merged(branch, commit);
+        self.meta_update(changed)
+    }
+
+    pub fn set_pull_requests(&mut self, links: &[PullLink]) -> Update {
+        let changed = self.state.meta.set_pull_requests(links);
+        self.meta_update(changed)
+    }
+
+    pub fn set_following(&mut self, following: Option<&Following>) -> Update {
+        let changed = self.state.meta.set_following(following);
         self.meta_update(changed)
     }
 
@@ -798,6 +902,9 @@ impl ThreadRuntime {
         self.forget_parked_here();
         self.state.meta.handoff = target.handoff;
         self.state.meta.rewound = target.session.is_some();
+        if target.session.is_none() {
+            self.set_beside_read(false);
+        }
         self.state.meta.session = target.session;
         self.state.meta.unseen = None;
         self.state.last_outcome = Some(TurnOutcome::Interrupted);
@@ -975,16 +1082,27 @@ impl ThreadRuntime {
         })
     }
 
+    fn mode_refused(&self, wanted: PermissionMode, instead: PermissionMode) -> String {
+        format!(
+            "{} did not allow {}, so this chat is on {}. Its own settings may turn that mode off.",
+            self.harness_name(),
+            wanted.label(),
+            instead.label()
+        )
+    }
+
     fn apply(&mut self, mut event: HarnessEvent) -> Update {
         let image_error = self.keep_images(&mut event).err();
         let mut meta_changed = false;
         let mut taken = None;
+        let mut problem = None;
         let was = self.activity();
         if let HarnessEvent::TurnEnded { outcome } = &event
             && std::mem::take(&mut self.carries_history)
             && was_read(self.state.transcript.last_turn(), outcome)
         {
             self.state.meta.handoff = None;
+            self.set_beside_read(true);
             self.forget_parked_here();
         }
         match &event {
@@ -996,6 +1114,10 @@ impl ThreadRuntime {
                 }
             }
             HarnessEvent::PermissionModeChanged { mode } => {
+                let wanted = self.permission_mode();
+                if mode.reach() < wanted.reach() {
+                    problem = Some(self.mode_refused(wanted, *mode));
+                }
                 if self.state.meta.permission_mode != *mode {
                     self.state.meta.permission_mode = *mode;
                     meta_changed = true;
@@ -1006,6 +1128,7 @@ impl ThreadRuntime {
                 if matches!(outcome, TurnOutcome::Failed { .. }) {
                     self.state.meta.set_snoozed(None);
                 }
+                self.state.meta.follow_after(outcome);
                 self.state.meta.unseen = Unseen::after(outcome);
                 self.state.last_outcome = Some(outcome.clone());
                 self.state.meta.touch();
@@ -1058,7 +1181,6 @@ impl ThreadRuntime {
                 .finished
                 .push(self.state.transcript.push_turn_time(millis));
         }
-        let mut problem = None;
         if turn_ended
             && let Some(next) = self.state.next.take()
             && let Err(error) = self.move_to(next)

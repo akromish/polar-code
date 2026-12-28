@@ -114,7 +114,7 @@ pub fn pack(folder: &Path, own: Option<&Worktree>, known: &[String]) -> Result<C
     let source = Source::of(folder)?;
     let git = Git::until_cancelled(&source.root, &cancel);
     refuse_what_cannot_move(&git)?;
-    let uncommitted = uncommitted(&git, &source.commit)?;
+    let uncommitted = uncommitted(&source.root, &cancel, &source.commit)?;
     let branch = own.and(source.branch);
     bundled(&git, source.commit, branch, uncommitted, known)
 }
@@ -159,7 +159,8 @@ fn refuse_what_cannot_move(git: &Git) -> Result<()> {
     Ok(())
 }
 
-fn uncommitted(git: &Git, tip: &str) -> Result<Option<String>> {
+fn uncommitted(root: &Path, cancel: &Cancel, tip: &str) -> Result<Option<String>> {
+    let git = Git::until_cancelled(root, cancel);
     let scratch = tempfile::tempdir()?;
     let index = scratch.path().join("index");
     let original = git.line(["rev-parse", "--path-format=absolute", "--git-path", "index"])?;
@@ -171,7 +172,7 @@ fn uncommitted(git: &Git, tip: &str) -> Result<Option<String>> {
             .open(&index)?
             .set_modified(written_at)?;
     }
-    let git = git.with_index(&index);
+    let git = git.with("GIT_INDEX_FILE", &index);
     git.run(["-c", "core.safecrlf=false", "add", "--all"])
         .context("its uncommitted changes could not be read")?;
     let tree = git.line(["write-tree"])?;
@@ -380,12 +381,29 @@ fn keep_branch(git: &Git, source: &Source, branch: &str, named: &[PathBuf]) -> R
         source: source.repository.clone(),
         branch: branch.to_owned(),
         base: source.commit.clone(),
+        from: source.branch.clone(),
         left_at: None,
+        merged: None,
     };
     Ok(Some((worktree, was_at)))
 }
 
 impl Unpacked {
+    pub fn worktree_begun_with(&self, own: &Worktree) -> Worktree {
+        let landed = self.created.worktree.clone();
+        let git = Git::at(&self.repository);
+        let is_part = ["merge-base", "--is-ancestor", &own.base, &landed.base];
+        if !is_commit_id(&own.base) || !git.succeeds(is_part).unwrap_or(false) {
+            return landed;
+        }
+        Worktree {
+            base: own.base.clone(),
+            from: own.from.clone(),
+            merged: own.merged.clone(),
+            ..landed
+        }
+    }
+
     fn fill(&self, git: &Git, carried: &Carried, cancel: &Cancel) -> Result<Vec<String>> {
         let worktree = &self.created.worktree;
         if let Some(home) = worktree.path.parent() {

@@ -4,11 +4,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::carry::Carried;
 use crate::event::{PermissionMode, SessionRef, TurnOutcome};
 use crate::follow_up::Queued;
 use crate::handoff::{Handoff, Parked};
 use crate::harness::HarnessId;
 use crate::model::Effort;
+use crate::pulls::{Following, Paused, PullLink};
 use crate::snooze::Snooze;
 use crate::worktree::{LeftAt, Worktree};
 
@@ -49,6 +51,7 @@ impl fmt::Display for ThreadId {
 pub enum Unseen {
     Reply,
     Failure,
+    Marked,
 }
 
 impl Unseen {
@@ -80,6 +83,12 @@ pub struct ThreadMeta {
     pub worktree: Option<Worktree>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wants_worktree: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wants_folder: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_folder: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carried: Option<Carried>,
     #[serde(default)]
     pub session: Option<SessionRef>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -104,10 +113,23 @@ pub struct ThreadMeta {
     pub queue: Vec<Queued>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<ThreadId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beside: Option<Beside>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reports_to: Vec<ThreadId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pull_requests: Vec<PullLink>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub following: Option<Following>,
     #[serde(skip)]
     pub machine: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Beside {
+    pub chat: ThreadId,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub was_read: bool,
 }
 
 fn first_meta_version() -> u32 {
@@ -134,6 +156,9 @@ impl ThreadMeta {
             repo: None,
             worktree: None,
             wants_worktree: false,
+            wants_folder: false,
+            own_folder: false,
+            carried: None,
             session: None,
             rewound: false,
             handoff: None,
@@ -147,15 +172,45 @@ impl ThreadMeta {
             unseen: None,
             queue: Vec::new(),
             parent: None,
+            beside: None,
             reports_to: Vec::new(),
+            pull_requests: Vec::new(),
+            following: None,
             machine: None,
+        }
+    }
+
+    pub fn side_chat(&self) -> Self {
+        Self {
+            repo: self.repo.clone(),
+            model: self.model.clone(),
+            effort: self.effort,
+            permission_mode: self.permission_mode,
+            machine: self.machine.clone(),
+            beside: Some(Beside {
+                chat: self.id.clone(),
+                was_read: false,
+            }),
+            ..Self::new(
+                ThreadId::generate(),
+                DEFAULT_TITLE,
+                self.harness.clone(),
+                self.working_dir.clone(),
+            )
         }
     }
 
     pub fn work_in(&mut self, worktree: Worktree, working_dir: PathBuf) {
         self.worktree = Some(worktree);
         self.wants_worktree = false;
+        self.carried = None;
         self.working_dir = working_dir;
+    }
+
+    pub fn work_in_own(&mut self, folder: PathBuf) {
+        self.wants_folder = false;
+        self.own_folder = true;
+        self.working_dir = folder;
     }
 
     pub fn set_left_at(&mut self, left_at: LeftAt) -> bool {
@@ -208,6 +263,9 @@ impl ThreadMeta {
         self.completed_at = self.status_changed_at.filter(|_| completed);
         self.snoozed = None;
         self.unseen = None;
+        if completed {
+            self.following = None;
+        }
         true
     }
 
@@ -241,10 +299,56 @@ impl ThreadMeta {
         self.forget_report_to(receiver)
     }
 
+    pub fn set_merged(&mut self, branch: &str, commit: &str) -> bool {
+        let worktree = self.worktree.as_mut();
+        let Some(worktree) = worktree.filter(|worktree| worktree.branch == branch) else {
+            return false;
+        };
+        let commit = Some(commit.to_owned());
+        let changed = worktree.merged != commit;
+        worktree.merged = commit;
+        changed
+    }
+
+    pub fn set_pull_requests(&mut self, links: &[PullLink]) -> bool {
+        let changed = self.pull_requests != links;
+        self.pull_requests = links.to_vec();
+        changed
+    }
+
+    pub fn set_following(&mut self, following: Option<&Following>) -> bool {
+        let changed = self.following.as_ref() != following;
+        self.following = following.cloned();
+        changed
+    }
+
+    pub(crate) fn follow_after(&mut self, outcome: &TurnOutcome) {
+        let because = match outcome {
+            TurnOutcome::Completed => return,
+            TurnOutcome::Failed { .. } => Paused::Failed,
+            TurnOutcome::Interrupted => Paused::Stopped,
+        };
+        if let Some(following) = &mut self.following {
+            following.pause(because);
+        }
+    }
+
     pub fn rename(&mut self, title: &str) -> bool {
         let title = title_from(title);
         let changed = self.title != title;
         self.title = title;
+        changed
+    }
+
+    pub fn can_mark_unread(&self, now: u64) -> bool {
+        !self.is_completed() && self.unseen.is_none() && self.woke_at(now).is_none()
+    }
+
+    pub fn mark_unread(&mut self, now: u64) -> bool {
+        let changed = self.can_mark_unread(now);
+        if changed {
+            self.unseen = Some(Unseen::Marked);
+        }
         changed
     }
 
@@ -392,6 +496,7 @@ mod tests {
         assert_eq!(meta.version, 1);
         assert_eq!(meta.session, None);
         assert_eq!((&meta.repo, &meta.worktree), (&None, &None));
+        assert!(!meta.wants_folder && !meta.own_folder);
         assert!(!meta.rewound);
         assert_eq!(meta.permission_mode, PermissionMode::Ask);
         assert_eq!(meta.title, "Show me the demo");
@@ -401,8 +506,17 @@ mod tests {
         assert_eq!(meta.in_status_since(9), 2);
         assert!(meta.queue.is_empty());
         assert_eq!((&meta.parent, meta.reports_to.len()), (&None, 0));
+        assert!(meta.pull_requests.is_empty() && meta.following.is_none());
         let written = serde_json::to_value(&meta).unwrap();
-        for left_out in ["queue", "parent", "reports_to"] {
+        for left_out in [
+            "queue",
+            "parent",
+            "reports_to",
+            "wants_folder",
+            "own_folder",
+            "pull_requests",
+            "following",
+        ] {
             assert!(written.get(left_out).is_none(), "{left_out}");
         }
     }
@@ -543,6 +657,24 @@ mod tests {
         let after = at(50, false);
         assert_eq!(titles(&after.ready), ["soon, and working", "changed last"]);
         assert_eq!(titles(&after.snoozed), ["later", "until woken"]);
+    }
+
+    #[test]
+    fn only_a_chat_without_news_can_be_marked_unread() {
+        let mut meta = snoozed_chat("Chat", Snooze::Until(50));
+        assert!(!meta.mark_unread(50), "it says already that it woke up");
+        assert!(meta.mark_unread(49));
+        assert_eq!(meta.unseen, Some(Unseen::Marked));
+        assert_eq!(meta.section(49, false), Section::Snoozed);
+        assert!(meta.mark_seen(49));
+
+        meta.unseen = Some(Unseen::Failure);
+        assert!(!meta.mark_unread(49));
+        assert_eq!(meta.unseen, Some(Unseen::Failure));
+
+        meta.set_completed(true);
+        assert!(!meta.mark_unread(49));
+        assert_eq!(meta.unseen, None);
     }
 
     #[test]

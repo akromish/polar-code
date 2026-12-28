@@ -53,12 +53,16 @@ fn an_unsent_message_waits_in_the_sidebar_with_its_files_and_choices() {
     let file = app.write_file("build.log", b"it failed");
     let picture = app.write_file("chart.png", &solid_png(40, 20, [0, 0, 255, 255]));
 
-    app.press("f i x space i t");
     app.window
         .update(&mut app.cx, |_, window, cx| {
             input.update(cx, |input, cx| {
                 input.attach_paths(&[file, picture], window, cx)
             });
+        })
+        .unwrap();
+    app.press("f i x space i t");
+    app.window
+        .update(&mut app.cx, |_, _, cx| {
             home.update(cx, |home, cx| {
                 home.choose(
                     &HarnessId::new("claude"),
