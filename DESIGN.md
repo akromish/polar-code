@@ -776,9 +776,10 @@ After two seconds the time follows: "12s", "1m 4s". It is the time of the whole
 turn and does not start again with a step or a reply.
 
 **Plan** (`plan_card.rs`). While a turn runs, the steps the harness means to take
-stand as a card under the line that says what is happening now, at the very end
-of the transcript: `surface`, a border, radius 10, 14 px text on 20 px lines. A
-step that is done has a 16 px check, the one it is on the working mark at 16, and one
+stand as a card right above the line that says what is happening now, so that line
+always comes last. Above a running step it also stands above the thought that led to
+it, and above the steps if they are open. The card is `surface`, a border, radius 10,
+14 px text on 20 px lines. A step that is done has a 16 px check, the one it is on the working mark at 16, and one
 still to come an empty 8 px dot, so the state is told by shape and not by color alone.
 While a request is open the harness waits, and a filled dot takes the mark's place.
 Only the step it is on is in `text`; the others, their marks too, are `muted`. A long step runs on
