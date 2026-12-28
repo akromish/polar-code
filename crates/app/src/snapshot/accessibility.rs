@@ -33,10 +33,11 @@ struct Node {
 
 impl Node {
     fn is_control(&self) -> bool {
-        const NOT_CONTROLS: [&str; 14] = [
+        const NOT_CONTROLS: [&str; 15] = [
             "Window",
             "Dialog",
             "AlertDialog",
+            "Form",
             "Group",
             "Label",
             "List",

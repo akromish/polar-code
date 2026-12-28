@@ -589,8 +589,13 @@ fn a_pull_request_there_is_read_there_and_the_agent_there_is_asked() {
     forge.put(super::pulls::with_failed_checks());
     let script = ReplayHarness::from_jsonl(OPENS_A_REQUEST, Duration::ZERO).unwrap();
     let pc = Pc::with_forge(Arc::new(script), forge.clone());
-    super::pulls::checkout(&pc.dir.path().join("git"));
+    let base = pc.dir.path().join("git");
+    super::pulls::checkout(&base);
     let mut app = open_beside(&pc);
+    go_there(&mut app);
+    let home = app.home();
+    app.cx
+        .update(|cx| home.update(cx, |home, cx| home.pick_folder(Some(&base), cx)));
     let (thread, _) = start_there(&mut app, "Open a pull request");
     app.wait_until("the turn is over", |cx| {
         let state = thread.read(cx).state();
