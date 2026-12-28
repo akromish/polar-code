@@ -961,7 +961,7 @@ fn a_repo_only_this_mac_has_is_copied_with_the_first_message() {
 }
 
 #[test]
-fn a_repo_both_have_gets_the_commits_from_here_and_gives_the_work_back() {
+fn a_repo_both_have_gets_the_commits_from_here() {
     let crew = Crew::default();
     let pc = Pc::new(&crew);
     let demo = Arc::new(ReplayHarness::demo(Duration::ZERO));
@@ -981,28 +981,6 @@ fn a_repo_both_have_gets_the_commits_from_here_and_gives_the_work_back() {
     assert_ne!(folder, there);
     assert_eq!(git(&folder, &["log", "-1", "--format=%s"]), "Second");
     assert_eq!(git(&there, &["log", "-1", "--format=%s"]), "First");
-
-    git(&folder, &["commit", "-q", "--allow-empty", "-m", "Fixed"]);
-    let window = app.window;
-    app.wait_until("the chat is on screen", |cx| {
-        window.read(cx).active_thread().is_some()
-    });
-    let (thread, _) = app.active().unwrap();
-    app.wait_until("the chat is read", |cx| !thread.read(cx).is_unread());
-    let id = id_of(&mut app, &thread);
-    app.window
-        .update(&mut app.cx, |workspace, _, cx| {
-            workspace.bring_back_now(&id, cx)
-        })
-        .unwrap();
-    app.wait_until("the branch is here", |cx| {
-        let notice = window.read(cx).notice();
-        notice.is_some_and(|notice| notice.contains("It is now the branch"))
-    });
-    app.save_snapshot("machines-brought-back.png", SIZE);
-    let branch = git(&folder, &["branch", "--show-current"]);
-    assert_eq!(git(&repo, &["log", "-1", "--format=%s", &branch]), "Fixed");
-    assert_eq!(git(&repo, &["log", "-1", "--format=%s", "main"]), "Second");
 }
 
 #[test]

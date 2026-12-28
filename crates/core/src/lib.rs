@@ -41,7 +41,7 @@ pub mod worktree;
 pub use background::{
     BackgroundEnd, BackgroundOutcome, BackgroundRun, BackgroundTask, BackgroundWork,
 };
-pub use carry::{Carried, GitRoute, Identity, Luggage, Outgoing, PackedFile};
+pub use carry::{Carried, GitRoute, Identity, Luggage, PackedFile};
 pub use chats::{Activity, CHAT_LINK, ChatRef, Origin, linked_chat, mention_at};
 pub use draft::{Choices, Draft, Folder, Lacks};
 pub use event::{

@@ -1000,8 +1000,7 @@ which opens the menu of the chat's row in the sidebar right under itself and has
 one, the chat's repo if it has one, the
 branch of its worktree if it has one, and
 the harness's logo and what the chat runs on, all in 13 px `muted`, over a
-hairline. A chat with a repo on a machine that is connected ends it with a download
-icon, "Bring back as a branch". The repo and the branch are each cut short at 200. In a chat that
+hairline. The repo and the branch are each cut short at 200. In a chat that
 another one started, that one's title comes first, in `muted` and cut short at
 200 too, then a 14 px chevron. It turns `text` under the pointer, and a click goes back
 to that chat. The transcript scrolls

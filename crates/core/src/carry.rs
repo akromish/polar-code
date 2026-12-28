@@ -11,11 +11,10 @@ use serde::{Deserialize, Serialize};
 use crate::git::{Cancel, Git};
 use crate::paths;
 use crate::thread::ThreadId;
-use crate::worktree::{self, BRANCH_PREFIX};
+use crate::worktree;
 
 const INCOMING: &str = ".polar-code/incoming";
 const CARRIED: &str = "refs/polar-code/carried";
-const BROUGHT: &str = "refs/polar-code/brought";
 const HEADS: &str = "refs/heads/";
 const REMOTES: &str = "refs/remotes/origin/";
 const ROOM_IS_FORGOTTEN_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
@@ -110,24 +109,6 @@ pub struct Delivery {
     pub origin: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<PackedFile>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Outgoing {
-    pub path: PathBuf,
-    pub name: String,
-    pub identity: Identity,
-    pub commit: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub branch: Option<String>,
-    pub changed: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Brought {
-    pub repo: String,
-    pub branch: String,
-    pub was_there: bool,
 }
 
 pub fn origin_key(url: &str) -> Option<String> {
@@ -594,117 +575,6 @@ fn free_name(base: &Path, name: &str) -> Result<String> {
         })
         .find(|name| base.join(name).symlink_metadata().is_err())
         .context("no name is free")
-}
-
-pub fn outgoing(folder: &Path) -> Result<Outgoing> {
-    let git = Git::at(folder);
-    let look = || -> Result<Outgoing> {
-        let path = PathBuf::from(git.line(["rev-parse", "--show-toplevel"])?);
-        let (commit, branch) = head(&git)?;
-        let common = git.line(["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
-        let original = Path::new(&common).parent().unwrap_or(&path);
-        Ok(Outgoing {
-            name: paths::file_name(original),
-            identity: identity_of(&git)?,
-            commit,
-            branch,
-            changed: changed_files(&git)?.len(),
-            path,
-        })
-    };
-    look().context("This chat's folder has no git history to bring back")
-}
-
-pub fn bring_back(
-    base: &Path,
-    outgoing: &Outgoing,
-    from: &str,
-    id: &ThreadId,
-    route: &GitRoute,
-    cancel: &Cancel,
-) -> Result<Brought> {
-    let repo = find(base, &outgoing.name, &outgoing.identity).with_context(|| {
-        format!(
-            "There is no copy of {} in {} to bring it back to",
-            outgoing.name,
-            paths::abbreviate_home(base)
-        )
-    })?;
-    let git = route.git(&base.join(&repo), cancel);
-    let arrival = format!("{BROUGHT}/{id}");
-    git.run([
-        OsStr::new("fetch"),
-        OsStr::new("--quiet"),
-        OsStr::new("--no-tags"),
-        OsStr::new("--no-write-fetch-head"),
-        OsStr::new("--recurse-submodules=no"),
-        OsStr::new("--"),
-        &route.to(&outgoing.path)?,
-        OsStr::new(&format!("+HEAD:{arrival}")),
-    ])
-    .context("The work could not be fetched")?;
-    let placed = commit_at(&git, &arrival).and_then(|commit| {
-        let wanted = branch_here(outgoing, from);
-        place_branch(&git, &wanted, &commit)
-    });
-    git.run(["update-ref", "--no-deref", "-d", &arrival]).ok();
-    let (branch, was_there) = placed?;
-    Ok(Brought {
-        repo,
-        branch,
-        was_there,
-    })
-}
-
-fn branch_here(outgoing: &Outgoing, from: &str) -> String {
-    let own = format!("{BRANCH_PREFIX}/");
-    match &outgoing.branch {
-        Some(branch) if branch.starts_with(&own) => branch.clone(),
-        branch => {
-            let from: String = from
-                .chars()
-                .map(|letter| match letter.is_ascii_alphanumeric() {
-                    true => letter,
-                    false => '-',
-                })
-                .collect();
-            let from = from.trim_matches('-');
-            let from = if from.is_empty() { "machine" } else { from };
-            let short = outgoing.commit.get(..SHORT_COMMIT);
-            let name = branch.as_deref().or(short).unwrap_or("work");
-            format!("{from}/{name}")
-        }
-    }
-}
-
-fn place_branch(git: &Git, wanted: &str, commit: &str) -> Result<(String, bool)> {
-    let checkouts = git.line(["worktree", "list", "--porcelain"])?;
-    for number in 1..100 {
-        let name = match number {
-            1 => wanted.to_owned(),
-            _ => format!("{wanted}-{number}"),
-        };
-        git.run(["check-ref-format", "--branch", &name])?;
-        let full = format!("{HEADS}{name}");
-        let nothing = "0".repeat(commit.len());
-        let old = match commit_at(git, &full) {
-            Ok(old) if old == commit => return Ok((name, true)),
-            Ok(old) => {
-                let is_checked_out = checkouts
-                    .lines()
-                    .any(|line| line.strip_prefix("branch ") == Some(&full));
-                let only_adds = git.succeeds(["merge-base", "--is-ancestor", &old, commit])?;
-                if is_checked_out || !only_adds {
-                    continue;
-                }
-                old
-            }
-            Err(_) => nothing,
-        };
-        git.run(["update-ref", "--no-deref", &full, commit, &old])?;
-        return Ok((name, false));
-    }
-    bail!("no branch name is free for it")
 }
 
 #[cfg(test)]

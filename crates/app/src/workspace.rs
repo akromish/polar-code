@@ -329,9 +329,7 @@ pub struct Workspace {
     peek_armed: bool,
     peek_timer: Option<Task<()>>,
     problem: Option<SharedString>,
-    notice: Option<SharedString>,
     copying: Option<Copying>,
-    returning: HashMap<ThreadId, Task<()>>,
     hovered_row: Option<ThreadId>,
     row_menu: Option<RowMenu>,
     asking: Option<Question>,
@@ -383,7 +381,6 @@ enum RowAction {
     MarkUnread,
     Rename,
     CopyLink,
-    BringBack,
     Delete,
     Discard,
 }
@@ -413,7 +410,6 @@ impl RowAction {
             Self::MarkUnread => "Mark as unread",
             Self::Rename => "Rename\u{2026}",
             Self::CopyLink => "Copy link",
-            Self::BringBack => "Bring back as a branch",
             Self::Delete => "Delete",
             Self::Discard => "Discard",
         }
@@ -792,9 +788,7 @@ impl Workspace {
             peek_armed: true,
             peek_timer: None,
             problem: startup_problem.or(list_problem),
-            notice: None,
             copying: None,
-            returning: HashMap::new(),
             hovered_row: None,
             row_focus: HashMap::new(),
             was_beside: None,
@@ -1781,7 +1775,6 @@ impl Workspace {
                 ThreadViewEvent::MenuRequested(position) => {
                     this.open_title_menu(id.clone(), *position, cx);
                 }
-                ThreadViewEvent::BringBack => this.bring_back(&id, cx),
                 ThreadViewEvent::ShowBackground => this.show_background(&id, window, cx),
                 ThreadViewEvent::ShowSubagents => this.show_subagents(window, cx),
                 ThreadViewEvent::OpenOnPage => this.select(id.clone(), window, cx),
@@ -2170,10 +2163,7 @@ impl Workspace {
         let activity = self.activity(&id, cx);
         let section = meta.section(families.now, families.is_running(&id, activity));
         let can_mark_unread = !activity.is_in_turn() && meta.can_mark_unread(families.now);
-        let mut offered = RowAction::offered_in(section, can_mark_unread);
-        if self.can_bring_back(&id) {
-            offered.insert(offered.len() - 1, RowAction::BringBack);
-        }
+        let offered = RowAction::offered_in(section, can_mark_unread);
         self.row_menu = Some(RowMenu {
             id,
             position,
@@ -2222,7 +2212,6 @@ impl Workspace {
                 Some(RowAction::MarkUnread) => self.change(&id, &Change::Unread, cx),
                 Some(RowAction::Rename) => self.ask_to_rename(id, window, cx),
                 Some(RowAction::CopyLink) => self.copy_link(&id, cx),
-                Some(RowAction::BringBack) => self.bring_back(&id, cx),
                 Some(RowAction::Delete) => self.ask_to_delete(id, window, cx),
                 Some(RowAction::Discard) => self.ask_to_discard(id, window, cx),
                 None => {}
@@ -3741,7 +3730,6 @@ impl Render for Workspace {
                     .when(!fills_window, |row| row.child(main))
                     .children(panel),
             )
-            .children(self.render_notice(cx))
             .children(self.problem.clone().map(problem_banner))
             .when(self.sidebar_hidden, |root| {
                 root.child(self.render_pointer_watch(cx))

@@ -406,10 +406,8 @@ stays picked.
   machine needs git but no sign-in to GitHub.
 - Uncommitted changes and the ignored files your `.worktreeinclude` names go only if
   you say so. The app asks each time and names them, because they can hold secrets.
-- "Bring back as a branch", in the chat's header and in its menu in the sidebar, gets
-  the chat's commits as a branch in your repo here, which is looked for in your base
-  folder. It never changes a branch you
-  are on. Ask the agent to commit first: what is not committed stays there.
+- To get the work back, ask the agent to push its branch and fetch it here. For that
+  the machine has to be able to push to the repo's remote.
 - Dependencies, compilers and databases are not copied, and neither are submodules
   or files in Git LFS. A folder without git cannot be copied.
 
