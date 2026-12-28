@@ -10,11 +10,18 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 use async_channel::Receiver;
+use polar_core::changes::{Look, Side, Wanted};
+use polar_core::pulls::{
+    Attempt, Check, Follow, Method, NewCommit, NewRequest, Opening, Outcome, PullChange, Stage,
+    State, Step,
+};
 use polar_core::{
     Cancel, ChatState, FollowUp, GitRoute, HarnessId, HarnessRegistry, Item, ItemKind, Load,
-    Luggage, Message, Snapshot, ThreadId, ThreadMeta, ThreadStore, files,
+    Luggage, Message, PullReport, PullRequest, Snapshot, ThreadId, ThreadMeta, ThreadStore,
+    Worktree, files,
 };
 use polar_engine::{Action, Taken};
+use polar_forge::FakeForge;
 use polar_harness_replay::ReplayHarness;
 use polar_mcp::ToolOutput;
 use polar_remote::wire::{ActReply, KeptFile, ToApp};
@@ -56,11 +63,12 @@ fn long_turn() -> String {
 struct Pc {
     dir: tempfile::TempDir,
     host: Mutex<Host>,
+    forge: Arc<FakeForge>,
     script: String,
     delay: Duration,
 }
 
-fn started(dir: &tempfile::TempDir, script: &str, delay: Duration) -> Host {
+fn started(dir: &tempfile::TempDir, script: &str, delay: Duration, forge: Arc<FakeForge>) -> Host {
     let script = script.to_owned();
     let options = HostOptions {
         store: ThreadStore::open(dir.path()).unwrap(),
@@ -74,6 +82,7 @@ fn started(dir: &tempfile::TempDir, script: &str, delay: Duration) -> Host {
             harnesses
         }),
         tools: None,
+        forge,
         home: dir.path().to_owned(),
         load: Arc::new(|| Ok(LOAD)),
     };
@@ -83,8 +92,10 @@ fn started(dir: &tempfile::TempDir, script: &str, delay: Duration) -> Host {
 impl Pc {
     fn new(script: &str, delay: Duration) -> Arc<Self> {
         let dir = tempfile::tempdir().unwrap();
+        let forge = Arc::new(FakeForge::default());
         Arc::new(Self {
-            host: Mutex::new(started(&dir, script, delay)),
+            host: Mutex::new(started(&dir, script, delay, forge.clone())),
+            forge,
             dir,
             script: script.to_owned(),
             delay,
@@ -92,7 +103,8 @@ impl Pc {
     }
 
     fn restart(&self) {
-        *self.host.lock().unwrap() = started(&self.dir, &self.script, self.delay);
+        *self.host.lock().unwrap() =
+            started(&self.dir, &self.script, self.delay, self.forge.clone());
     }
 
     fn items(&self, chat: &ThreadId) -> Vec<Item> {
@@ -360,6 +372,7 @@ fn a_message_whose_answer_got_lost_is_sent_once() {
 
     let last = mac.submit(&chat, "Three");
     assert_eq!(last.wait().unwrap().acted.taken, Taken::Message);
+    mac.until(|mac| matches!(mac.standing, Some(Standing::Offline { .. })));
     mac.chat = None;
     mac.until(|mac| {
         mac.chat.is_some() && is_done(mac) && said(mac.state().transcript().items()).len() == 3
@@ -367,6 +380,212 @@ fn a_message_whose_answer_got_lost_is_sent_once() {
     let items = pc.items(&chat);
     assert_eq!(said(&items), ["One", "Two", "Three"]);
     assert_eq!(mac.state().transcript().items(), items);
+}
+
+const OPENS_A_REQUEST: &str = r#"{"type":"turn_started"}
+{"type":"item_started","item":{"id":"t","kind":"tool_call","name":"Bash","input":"gh pr create --fill","output":null,"status":"running"}}
+{"type":"item_completed","item":{"id":"t","kind":"tool_call","name":"Bash","input":"gh pr create --fill","output":"https://github.com/acme/app/pull/42\n","status":"succeeded"}}
+{"type":"turn_ended","outcome":{"status":"completed"}}"#;
+
+fn checkout(folder: &std::path::Path) {
+    std::fs::create_dir_all(folder).unwrap();
+    let address = "https://github.com/acme/app.git";
+    for args in [
+        &["init", "--quiet", "-b", "polar/cache"][..],
+        &["remote", "add", "origin", address],
+    ] {
+        let mut git = std::process::Command::new("git");
+        let done = git.args(args).current_dir(folder).output().unwrap();
+        assert!(done.status.success(), "{done:?}");
+    }
+}
+
+#[test]
+fn the_agent_is_asked_once_about_its_pull_request_though_the_answer_got_lost() {
+    let pc = Pc::new(OPENS_A_REQUEST, Duration::ZERO);
+    let meta = pc.new_chat();
+    checkout(&meta.working_dir);
+    let failed = Check {
+        name: "test".into(),
+        workflow: None,
+        outcome: Outcome::Failed,
+        is_required: false,
+        job: Some(7),
+        address: None,
+        ended_at: None,
+    };
+    pc.forge.put(PullRequest {
+        checks: vec![failed],
+        ..FakeForge::request()
+    });
+    let mut mac = Mac::connect(&pc);
+    let chat = mac.start(meta, "Open a pull request");
+    mac.until(is_done);
+
+    let ask = Ask::Pull {
+        chat: chat.clone(),
+        refresh: false,
+    };
+    let report = mac.link.ask::<PullReport>(ask).wait().unwrap();
+    assert_eq!(report.trouble, None);
+    assert_eq!(report.request.map(|request| request.number), Some(42));
+    mac.until(|mac| {
+        let links = &mac.state().meta().pull_requests;
+        links
+            .iter()
+            .any(|link| link.label() == "#42 1 check failed")
+    });
+    let ask = Ask::PullLog {
+        chat: chat.clone(),
+        job: 7,
+    };
+    let log = mac.link.ask::<String>(ask).wait().unwrap();
+    assert!(log.contains("exit code 1"), "{log}");
+
+    let is_followed = |mac: &Mac| mac.state().meta().following.is_some();
+    for (how, wanted) in [(Follow::On, true), (Follow::Off, false)] {
+        let chat = chat.clone();
+        let done = mac.link.ask::<()>(Ask::PullFollow { chat, how });
+        done.wait().unwrap();
+        mac.until(|mac| is_followed(mac) == wanted);
+    }
+
+    mac.cable.is_deaf.store(true, Ordering::SeqCst);
+    let step = Step::FixChecks;
+    let asked = mac.link.ask::<()>(Ask::PullStep {
+        chat: chat.clone(),
+        step,
+    });
+    let deadline = Instant::now() + PATIENCE;
+    while said(&pc.items(&chat)).len() < 2 {
+        assert!(Instant::now() < deadline, "the agent was never asked");
+        thread::sleep(Duration::from_millis(1));
+    }
+    mac.cable.cut();
+    asked.wait().unwrap();
+    mac.until(|mac| matches!(mac.standing, Some(Standing::Offline { .. })));
+    mac.chat = None;
+    mac.until(|mac| mac.chat.is_some() && is_done(mac));
+    let items = pc.items(&chat);
+    assert_eq!(said(&items).len(), 2);
+    assert_eq!(mac.state().transcript().items(), items);
+
+    pc.forge.put(FakeForge::request());
+    let refused = mac.link.ask::<()>(Ask::PullStep { chat, step }).wait();
+    let problem = refused.unwrap_err().to_string();
+    assert!(problem.contains("Ready to merge"), "{problem}");
+}
+
+#[test]
+fn a_request_is_merged_once_though_the_answer_got_lost() {
+    let pc = Pc::new(OPENS_A_REQUEST, Duration::ZERO);
+    let meta = pc.new_chat();
+    checkout(&meta.working_dir);
+    pc.forge.put(FakeForge::request());
+    let mut mac = Mac::connect(&pc);
+    let chat = mac.start(meta, "Open a pull request");
+    mac.until(is_done);
+    let ask = Ask::Pull {
+        chat: chat.clone(),
+        refresh: true,
+    };
+    let report = mac.link.ask::<PullReport>(ask).wait().unwrap();
+    let commit = report.request.unwrap().commit;
+
+    mac.cable.is_deaf.store(true, Ordering::SeqCst);
+    let change = PullChange::Merge {
+        method: Method::Squash,
+        commit,
+    };
+    let merged = mac.link.ask::<PullReport>(Ask::PullChange {
+        chat: chat.clone(),
+        change: change.clone(),
+    });
+    let deadline = Instant::now() + PATIENCE;
+    while pc.forge.changes().is_empty() {
+        assert!(Instant::now() < deadline, "nothing was merged");
+        thread::sleep(Duration::from_millis(1));
+    }
+    mac.cable.cut();
+    let report = merged.wait().unwrap();
+    assert_eq!(report.request.unwrap().state, State::Merged);
+    assert_eq!(pc.forge.changes(), std::slice::from_ref(&change));
+
+    let again = Ask::PullChange { chat, change };
+    let refused = mac.link.ask::<PullReport>(again).wait().unwrap_err();
+    assert!(refused.to_string().contains("Merged"), "{refused}");
+    assert_eq!(pc.forge.changes().len(), 1);
+}
+
+#[test]
+fn a_request_is_opened_once_though_the_answer_got_lost() {
+    let pc = Pc::new(OPENS_A_REQUEST, Duration::ZERO);
+    let mut meta = pc.new_chat();
+    let folder = meta.working_dir.clone();
+    checkout(&folder);
+    let hub = pc.dir.path().join("hub.git");
+    let hub = hub.to_str().unwrap();
+    let git = |args: &[&str]| {
+        let mut git = std::process::Command::new("git");
+        let done = git.args(args).current_dir(&folder).output().unwrap();
+        assert!(done.status.success(), "{done:?}");
+    };
+    git(&["init", "--quiet", "--bare", hub]);
+    git(&["config", "remote.origin.pushurl", hub]);
+    git(&["config", "user.name", "Test"]);
+    git(&["config", "user.email", "test@example.com"]);
+    git(&["commit", "--quiet", "--allow-empty", "-m", "First"]);
+    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    std::fs::write(folder.join("cache.txt"), "one\n").unwrap();
+    meta.worktree = Some(Worktree {
+        path: folder.clone(),
+        source: pc.dir.path().join("source"),
+        branch: "polar/cache".into(),
+        base: "a".repeat(40),
+        left_at: None,
+        from: None,
+        merged: None,
+    });
+    let mut mac = Mac::connect(&pc);
+    let chat = mac.start(meta, "Add a cache");
+    mac.until(is_done);
+    let ask = Ask::PullOpening {
+        chat: chat.clone(),
+        base: None,
+    };
+    let opening = mac.link.ask::<Option<Opening>>(ask).wait().unwrap();
+    let opening = opening.expect("there is something to open");
+    let new = NewRequest {
+        repository: opening.repository,
+        branch: opening.branch,
+        base: opening.base,
+        title: "Add a cache".into(),
+        text: String::new(),
+        is_draft: false,
+        commit: Some(NewCommit {
+            files: vec!["cache.txt".into()],
+            message: "Add a cache".into(),
+        }),
+    };
+
+    mac.cable.is_deaf.store(true, Ordering::SeqCst);
+    let opened = mac.link.ask::<Attempt>(Ask::PullOpen {
+        chat: chat.clone(),
+        new,
+    });
+    let deadline = Instant::now() + PATIENCE;
+    while pc.forge.created().is_empty() {
+        assert!(Instant::now() < deadline, "nothing was opened");
+        thread::sleep(Duration::from_millis(1));
+    }
+    mac.cable.cut();
+    let Attempt::Done(report) = opened.wait().unwrap() else {
+        panic!("it was not opened");
+    };
+    assert_eq!(report.request.unwrap().number, 42);
+    assert_eq!(pc.forge.created().len(), 1);
+    let stage = mac.link.ask::<Option<Stage>>(Ask::PullStage(chat));
+    assert_eq!(stage.wait().unwrap(), None);
 }
 
 #[test]
@@ -495,6 +714,33 @@ fn files_are_read_and_kept_on_the_other_machine() {
         .wait()
         .unwrap();
     assert_eq!(contents, Err(files::Unreadable::Missing));
+}
+
+#[test]
+fn what_changed_is_read_on_the_other_machine() {
+    let pc = Pc::new(&long_turn(), Duration::ZERO);
+    let mac = Mac::connect(&pc);
+    let folder = pc.dir.path().join("app");
+    let look = |seen| {
+        let wanted = Wanted {
+            folder: folder.clone(),
+            start: None,
+            side: Side::Branch,
+            seen,
+        };
+        mac.link.ask::<Look>(Ask::Changes(wanted)).wait().unwrap()
+    };
+    assert_eq!(look(None), Look::Gone);
+    checkout(&folder);
+    std::fs::write(folder.join("a.txt"), "one\ntwo\n").unwrap();
+    let Look::Changes(changes) = look(None) else {
+        panic!("nothing has changed");
+    };
+    assert_eq!(
+        (changes.files[0].path.as_str(), changes.added()),
+        ("a.txt", 2)
+    );
+    assert_eq!(look(Some(changes.mark())), Look::Same);
 }
 
 #[test]

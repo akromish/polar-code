@@ -3,9 +3,13 @@ use std::path::PathBuf;
 
 use anyhow::{Context as _, Result, bail};
 use polar_core::carry::{Delivery, Identity};
+use polar_core::changes::Wanted;
 use polar_core::delegation::Outline;
 use polar_core::message::as_base64;
-use polar_core::{Excerpt, HarnessId, Message, Model, ThreadId, ThreadMeta, TitleChoice, Version};
+use polar_core::pulls::{Follow, NewRequest, PullChange, Step};
+use polar_core::{
+    Excerpt, HarnessId, MergedChats, Message, Model, ThreadId, ThreadMeta, TitleChoice, Version,
+};
 use polar_engine::{Acted, Action, Glance, News, Watched};
 use polar_mcp::ToolOutput;
 use serde::de::DeserializeOwned;
@@ -14,7 +18,7 @@ use serde_json::Value;
 
 use crate::harnesses::HarnessInfo;
 
-pub const PROTOCOL: u32 = 8;
+pub const PROTOCOL: u32 = 11;
 
 pub const BUILD: &str = env!("POLAR_HOST_BUILD");
 
@@ -71,6 +75,7 @@ pub enum Ask {
         files: Vec<KeptFile>,
     },
     NameWith(Naming),
+    AfterAMerge(MergedChats),
     Fate(ThreadId),
     Folders(PathBuf),
     Source(PathBuf),
@@ -81,6 +86,47 @@ pub enum Ask {
         harness: HarnessId,
         wanted: Version,
     },
+    Pull {
+        chat: ThreadId,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        refresh: bool,
+    },
+    PullStep {
+        chat: ThreadId,
+        step: Step,
+    },
+    PullChange {
+        chat: ThreadId,
+        change: PullChange,
+    },
+    PullFollow {
+        chat: ThreadId,
+        how: Follow,
+    },
+    PullLog {
+        chat: ThreadId,
+        job: u64,
+    },
+    PullOpening {
+        chat: ThreadId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<String>,
+    },
+    PullDraft {
+        chat: ThreadId,
+        base: String,
+    },
+    PullOpen {
+        chat: ThreadId,
+        new: NewRequest,
+    },
+    PullPush(ThreadId),
+    PullStage(ThreadId),
+    PullStop(ThreadId),
+    PullTell {
+        chat: ThreadId,
+        message: Message,
+    },
     Models(HarnessId),
     Search(String),
     Image {
@@ -89,13 +135,7 @@ pub enum Ask {
     },
     Read(PathBuf),
     List(PathBuf),
-    Changes {
-        folder: PathBuf,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        since: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        seen: Option<u64>,
-    },
+    Changes(Wanted),
     Stamp(PathBuf),
     Tail {
         path: PathBuf,
@@ -135,6 +175,13 @@ impl Ask {
                 | Self::TakeReturned(_)
                 | Self::Keep { .. }
                 | Self::Update { .. }
+                | Self::PullStep { .. }
+                | Self::PullChange { .. }
+                | Self::PullFollow { .. }
+                | Self::PullOpen { .. }
+                | Self::PullPush(_)
+                | Self::PullStop(_)
+                | Self::PullTell { .. }
                 | Self::MakeRoom { .. }
                 | Self::Unpack { .. }
         )

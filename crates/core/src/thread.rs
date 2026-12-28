@@ -10,6 +10,7 @@ use crate::follow_up::Queued;
 use crate::handoff::{Handoff, Parked};
 use crate::harness::HarnessId;
 use crate::model::Effort;
+use crate::pulls::{Following, Paused, PullLink};
 use crate::snooze::Snooze;
 use crate::worktree::{LeftAt, Worktree};
 
@@ -116,6 +117,10 @@ pub struct ThreadMeta {
     pub beside: Option<Beside>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reports_to: Vec<ThreadId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pull_requests: Vec<PullLink>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub following: Option<Following>,
     #[serde(skip)]
     pub machine: Option<String>,
 }
@@ -169,6 +174,8 @@ impl ThreadMeta {
             parent: None,
             beside: None,
             reports_to: Vec::new(),
+            pull_requests: Vec::new(),
+            following: None,
             machine: None,
         }
     }
@@ -256,6 +263,9 @@ impl ThreadMeta {
         self.completed_at = self.status_changed_at.filter(|_| completed);
         self.snoozed = None;
         self.unseen = None;
+        if completed {
+            self.following = None;
+        }
         true
     }
 
@@ -287,6 +297,40 @@ impl ThreadMeta {
             self.unseen = None;
         }
         self.forget_report_to(receiver)
+    }
+
+    pub fn set_merged(&mut self, branch: &str, commit: &str) -> bool {
+        let worktree = self.worktree.as_mut();
+        let Some(worktree) = worktree.filter(|worktree| worktree.branch == branch) else {
+            return false;
+        };
+        let commit = Some(commit.to_owned());
+        let changed = worktree.merged != commit;
+        worktree.merged = commit;
+        changed
+    }
+
+    pub fn set_pull_requests(&mut self, links: &[PullLink]) -> bool {
+        let changed = self.pull_requests != links;
+        self.pull_requests = links.to_vec();
+        changed
+    }
+
+    pub fn set_following(&mut self, following: Option<&Following>) -> bool {
+        let changed = self.following.as_ref() != following;
+        self.following = following.cloned();
+        changed
+    }
+
+    pub(crate) fn follow_after(&mut self, outcome: &TurnOutcome) {
+        let because = match outcome {
+            TurnOutcome::Completed => return,
+            TurnOutcome::Failed { .. } => Paused::Failed,
+            TurnOutcome::Interrupted => Paused::Stopped,
+        };
+        if let Some(following) = &mut self.following {
+            following.pause(because);
+        }
     }
 
     pub fn rename(&mut self, title: &str) -> bool {
@@ -462,6 +506,7 @@ mod tests {
         assert_eq!(meta.in_status_since(9), 2);
         assert!(meta.queue.is_empty());
         assert_eq!((&meta.parent, meta.reports_to.len()), (&None, 0));
+        assert!(meta.pull_requests.is_empty() && meta.following.is_none());
         let written = serde_json::to_value(&meta).unwrap();
         for left_out in [
             "queue",
@@ -469,6 +514,8 @@ mod tests {
             "reports_to",
             "wants_folder",
             "own_folder",
+            "pull_requests",
+            "following",
         ] {
             assert!(written.get(left_out).is_none(), "{left_out}");
         }

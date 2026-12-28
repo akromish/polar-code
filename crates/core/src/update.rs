@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::files;
-use crate::git;
+use crate::program;
 
 const PATIENCE_FOR_A_VERSION: Duration = Duration::from_secs(20);
 const PATIENCE_FOR_AN_UPDATE: Duration = Duration::from_secs(30 * 60);
@@ -212,7 +212,7 @@ fn finish(mut command: Command, patience: Duration) -> Result<Finished> {
             break Some(status);
         }
         if started.elapsed() > patience {
-            git::stop(&mut child);
+            program::stop(&mut child);
             break None;
         }
         thread::sleep(POLL);

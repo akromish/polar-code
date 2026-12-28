@@ -109,6 +109,8 @@ fn worktree_at(path: &Path) -> Worktree {
         branch: "polar/fix-it".into(),
         base: "abc".into(),
         left_at: None,
+        from: None,
+        merged: None,
     }
 }
 

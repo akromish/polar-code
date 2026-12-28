@@ -9,6 +9,7 @@ use polar_core::{
     ThreadMeta, ThreadStore, Unseen,
 };
 use polar_engine::{Action, AppTools, Engine, EngineOptions, Input, Notice, Taken};
+use polar_forge::FakeForge;
 use polar_harness_replay::ReplayHarness;
 use polar_mcp::{BridgeArgs, Call, Content, Request, ToolOutput, bridge_args};
 use serde_json::{Value, json};
@@ -89,6 +90,7 @@ fn rig(tools: impl FnOnce(&tempfile::TempDir) -> Option<AppTools>) -> Rig {
         store: ThreadStore::open(dir.path()).unwrap(),
         harnesses,
         tools: tools(&dir),
+        forge: Arc::new(FakeForge::default()),
         post: Arc::new(move |input| {
             sender.send(input).ok();
         }),

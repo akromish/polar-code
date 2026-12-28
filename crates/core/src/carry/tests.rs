@@ -227,6 +227,7 @@ fn a_repository_that_is_there_gets_a_worktree_and_its_checkout_is_left_alone() {
     let made = create(&there, "Tune it", &[], Some(&carried), &Cancel::default()).unwrap();
     let worktree = &made.worktree.path;
     assert_eq!(made.worktree.base, mine);
+    assert_eq!(made.worktree.from, None, "its branch is not here");
     assert_eq!(git(worktree, &["rev-parse", "HEAD"]), mine);
     assert_eq!(read(worktree, "tune.txt"), "23 MHz\n");
     assert_eq!(git(worktree, &["status", "--porcelain"]), "M tune.txt");

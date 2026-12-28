@@ -631,6 +631,8 @@ mod tests {
             branch: "polar/fix".into(),
             base: "abc".into(),
             left_at: None,
+            from: None,
+            merged: None,
         });
         let subagent = in_folder(200, &inside, Some("api"));
         let draft = Draft::new(registry(), &[parent, subagent], None, None, Ask);

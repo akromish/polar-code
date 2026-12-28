@@ -1,6 +1,6 @@
 # Privacy policy for Polar Code
 
-Effective and last updated: 2026-12-24
+Effective and last updated: 2026-12-28
 
 Polar Code is a free, open-source Mac app by
 [akromish](https://github.com/akromish). It has no account and no server of its
@@ -55,7 +55,10 @@ receives under its own policy.
   and start other agents, for example when you refer to a chat or ask for
   several agents. What one of your chats holds can this way reach another agent
   and its model provider. Unless you turn titles off, the first message of a chat is also sent to
-  your default agent, or the one you chose in Settings, to name it.
+  your default agent, or the one you chose in Settings, to name it. When you press "Create
+  pull request", the same agent gets what the branch changes, the chat's first message and
+  last answer, the latest commits' titles and the repository's template, to write the
+  title and the description. With titles off nothing is sent for that.
   See the policies of [Anthropic](https://www.anthropic.com/legal/privacy) and
   [OpenAI](https://openai.com/policies/privacy-policy/), or of the provider you
   set up.
@@ -91,6 +94,20 @@ receives under its own policy.
   which version you have. You can turn this off in Settings. When you press "Update",
   the agent's own updater downloads the new version from its maker, on the machine
   that is being updated.
+- **GitHub**, about the pull requests of your chats, if you have its `gh` program and are
+  signed in with it. The app asks through `gh`, with your account, on the machine the chat
+  runs on: which request belongs to a chat's branch, and how it stands. It does so when a
+  turn ends, about every ten minutes while a request is open, and more often while you look
+  at it. With "Follow up" on it asks every two minutes, every 30 seconds while checks run, and
+  also whether the people who commented can push to the repository. It changes something there only when you press "Merge", "Merge when ready", "Mark as
+  ready", "Update branch", "Push" or the button of the form for a new pull request, or when your
+  agent opens or merges one with the app's tools. Opening one sends the branch's commits with
+  git, and the title and the description you see in the form. Which request a
+  chat has, how it stands and the commit that was merged are saved with the chat; its comments
+  and logs are not, unless they go to the agent. "Fix checks" and "Address comments" send
+  them, "Follow up" does so by itself for as long as it is on, and the agent can read them with a tool of the app, so they reach the agent's model
+  provider. See
+  [GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 - **OpenRouter**, when the app starts and about once a day while it runs, for its public
   list of models, which has the coding scores shown in the model menu. The request is
   the same for everyone: it does not say which models or agents you use. The list is

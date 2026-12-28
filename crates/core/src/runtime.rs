@@ -16,7 +16,6 @@ use crate::event::{
     Attachment, HarnessEvent, Image, Item, ItemKind, PermissionMode, Response, TurnOutcome,
 };
 use crate::follow_up::{FollowUp, Queued};
-use crate::git::Cancel;
 use crate::handoff::{Handoff, History, Parked, Told, is_command, was_read};
 use crate::harness::{
     Harness, HarnessId, HarnessRegistry, Session, SessionHandle, SessionOptions, ToolServer,
@@ -26,6 +25,8 @@ use crate::model::RunSettings;
 use crate::own_folder;
 use crate::paths;
 use crate::plan::PLAN_FLAG;
+use crate::program::Cancel;
+use crate::pulls::{Following, PullLink};
 use crate::snooze::Snooze;
 use crate::state::{ChatState, Next, Preparing};
 use crate::store::ThreadStore;
@@ -450,6 +451,7 @@ impl ThreadRuntime {
             }
         };
         self.carries_history = self.has_untold() && !is_command(&message.text);
+        let is_theirs = message.origin.is_none();
         let returnable = message.clone();
         let handoff = self.state.meta.handoff.clone();
         self.state
@@ -486,6 +488,9 @@ impl ThreadRuntime {
             Order::new(work, cancel)
         });
         self.state.meta.set_completed(false);
+        if is_theirs && let Some(following) = &mut self.state.meta.following {
+            following.hear_the_user();
+        }
         if by == SentBy::User {
             self.state.meta.set_snoozed(None);
         }
@@ -632,6 +637,9 @@ impl ThreadRuntime {
             },
             None => TurnOutcome::Interrupted,
         });
+        if let Some(outcome) = &self.state.last_outcome {
+            self.state.meta.follow_after(outcome);
+        }
         self.state.meta.unseen = problem.as_ref().map(|_| Unseen::Failure);
         if problem.is_some() {
             self.state.meta.set_snoozed(None);
@@ -742,6 +750,21 @@ impl ThreadRuntime {
 
     pub fn reported_to(&mut self, receiver: &ThreadId) -> Update {
         let changed = self.state.meta.reported_to(receiver);
+        self.meta_update(changed)
+    }
+
+    pub fn set_merged(&mut self, branch: &str, commit: &str) -> Update {
+        let changed = self.state.meta.set_merged(branch, commit);
+        self.meta_update(changed)
+    }
+
+    pub fn set_pull_requests(&mut self, links: &[PullLink]) -> Update {
+        let changed = self.state.meta.set_pull_requests(links);
+        self.meta_update(changed)
+    }
+
+    pub fn set_following(&mut self, following: Option<&Following>) -> Update {
+        let changed = self.state.meta.set_following(following);
         self.meta_update(changed)
     }
 
@@ -1103,6 +1126,7 @@ impl ThreadRuntime {
                 if matches!(outcome, TurnOutcome::Failed { .. }) {
                     self.state.meta.set_snoozed(None);
                 }
+                self.state.meta.follow_after(outcome);
                 self.state.meta.unseen = Unseen::after(outcome);
                 self.state.last_outcome = Some(outcome.clone());
                 self.state.meta.touch();

@@ -4,6 +4,7 @@ mod desk;
 mod drafts;
 mod families;
 mod machines;
+mod pulls;
 mod roster;
 mod updates;
 mod visits;
@@ -21,19 +22,22 @@ use gpui::{
     Div, ElementId, Entity, FocusHandle, FontWeight, HighlightStyle, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels,
     Point, Rgba, Role, ScrollHandle, SharedString, Stateful, StyledText, Subscription, Task,
-    Window, canvas, div, ease_in_out, prelude::*, px, relative,
+    WeakEntity, Window, canvas, div, ease_in_out, prelude::*, px, relative,
 };
 use polar_core::delegation::Outline;
+use polar_core::pulls::{Method, Proposal, PullChange};
 use polar_core::{
     Activity, ChatRef, CompletedWorktrees, Direction, Draft, Drafts, Excerpt, Fate, FileLink,
-    FollowUp, HarnessId, HarnessRegistry, Machine, Matches, Message, MessageSearch, Model,
-    ModelOrder, ModelScores, PermissionChoice, Query, Section, Sections, Settings, Snooze,
+    FollowUp, HarnessId, HarnessRegistry, Machine, Matches, MergedChats, Message, MessageSearch,
+    Model, ModelOrder, ModelScores, PermissionChoice, Query, Section, Sections, Settings, Snooze,
     SnoozeChoice, ThemeChoice, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice,
     Unseen, UpdateChecks, Visit, Visits, Worktree, age_label, delegation, files, now_millis, paths,
     snooze_choices, worktree,
 };
 use polar_engine::office::{self, Change};
+use polar_engine::pulls::{self as following, Pulls, Surroundings};
 use polar_engine::{AppTools, ModelLists, Office};
+use polar_forge::Forge;
 use polar_mcp::{AppTool, BrowserTool, Call, ToolOutput};
 use polar_quran::QuranSource;
 use polar_remote::{ReadLoad, SetUp};
@@ -53,6 +57,7 @@ use crate::home_view::{HomeEvent, HomeView, ThisMac, Turn};
 use crate::known_scores::{FindScores, KnownScores, OrderChosen};
 use crate::message_input::MessageInput;
 use crate::panel::{Kind, Opened, Panel, PanelEvent};
+use crate::pull_view::PullView;
 use crate::quran_view::{LOOK_AGAIN, QuranEvent, QuranView};
 use crate::settings_view::{SavedChoices, SettingsEvent, SettingsView};
 use crate::theme;
@@ -65,6 +70,9 @@ use crate::ui::{
 };
 use crate::updates_view::{FindOffer, UpdatesEvent, UpdatesView};
 use crate::usage_view::{UsageClosed, UsageView};
+
+#[cfg(test)]
+pub(crate) use self::pulls::TICK as PULL_TICK;
 
 const SIDEBAR_WIDTH: f32 = 260.;
 const MACHINE_MAX_WIDTH: f32 = 96.;
@@ -245,6 +253,7 @@ pub struct WorkspaceOptions {
     pub follow_up: FollowUp,
     pub title_model: TitleChoice,
     pub completed_worktrees: CompletedWorktrees,
+    pub merged_chats: MergedChats,
     pub update_checks: UpdateChecks,
     pub model_scores: ModelScores,
     pub model_order: ModelOrder,
@@ -266,6 +275,8 @@ pub struct WorkspaceOptions {
     pub connect: Connect,
     pub set_up: Arc<dyn SetUp>,
     pub find_offer: FindOffer,
+    pub forge: Arc<dyn Forge>,
+    pub surroundings: Surroundings,
     pub find_scores: FindScores,
     pub settings_file: PathBuf,
     pub startup_problem: Option<SharedString>,
@@ -303,6 +314,7 @@ pub struct Workspace {
     any_machine: bool,
     machines_dir: PathBuf,
     connect: Connect,
+    pulls: Pulls,
     set_up: Arc<dyn SetUp>,
     base: Option<PathBuf>,
     theme: ThemeChoice,
@@ -311,6 +323,7 @@ pub struct Workspace {
     follow_up: FollowUp,
     title_choice: TitleChoice,
     completed_worktrees: CompletedWorktrees,
+    merged_chats: MergedChats,
     models: Rc<ModelLists>,
     sidebar_width: f32,
     sidebar_hidden: bool,
@@ -428,6 +441,11 @@ enum Question {
     Discard {
         draft: ThreadId,
     },
+    Merge {
+        view: WeakEntity<PullView>,
+        proposal: Proposal,
+        method: Option<Method>,
+    },
     Bring(Box<Packing>),
     Rename {
         chat: ThreadId,
@@ -491,7 +509,7 @@ impl Doomed {
 
 struct RowStatus {
     label: SharedString,
-    brief: Option<&'static str>,
+    brief: Option<SharedString>,
     color: Rgba,
     working: bool,
 }
@@ -506,9 +524,9 @@ impl RowStatus {
         }
     }
 
-    fn briefly(self, brief: &'static str) -> Self {
+    fn briefly(self, brief: impl Into<SharedString>) -> Self {
         Self {
-            brief: Some(brief),
+            brief: Some(brief.into()),
             ..self
         }
     }
@@ -554,6 +572,7 @@ impl Workspace {
             follow_up,
             title_model,
             completed_worktrees,
+            merged_chats,
             update_checks,
             model_scores,
             model_order,
@@ -575,6 +594,8 @@ impl Workspace {
             connect,
             set_up,
             find_offer,
+            forge,
+            surroundings,
             find_scores,
             settings_file,
             startup_problem,
@@ -665,6 +686,7 @@ impl Workspace {
                     follow_up,
                     title_choice: title_model.clone(),
                     completed_worktrees,
+                    merged_chats,
                     update_checks,
                     model_scores,
                     dictation_words,
@@ -701,7 +723,12 @@ impl Workspace {
             window,
             |this, _, event: &LineInputEvent, window, cx| this.handle_search(event, window, cx),
         );
-        let activation = cx.observe_window_activation(window, |_, _, cx| cx.notify());
+        let activation = cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.pulls.look_soon(now_millis());
+            }
+            cx.notify();
+        });
         let appearance = cx.observe_window_appearance(window, |this, window, cx| {
             this.apply_theme(window, cx);
         });
@@ -736,6 +763,9 @@ impl Workspace {
             })
             .detach();
         }
+        let mut pulls = Pulls::new(forge);
+        pulls.after_a_merge(merged_chats);
+        pulls.work_in(surroundings);
         let mut workspace = Self {
             store,
             harnesses,
@@ -758,6 +788,7 @@ impl Workspace {
             any_machine,
             machines_dir,
             connect,
+            pulls,
             set_up,
             base,
             theme,
@@ -766,6 +797,7 @@ impl Workspace {
             follow_up,
             title_choice: title_model,
             completed_worktrees,
+            merged_chats,
             models: Rc::default(),
             sidebar_width: sidebar_width
                 .filter(|width| width.is_finite())
@@ -834,6 +866,7 @@ impl Workspace {
         workspace.keep_quran_current(cx);
         workspace.keep_worktrees_tidy(tidied, cx);
         workspace.keep_updates_known(cx);
+        workspace.keep_pulls_known(window, cx);
         workspace.apply_theme(window, cx);
         workspace.focus_home(window, cx);
         workspace.refresh_title_source(cx);
@@ -1142,6 +1175,10 @@ impl Workspace {
             Ok(AppTool::Browser(tool)) => tool,
             Ok(AppTool::Chat(tool)) => {
                 office::answer_chat_tool(&mut self.desk(window, cx), call, id, tool);
+                return;
+            }
+            Ok(AppTool::Pull(tool)) => {
+                following::answer_pull_tool(&mut self.desk(window, cx), call, &id, tool);
                 return;
             }
             Ok(AppTool::OpenFile { path, line }) => {
@@ -1490,6 +1527,10 @@ impl Workspace {
                 self.choose_completed_worktrees(*choice, cx);
                 Settings::write_one(&self.settings_file, "completed_worktrees", choice)
             }
+            SettingsEvent::MergedChatsChosen(choice) => {
+                self.choose_merged_chats(*choice);
+                Settings::write_one(&self.settings_file, "merged_chats", choice)
+            }
             SettingsEvent::UpdateChecksChosen(choice) => {
                 self.updates
                     .update(cx, |updates, cx| updates.choose_checks(*choice, cx));
@@ -1777,12 +1818,13 @@ impl Workspace {
                 }
                 ThreadViewEvent::ShowBackground => this.show_background(&id, window, cx),
                 ThreadViewEvent::ShowSubagents => this.show_subagents(window, cx),
+                ThreadViewEvent::ShowPull => this.show_pull(window, cx),
                 ThreadViewEvent::OpenOnPage => this.select(id.clone(), window, cx),
             },
         );
         let panel = cx.new(|cx| Panel::new(thread.clone(), self.terminal_command.clone(), cx));
         let panel_events = cx.subscribe_in(&panel, window, {
-            let view = view.downgrade();
+            let (view, thread) = (view.downgrade(), thread.downgrade());
             move |this, _, event: &PanelEvent, window, cx| match event {
                 PanelEvent::AddToChat(block) => {
                     if this.panel_fills_window() {
@@ -1793,6 +1835,20 @@ impl Workspace {
                 }
                 PanelEvent::StopRequested(subagent) => {
                     this.stop_chat(subagent, window, cx);
+                }
+                PanelEvent::Pull(ask) => {
+                    let id = thread.read_with(cx, |thread, _| thread.state().meta().id.clone());
+                    if let Ok(id) = id {
+                        this.answer_pull(&id, ask, window, cx);
+                    }
+                }
+                PanelEvent::Propose { to, proposal } => {
+                    let question = Question::Merge {
+                        view: to.clone(),
+                        method: proposal.methods.first().copied(),
+                        proposal: proposal.clone(),
+                    };
+                    this.ask(question, window, cx);
                 }
                 PanelEvent::SideChatRequested => this.open_side_chat(window, cx),
                 PanelEvent::FillWindow => this.fill_window(window, cx),
@@ -2350,6 +2406,17 @@ impl Workspace {
                 cx.notify();
             }
             Some(Question::Discard { draft }) => self.discard(&draft, window, cx),
+            Some(Question::Merge {
+                view,
+                proposal,
+                method,
+            }) => {
+                let change = PullChange::Merge {
+                    method: method.unwrap_or(Method::Merge),
+                    commit: proposal.commit,
+                };
+                view.update(cx, |view, cx| view.change(change, cx)).ok();
+            }
             Some(Question::Bring(packing)) => {
                 self.send_along(*packing, window, cx);
                 self.focus_current(window, cx);
@@ -2449,6 +2516,14 @@ impl Workspace {
     #[cfg(test)]
     pub(crate) fn problem(&self) -> Option<SharedString> {
         self.problem.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn asking_to_merge(&self) -> Option<Proposal> {
+        match &self.asking {
+            Some(Question::Merge { proposal, .. }) => Some(proposal.clone()),
+            _ => None,
+        }
     }
 
     #[cfg(test)]
@@ -2682,13 +2757,17 @@ impl Workspace {
         let woke = meta
             .woke_at(families.now)
             .map(|_| RowStatus::new("Woke up", theme::sidebar_accent()));
-        unseen.or(woke).or_else(|| {
-            let has_background = under.has_background() || glance.activity == Activity::Background;
-            has_background.then(|| {
-                RowStatus::new("Running in background", theme::sidebar_muted())
-                    .briefly("In background")
+        unseen
+            .or(woke)
+            .or_else(|| {
+                let has_background =
+                    under.has_background() || glance.activity == Activity::Background;
+                has_background.then(|| {
+                    RowStatus::new("Running in background", theme::sidebar_muted())
+                        .briefly("In background")
+                })
             })
-        })
+            .or_else(|| pulls::row_status(meta))
     }
 
     fn harness_badge(&self, meta: &ThreadMeta) -> gpui::AnyElement {
@@ -3158,11 +3237,45 @@ impl Workspace {
         ))
     }
 
+    fn render_method(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Some(Question::Merge {
+            proposal, method, ..
+        }) = &self.asking
+        else {
+            return None;
+        };
+        let options: Vec<(Method, &'static str)> = proposal
+            .methods
+            .iter()
+            .map(|method| (*method, method.label()))
+            .collect();
+        let chosen = (*method)?;
+        if options.len() == 1 {
+            let only = format!("Method: {}", chosen.label());
+            let only = div().text_color(theme::muted()).child(only);
+            return Some(only.into_any_element());
+        }
+        let this = cx.entity();
+        let choose = move |choice, _: &mut Window, cx: &mut App| {
+            this.update(cx, |this, cx| this.choose_method(choice, cx));
+        };
+        let segments = ui::segments("merge-method", "Method", &options, chosen, choose);
+        Some(div().pt_1().flex().child(segments).into_any_element())
+    }
+
+    pub(crate) fn choose_method(&mut self, choice: Method, cx: &mut Context<Self>) {
+        if let Some(Question::Merge { method, .. }) = &mut self.asking {
+            *method = Some(choice);
+            cx.notify();
+        }
+    }
+
     fn render_question(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let doomed = match self.asking.as_ref()? {
             Question::Delete { worktree, .. } => worktree.as_ref(),
             Question::Edit { .. }
             | Question::Discard { .. }
+            | Question::Merge { .. }
             | Question::Rename { .. }
             | Question::Bring(_) => None,
         };
@@ -3219,9 +3332,22 @@ impl Workspace {
                     "Discard",
                 )
             }
+            Question::Merge { proposal, .. } => (
+                proposal.question.clone(),
+                proposal.consequence.clone(),
+                match proposal.methods.is_empty() {
+                    true => "Put in the queue",
+                    false => "Merge",
+                },
+            ),
             Question::Bring(packing) => (packing.question(), packing.consequence(), "Send"),
             Question::Rename { .. } => ("Rename this chat".to_owned(), String::new(), "Rename"),
         };
+        let warnings = match self.asking.as_ref()? {
+            Question::Merge { proposal, .. } => proposal.warnings.clone(),
+            _ => Vec::new(),
+        };
+        let method = self.render_method(cx);
         let question = SharedString::from(question);
         let explained = [
             (!consequence.is_empty()).then_some(consequence),
@@ -3231,7 +3357,12 @@ impl Workspace {
             doomed.and_then(Doomed::consequence),
         ];
         let about_files = packing.map(|packing| packing.more()).unwrap_or_default();
-        let explained: Vec<String> = explained.into_iter().flatten().chain(about_files).collect();
+        let explained: Vec<String> = explained
+            .into_iter()
+            .flatten()
+            .chain(warnings)
+            .chain(about_files)
+            .collect();
         let description = explained.join(" ");
         let role = match name {
             Some(_) => Role::Dialog,
@@ -3263,6 +3394,7 @@ impl Workspace {
                     .into_iter()
                     .map(|consequence| div().text_color(theme::muted()).child(consequence)),
             )
+            .children(method)
             .children(packing.map(|packing| self.render_packing(packing, cx)))
             .children(name.map(|name| {
                 div()

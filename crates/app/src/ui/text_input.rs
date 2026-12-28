@@ -1,4 +1,4 @@
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 use std::path::PathBuf;
 
 use gpui::{
@@ -14,6 +14,8 @@ use polar_core::linked_chat;
 use crate::theme;
 
 const MAX_ROWS: usize = 8;
+
+const MAX_DOCUMENT_ROWS: usize = 16;
 
 const ROOM_AROUND_TEXT: f32 = 32.;
 
@@ -45,6 +47,7 @@ pub enum TextInputEvent {
 pub struct TextInput {
     state: Entity<TextareaState>,
     name: SharedString,
+    is_document: bool,
     menu_open: bool,
     _changes: Subscription,
 }
@@ -58,12 +61,31 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let name = placeholder.into();
+        Self::of(placeholder.into(), min_rows..=MAX_ROWS, false, window, cx)
+    }
+
+    pub fn document(
+        placeholder: impl Into<SharedString>,
+        min_rows: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let rows = min_rows..=MAX_DOCUMENT_ROWS;
+        Self::of(placeholder.into(), rows, true, window, cx)
+    }
+
+    fn of(
+        name: SharedString,
+        rows: RangeInclusive<usize>,
+        is_document: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let state = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder(name.clone())
-                .submit_on_enter(true)
-                .auto_grow(min_rows, MAX_ROWS)
+                .submit_on_enter(!is_document)
+                .auto_grow(*rows.start(), *rows.end())
         });
         let _changes = cx.subscribe(&state, |_, _, event: &InputEvent, cx| {
             if let InputEvent::Change = event {
@@ -73,6 +95,7 @@ impl TextInput {
         Self {
             state,
             name,
+            is_document,
             menu_open: false,
             _changes,
         }
@@ -234,13 +257,21 @@ impl TextInput {
 impl Render for TextInput {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let input = cx.entity().downgrade();
+        let is_document = self.is_document;
+        let (size, line_height) = match is_document {
+            true => (theme::LABEL_SIZE, theme::LABEL_LINE_HEIGHT),
+            false => (theme::PROSE_SIZE, theme::PROSE_LINE_HEIGHT),
+        };
         let field = Textarea::new(&self.state)
             .aria_label(self.name.clone())
             .appearance(false)
             .bordered(false)
-            .text_size(px(theme::PROSE_SIZE))
-            .line_height(px(theme::PROSE_LINE_HEIGHT))
+            .text_size(px(size))
+            .line_height(px(line_height))
             .on_paste(move |item, _, cx| {
+                if is_document {
+                    return false;
+                }
                 let Some(event) = attachable(item) else {
                     return false;
                 };

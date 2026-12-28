@@ -109,6 +109,9 @@ impl Worktree {
             cancel.check()?;
             Ok(problems)
         });
+        if filled.is_ok() {
+            self.forget_merged(&git).ok();
+        }
         filled.inspect_err(|_| {
             self.clear();
             if let Start::NewBranch { name, commit } = &start {

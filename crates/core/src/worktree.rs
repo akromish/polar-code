@@ -24,6 +24,7 @@ pub(crate) const BRANCH_PREFIX: &str = "polar";
 const UNNAMED: &str = "chat";
 const LONGEST_NAME: usize = 40;
 const SHORT_COMMIT: usize = 7;
+const MERGED: &str = "refs/polar-code/merged/";
 
 pub const INCLUDE_FILE: &str = ".worktreeinclude";
 
@@ -34,7 +35,11 @@ pub struct Worktree {
     pub branch: String,
     pub base: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_at: Option<LeftAt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,6 +201,7 @@ pub fn create(
     let git = Git::until_cancelled(&source.root, cancel);
     if let Some(carried) = carried {
         source.commit = carried.arrived(&git)?;
+        source.branch = None;
     }
     let worktree = claim(&git, &source, title, named)?;
     let filled = fill(&git, &source, &worktree, cancel).and_then(|problems| {
@@ -253,7 +259,9 @@ fn claim(git: &Git, source: &Source, title: &str, named: &[PathBuf]) -> Result<W
                     source: source.repository.clone(),
                     branch,
                     base: source.commit.clone(),
+                    from: source.branch.clone(),
                     left_at: None,
+                    merged: None,
                 });
             }
             Err(error) => last_error = Some(error),
@@ -569,6 +577,16 @@ impl Worktree {
             fs::remove_dir_all(&self.path).ok();
             unregister();
         }
+    }
+
+    fn keep_merged(&self, git: &Git, tip: &str) -> Result<()> {
+        let name = format!("{MERGED}{}", self.branch);
+        git.run(["update-ref", "--no-deref", &name, tip]).map(drop)
+    }
+
+    fn forget_merged(&self, git: &Git) -> Result<()> {
+        let name = format!("{MERGED}{}", self.branch);
+        git.run(["update-ref", "--no-deref", "-d", &name]).map(drop)
     }
 
     fn remove_empty_folders(&self) {
