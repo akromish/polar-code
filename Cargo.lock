@@ -4788,6 +4788,7 @@ dependencies = [
  "polar-forge",
  "polar-harness-replay",
  "polar-mcp",
+ "proptest",
  "serde",
  "serde_json",
  "tempfile",

@@ -1208,6 +1208,8 @@ the sidebar's rows. `core/tests/chats.rs` and `snapshot/chats.rs` test them.
   any more. A subagent that the user stops still reports that it was stopped.
   Deleting a chat leaves its subagents as chats of their own. Completing or
   snoozing one does nothing to the others.
+- Whatever takes a debt back has to look for reports afterwards, because the chat that
+  waited may now have all of them: `stop_subagents` and `chat_stop` do.
 - After a restart nothing is sent by itself. What is still owed goes out when the
   chat that is owed runs again, or when another of its subagents finishes, and
   says which were cut off.
@@ -1726,6 +1728,8 @@ draws the switch. `worktree/on_request/tests.rs`, `engine/tests/pulls/starting.r
   - After a change to the queue, switching, rewinding or the mirror, run it for longer:
     `PROPTEST_CASES=10000`, with `cargo test -p polar-core --test sequences`. The
     usual 256 cases can miss a rare order.
+  - `engine/tests/reports.rs` does the same with a family of chats on a real `Engine`:
+    no report may be ready while nobody delivers it.
   - A failure prints its shortest sequence. Turn that into a named test beside the
     others, because the next run tries other sequences.
   - It leaves out attachments, questions, worktrees that are made again, and an agent
