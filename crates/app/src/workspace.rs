@@ -3034,6 +3034,7 @@ impl Workspace {
 
     fn sidebar_title(&self, top_bar: Div) -> Div {
         top_bar
+            .justify_center()
             .gap_2()
             .font_weight(FontWeight::MEDIUM)
             .child(ui::mark().text_color(theme::text()))
@@ -3084,7 +3085,7 @@ impl Workspace {
             None => px(0.),
         };
         let top_bar =
-            self.sidebar_title(ui::title_row().pl(ui::after_sidebar_toggle(window) - inset));
+            self.sidebar_title(ui::title_row().pl(ui::sidebar_title_room_start(window) - inset));
         let panel = self
             .sidebar_panel(top_bar, window, cx)
             .relative()
@@ -3121,7 +3122,7 @@ impl Workspace {
         let top_bar = self.sidebar_title(
             ui::title_row()
                 .h(px(ui::TITLE_BAR_HEIGHT - 2. * PEEK_INSET))
-                .pl(ui::after_sidebar_toggle(window) - px(PEEK_INSET)),
+                .pl(ui::sidebar_title_room_start(window) - px(PEEK_INSET)),
         );
         let card = self
             .sidebar_panel(top_bar, window, cx)

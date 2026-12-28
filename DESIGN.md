@@ -751,7 +751,10 @@ below."
 **Sidebar.** The button that hides and shows it (`Icon::Sidebar`, also
 Cmd+S) sits just right of the window buttons and never moves, whether the
 sidebar is shown, hidden or sliding out; titles to its right start after
-it. The sidebar's right edge can be dragged; a 2 px `muted` line shows
+it. The mark and "Polar Code" stand in the middle of the room between that
+icon and the sidebar's right edge, at every width: what is seen of the gap is
+the same on both sides, without the blank edges inside the two icons. The
+sidebar's right edge can be dragged; a 2 px `muted` line shows
 under the pointer and while dragging, and a double click puts the width
 back to 260. Wherever it holds nothing to press, it is a title bar: a drag
 there moves the window, and a double click does what one on a title bar does.
