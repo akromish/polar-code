@@ -12,7 +12,8 @@ use anyhow::{Result, bail};
 use async_channel::Receiver;
 use polar_core::changes::{Look, Side, Wanted};
 use polar_core::pulls::{
-    Attempt, Check, Method, NewCommit, NewRequest, Opening, Outcome, PullChange, Stage, State, Step,
+    Attempt, Check, Follow, Method, NewCommit, NewRequest, Opening, Outcome, PullChange, Stage,
+    State, Step,
 };
 use polar_core::{
     Cancel, ChatState, FollowUp, GitRoute, HarnessId, HarnessRegistry, Item, ItemKind, Load,
@@ -411,6 +412,7 @@ fn the_agent_is_asked_once_about_its_pull_request_though_the_answer_got_lost() {
         is_required: false,
         job: Some(7),
         address: None,
+        ended_at: None,
     };
     pc.forge.put(PullRequest {
         checks: vec![failed],
@@ -439,6 +441,14 @@ fn the_agent_is_asked_once_about_its_pull_request_though_the_answer_got_lost() {
     };
     let log = mac.link.ask::<String>(ask).wait().unwrap();
     assert!(log.contains("exit code 1"), "{log}");
+
+    let is_followed = |mac: &Mac| mac.state().meta().following.is_some();
+    for (how, wanted) in [(Follow::On, true), (Follow::Off, false)] {
+        let chat = chat.clone();
+        let done = mac.link.ask::<()>(Ask::PullFollow { chat, how });
+        done.wait().unwrap();
+        mac.until(|mac| is_followed(mac) == wanted);
+    }
 
     mac.cable.is_deaf.store(true, Ordering::SeqCst);
     let step = Step::FixChecks;

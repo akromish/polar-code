@@ -45,6 +45,8 @@ pub trait Forge: Send + Sync {
 
     fn log(&self, repository: &Repository, job: u64) -> Result<String, Trouble>;
 
+    fn can_push(&self, repository: &Repository, login: &str) -> Result<bool, Trouble>;
+
     fn create(&self, new: &NewRequest, from: &Repository) -> Result<u64, Trouble>;
 
     fn change(&self, request: &PullRequest, change: &PullChange) -> Result<(), Trouble>;

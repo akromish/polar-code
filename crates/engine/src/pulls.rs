@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::thread;
 
 use polar_core::pulls::{
-    self, Checkout, FailedCheck, Next, PullChange, PullLink, PullReport, PullRequest, Repository,
-    State, Step, Tone, Trouble,
+    self, Checkout, FailedCheck, Following, Next, PullChange, PullLink, PullReport, PullRequest,
+    Repository, State, Step, Tone, Trouble,
 };
 use polar_core::{
     Activity, ChatState, Environment, MergedChats, Message, ThreadId, ThreadMeta, now_millis,
@@ -16,8 +16,10 @@ use polar_mcp::{Call, PullTool, ToolOutput};
 use self::opening::Job;
 use crate::office::{Change, Office};
 
+mod following;
 mod opening;
 
+pub use following::{Which, follow};
 pub use opening::{draft, open_request, prepare, push, stage, stop, tell};
 
 const LOOK_AGAIN_AFTER: u64 = 10 * 60 * 1_000;
@@ -38,6 +40,7 @@ pub struct Pulls {
     rests_until: u64,
     merged_chats: MergedChats,
     begun: u64,
+    has_begun: bool,
     environment: Surroundings,
 }
 
@@ -76,6 +79,7 @@ impl Pulls {
             rests_until: 0,
             merged_chats: MergedChats::default(),
             begun: 0,
+            has_begun: false,
             environment: Arc::new(Environment::default),
         }
     }
@@ -119,6 +123,7 @@ struct Errand {
     is_alone: bool,
     started_from: Option<String>,
     links: Vec<PullLink>,
+    following: Option<Following>,
     opened: Vec<(Repository, u64)>,
     refresh: bool,
     previous: PullReport,
@@ -128,6 +133,7 @@ struct Looked {
     number: u64,
     links: Vec<PullLink>,
     report: PullReport,
+    followed: Option<PullReport>,
     budget: Option<Budget>,
     merged: Vec<Merged>,
 }
@@ -228,6 +234,12 @@ impl Errand {
             let request = report.request.as_ref();
             request.is_some_and(|request| link.is(&request.repository, request.number))
         };
+        let followed = read.iter().find(|report| {
+            let following = self.following.as_ref();
+            let request = report.request.as_ref();
+            request.is_some_and(|request| following.is_some_and(|it| it.is_of(request)))
+        });
+        let followed = followed.cloned();
         let shown = pulls::shown(&links).cloned();
         let report = shown.and_then(|mut link| {
             if let Some(report) = read.into_iter().find(|report| is_about(report, &link)) {
@@ -260,6 +272,7 @@ impl Errand {
                 trouble,
                 ..report.unwrap_or_default()
             },
+            followed,
             budget,
             merged,
         }
@@ -305,6 +318,7 @@ fn errand(office: &mut dyn Office, id: &ThreadId, refresh: bool) -> Option<Erran
     let (folder, is_alone) = (meta.working_dir.clone(), meta.worktree.is_some());
     let started_from = meta.worktree.as_ref().and_then(|own| own.from.clone());
     let links = meta.pull_requests.clone();
+    let following = meta.following.clone().filter(Following::is_going);
     let pulls = office.pulls();
     let number = pulls.begin();
     let known = pulls.known.get(id);
@@ -315,6 +329,7 @@ fn errand(office: &mut dyn Office, id: &ThreadId, refresh: bool) -> Option<Erran
         is_alone,
         started_from,
         links,
+        following,
         opened,
         refresh,
         previous: known.map(|known| known.report.clone()).unwrap_or_default(),
@@ -348,17 +363,31 @@ pub fn look(office: &mut dyn Office, id: &ThreadId, refresh: bool, told: Option<
         return;
     };
     let id = id.clone();
+    let can_take_news = office
+        .meta_of(&id)
+        .is_ok_and(|meta| following::can_take_news(meta, office.state(&id)));
     office.in_background(Box::new(move || {
+        let forge = errand.forge.clone();
+        let followed = errand.following.clone().filter(|_| can_take_news);
         let looked = errand.run();
-        Box::new(move |office: &mut dyn Office| settle(office, &id, looked, true))
+        let news = followed
+            .zip(looked.followed.as_ref())
+            .and_then(|(followed, report)| following::gather(&*forge, followed, report));
+        Box::new(move |office: &mut dyn Office| {
+            let is_latest = settle(office, &id, looked, true);
+            if let Some(news) = news.filter(|_| is_latest) {
+                following::bring(office, &id, news);
+            }
+        })
     }));
 }
 
-fn settle(office: &mut dyn Office, id: &ThreadId, looked: Looked, was_looking: bool) {
+fn settle(office: &mut dyn Office, id: &ThreadId, looked: Looked, was_looking: bool) -> bool {
     let Looked {
         number,
         links,
         report,
+        followed: _,
         budget,
         merged,
     } = looked;
@@ -383,7 +412,7 @@ fn settle(office: &mut dyn Office, id: &ThreadId, looked: Looked, was_looking: b
         for told in waiting {
             told(report.clone());
         }
-        return;
+        return false;
     }
     known.settled = number;
     known.report = report.clone();
@@ -403,10 +432,12 @@ fn settle(office: &mut dyn Office, id: &ThreadId, looked: Looked, was_looking: b
     {
         office.change(id, Change::PullRequests(links));
     }
+    following::end_if_settled(office, id);
     finish(office, id);
     for told in waiting {
         told(report.clone());
     }
+    true
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -491,7 +522,13 @@ fn due(meta: &ThreadMeta, state: Option<&ChatState>, known: Option<&Known>, now:
         let Some(looked) = known.and_then(|known| known.looked_at) else {
             return Due::Look;
         };
-        return match (has_news, now.saturating_sub(looked) >= LOOK_AGAIN_AFTER) {
+        let is_waiting = following::is_followed(meta) && is_settled;
+        let request = known.and_then(|known| known.report.request.as_ref());
+        let wait = match is_waiting {
+            true => following::look_again_after(request.is_some_and(PullRequest::is_checking)),
+            false => LOOK_AGAIN_AFTER,
+        };
+        return match (has_news, now.saturating_sub(looked) >= wait) {
             (true, _) => Due::AfterATurn,
             (false, true) => Due::Look,
             (false, false) => Due::No,
@@ -506,7 +543,8 @@ fn due(meta: &ThreadMeta, state: Option<&ChatState>, known: Option<&Known>, now:
     }
 }
 
-pub fn look_at_what_is_due(office: &mut dyn Office, now: u64) {
+pub fn look_at_what_is_due(office: &mut dyn Office, now: u64, which: Which) {
+    following::pause_after_a_restart(office);
     let chats: Vec<ThreadMeta> = office.chats().to_vec();
     let pulls = office.pulls();
     pulls.known.retain(|id, known| {
@@ -529,7 +567,8 @@ pub fn look_at_what_is_due(office: &mut dyn Office, now: u64) {
         return;
     }
     let mut room = MOST_LOOKS_AT_ONCE.saturating_sub(pulls.looking());
-    for meta in chats {
+    let is_wanted = |meta: &ThreadMeta| which == Which::All || following::is_followed(meta);
+    for meta in chats.into_iter().filter(is_wanted) {
         if room == 0 {
             return;
         }
@@ -715,6 +754,7 @@ fn carry_out(
 
 pub fn answer_pull_tool(office: &mut dyn Office, call: Call, id: &ThreadId, tool: PullTool) {
     match tool {
+        PullTool::Follow { on } => call.answer(following::follow_for_agent(office, id, on)),
         PullTool::Read => read_for_agent(office, call, id),
         PullTool::Create(wish) => opening::open_for_agent(office, call, id, wish),
         PullTool::Merge {

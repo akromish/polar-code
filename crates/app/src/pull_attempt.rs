@@ -4,7 +4,7 @@ use async_channel::Sender;
 use gpui::{AnyElement, Context, Div, EventEmitter, SharedString, Task, div, prelude::*, px};
 use polar_core::Message;
 use polar_core::pulls::{
-    Attempt, Failure, NewRequest, Opening, PullChange, PullReport, Stage, Step, Words,
+    Attempt, Failure, Follow, NewRequest, Opening, PullChange, PullReport, Stage, Step, Words,
 };
 
 use crate::theme;
@@ -24,6 +24,10 @@ pub enum PullAsk {
     },
     Step {
         step: Step,
+        answer: Answer<()>,
+    },
+    Follow {
+        how: Follow,
         answer: Answer<()>,
     },
     Log {

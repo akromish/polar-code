@@ -6,7 +6,7 @@ use polar_core::carry::{Delivery, Identity};
 use polar_core::changes::Wanted;
 use polar_core::delegation::Outline;
 use polar_core::message::as_base64;
-use polar_core::pulls::{NewRequest, PullChange, Step};
+use polar_core::pulls::{Follow, NewRequest, PullChange, Step};
 use polar_core::{
     Excerpt, HarnessId, MergedChats, Message, Model, ThreadId, ThreadMeta, TitleChoice, Version,
 };
@@ -18,7 +18,7 @@ use serde_json::Value;
 
 use crate::harnesses::HarnessInfo;
 
-pub const PROTOCOL: u32 = 9;
+pub const PROTOCOL: u32 = 10;
 
 pub const BUILD: &str = env!("POLAR_HOST_BUILD");
 
@@ -99,6 +99,10 @@ pub enum Ask {
         chat: ThreadId,
         change: PullChange,
     },
+    PullFollow {
+        chat: ThreadId,
+        how: Follow,
+    },
     PullLog {
         chat: ThreadId,
         job: u64,
@@ -174,6 +178,7 @@ impl Ask {
                 | Self::Update { .. }
                 | Self::PullStep { .. }
                 | Self::PullChange { .. }
+                | Self::PullFollow { .. }
                 | Self::PullOpen { .. }
                 | Self::PullPush(_)
                 | Self::PullStop(_)

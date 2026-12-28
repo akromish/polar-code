@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::app_tools::AppTools;
 use crate::chat::{Acted, Action, Chat, Effect};
 use crate::office::{self, Change, ModelLists, Office, Then, Work};
-use crate::pulls::{self, Pulls};
+use crate::pulls::{self, Pulls, Which};
 
 const PLAN_SHOWN: &str = "The user sees the list.";
 
@@ -325,8 +325,8 @@ impl Engine {
         self.pulls.after_a_merge(choice);
     }
 
-    pub fn look_at_pull_requests(&mut self) {
-        pulls::look_at_what_is_due(self, now_millis());
+    pub fn look_at_pull_requests(&mut self, which: Which) {
+        pulls::look_at_what_is_due(self, now_millis(), which);
     }
 
     pub fn answer_tool_call(&mut self, call: Call) {

@@ -1,5 +1,5 @@
-{"protocol":9}
-{"to_host":{"hello":{"protocol":9,"client":"c-1","folder":"~/git","naming":{"harness":"claude","model":"off"}}}}
+{"protocol":10}
+{"to_host":{"hello":{"protocol":10,"client":"c-1","folder":"~/git","naming":{"harness":"claude","model":"off"}}}}
 {"to_host":"status"}
 {"to_host":{"retire":{"only_if_idle":true}}}
 {"to_host":{"watch":"019b0000-0000-7000-8000-000000000001"}}
@@ -62,6 +62,8 @@
 {"to_host":{"ask":{"id":49,"settled":1,"ask":{"pull_stage":"019b0000-0000-7000-8000-000000000001"}}}}
 {"to_host":{"ask":{"id":49,"settled":1,"ask":{"pull_stop":"019b0000-0000-7000-8000-000000000001"}}}}
 {"to_host":{"ask":{"id":49,"settled":1,"ask":{"pull_tell":{"chat":"019b0000-0000-7000-8000-000000000001","message":{"text":"Open a pull request.","origin":{"type":"new_pull_request","about":"Asked for a pull request"}}}}}}}
+{"to_host":{"ask":{"id":49,"settled":1,"ask":{"pull_follow":{"chat":"019b0000-0000-7000-8000-000000000001","how":"on"}}}}}
+{"to_host":{"ask":{"id":49,"settled":1,"ask":{"pull_follow":{"chat":"019b0000-0000-7000-8000-000000000001","how":"go_on"}}}}}
 {"to_host":{"ask":{"id":50,"settled":1,"ask":{"after_a_merge":"keep"}}}}
 {"to_host":{"ask":{"id":51,"settled":1,"ask":{"pull_change":{"chat":"019b0000-0000-7000-8000-000000000001","change":{"merge":{"method":"squash","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}}}}}
 {"to_host":{"ask":{"id":52,"settled":1,"ask":{"pull_change":{"chat":"019b0000-0000-7000-8000-000000000001","change":{"merge_when_ready":{"method":"rebase","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}}}}}
@@ -70,9 +72,9 @@
 {"to_host":{"ask":{"id":55,"settled":1,"ask":{"pull_change":{"chat":"019b0000-0000-7000-8000-000000000001","change":{"update_branch":{"commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}}}}}
 {"to_host":{"ask":{"id":56,"settled":1,"ask":{"changes":{"folder":"/home/me/git/app","side":"not_committed"}}}}}
 {"to_host":{"ask":{"id":57,"settled":1,"ask":{"changes":{"folder":"/home/me/git/.polar-code/worktrees/app/cache","start":{"branch":"main","commit":"4f1c2d9"},"side":"branch","seen":7}}}}}
-{"to_app":{"welcome":{"protocol":9,"build":"0123","run":"r-1","home":"/home/me","folder":"/home/me/git","harnesses":[{"id":"claude","name":"Claude Code","permission_modes":["ask","plan"],"resume":true,"interrupt":true,"switch_model":true,"app_tools":true,"rewind":true,"usage":true,"steer":true,"background":true,"plan":true}],"models":[["claude",[{"id":"opus","name":"Opus","description":"Best","is_default":true,"efforts":["low","high"],"default_effort":"high","toggles":[]}]]],"chats":[{"meta":{"version":1,"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build","harness":"claude","model":"opus","effort":"high","working_dir":"/home/me/git/app","session":{"native_id":"s-1"},"permission_mode":"ask","created_at":1,"updated_at":2,"status_changed_at":2},"glance":{"activity":"working","busy":true}}]}}}
+{"to_app":{"welcome":{"protocol":10,"build":"0123","run":"r-1","home":"/home/me","folder":"/home/me/git","harnesses":[{"id":"claude","name":"Claude Code","permission_modes":["ask","plan"],"resume":true,"interrupt":true,"switch_model":true,"app_tools":true,"rewind":true,"usage":true,"steer":true,"background":true,"plan":true}],"models":[["claude",[{"id":"opus","name":"Opus","description":"Best","is_default":true,"efforts":["low","high"],"default_effort":"high","toggles":[]}]]],"chats":[{"meta":{"version":1,"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build","harness":"claude","model":"opus","effort":"high","working_dir":"/home/me/git/app","session":{"native_id":"s-1"},"permission_mode":"ask","created_at":1,"updated_at":2,"status_changed_at":2},"glance":{"activity":"working","busy":true}}]}}}
 {"to_app":{"refused":"Too old."}}
-{"to_app":{"status":{"protocol":9,"build":"0123","is_idle":false}}}
+{"to_app":{"status":{"protocol":10,"build":"0123","is_idle":false}}}
 {"to_app":{"retiring":true}}
 {"to_app":{"reply":{"id":1,"result":{"Ok":null}}}}
 {"to_app":{"reply":{"id":35,"result":{"Ok":{"version":"2.1.352","by":"itself","channel":"latest"}}}}}
@@ -86,7 +88,7 @@
 {"to_app":{"chat":{"chat":"019b0000-0000-7000-8000-000000000001","revision":5,"news":{"patch":{"items":[{"append":{"index":2,"from":4,"text":" done"}},{"put":{"index":3,"item":{"id":"e-1","kind":"error","message":"No"}}},{"cut":{"len":2}}]},"problem":"No","has_returned":true}}}}
 {"to_app":{"chat":{"chat":"019b0000-0000-7000-8000-000000000001","revision":6,"news":{"patch":{"standing":{"meta":{"version":1,"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build","harness":"claude","model":"opus","effort":"high","working_dir":"/home/me/git/app","session":{"native_id":"s-1"},"permission_mode":"ask","created_at":1,"updated_at":2,"status_changed_at":2},"open":["m-2"],"turn_active":true,"requests":[{"id":"r","item_id":"t-1","kind":"approval","title":"Bash","detail":"ls","options":["accept","decline"]}],"background":{"runs":[],"begun":0},"queue_paused":false,"stopping":false},"clocks":{"turn_millis":null}}}}}}
 {"to_app":{"listed":{"meta":{"version":1,"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build","harness":"claude","model":"opus","effort":"high","working_dir":"/home/me/git/app","session":{"native_id":"s-1"},"permission_mode":"ask","created_at":1,"updated_at":2,"status_changed_at":2,"unseen":"marked"},"glance":{"activity":"idle"}}}}
-{"to_app":{"listed":{"meta":{"version":1,"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build","harness":"claude","model":"opus","effort":"high","working_dir":"/home/me/git/app","session":{"native_id":"s-1"},"permission_mode":"ask","created_at":1,"updated_at":2,"status_changed_at":2,"pull_requests":[{"repository":"github.com/acme/app","number":42,"branch":"polar/cache","says":"2 checks failed","tone":"bad"},{"repository":"github.com/acme/app","number":7,"branch":"polar/old","state":"merged","says":"Merged","tone":"good"}]},"glance":{"activity":"idle"}}}}
+{"to_app":{"listed":{"meta":{"version":1,"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build","harness":"claude","model":"opus","effort":"high","working_dir":"/home/me/git/app","session":{"native_id":"s-1"},"permission_mode":"ask","created_at":1,"updated_at":2,"status_changed_at":2,"pull_requests":[{"repository":"github.com/acme/app","number":42,"branch":"polar/cache","says":"2 checks failed","tone":"bad"},{"repository":"github.com/acme/app","number":7,"branch":"polar/old","state":"merged","says":"Merged","tone":"good"}],"following":{"repository":"github.com/acme/app","number":42,"on_since":1,"counts_since":1,"paused":"restarted","told":{"commit":"4b825dc6","checks":["CI / test"],"conflicts":true,"comments_until":3}}},"glance":{"activity":"idle"}}}}
 {"to_app":{"gone":"019b0000-0000-7000-8000-000000000001"}}
 {"to_app":{"models":{"harness":"claude","models":[]}}}
 {"to_app":{"problem":"The disk is full."}}

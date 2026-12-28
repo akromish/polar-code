@@ -1208,6 +1208,11 @@ Under it, 16 in from the edges and all in 13 px but for the first line:
   place: "Push", "Mark as ready", "Update branch" or "Merge". While it does, the button gives way to
   "Merging…", "Updating…" or "Asking GitHub…". If only comments are open, "Merge" stands
   before "Address comments". Below, in 12 px `muted`, the branches and when it was read.
+- "Follow up", a switch, while the request is open and the chat is not completed. Beside it in
+  12 px `muted` what it does, and once it is on what the agent waits for: "The agent is told when
+  the other checks end", "The agent was told", "News waits until this turn has ended". While it is
+  on the three buttons for the agent are left out. Paused, it says why, and "Go on" stands at the
+  right.
 - "Merge when ready", a switch, only where GitHub offers it and something is still in the
   way. Beside it in 12 px `muted` the method it will use, and once it is on "GitHub merges it
   by itself".

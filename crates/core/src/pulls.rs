@@ -6,18 +6,20 @@ use serde::{Deserialize, Serialize};
 use crate::event::{Item, ItemKind, ToolStatus};
 
 mod checkout;
+mod following;
 mod merging;
 mod opening;
 mod publish;
 mod request;
 
 pub use checkout::Checkout;
+pub use following::{Follow, Following, MOST_NEWS_IN_A_ROW, News, Paused, WHAT_FOLLOWING_DOES};
 pub use merging::{Merging, Method, Proposal, PullChange};
 pub use opening::{
     Attempt, Blocked, Failure, FileToCommit, Material, NewCommit, NewRequest, Opening, Said, Stage,
     Words, ask_for_one, prompt_for,
 };
-pub use request::{FailedCheck, end_of_log, quoted, request_for, written};
+pub use request::{FailedCheck, end_of_log, news_message, quoted, request_for, written};
 
 const OPENS_A_PULL_REQUEST: &str = "gh pr create";
 const LONGEST_NAME: usize = 100;
@@ -247,6 +249,8 @@ pub struct Check {
     pub job: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<u64>,
 }
 
 impl Check {
@@ -292,6 +296,8 @@ pub struct Comment {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_by_an_app: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -613,6 +619,7 @@ pub(crate) mod tests {
             is_required,
             job: Some(7),
             address: None,
+            ended_at: None,
         }
     }
 
@@ -626,6 +633,7 @@ pub(crate) mod tests {
                 author: "sam".into(),
                 text: text.into(),
                 at: None,
+                is_by_an_app: false,
             }],
         }
     }

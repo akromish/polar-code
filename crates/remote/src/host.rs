@@ -16,7 +16,7 @@ use polar_core::{
     Fate, FileLink, HarnessId, HarnessRegistry, Load, MessageSearch, PullReport, Query, Source,
     ThreadId, ThreadStore, Transcript, Version, carry, changes, files, paths, worktree,
 };
-use polar_engine::pulls::{self, Told};
+use polar_engine::pulls::{self, Told, Which};
 use polar_engine::{AppTools, Engine, EngineOptions, Input, Notice, Office};
 use polar_forge::Forge;
 use polar_mcp::{AppTool, Call, ToolOutput};
@@ -248,9 +248,11 @@ impl Desk {
                 Event::Done(done) => self.done(done),
                 Event::Updated { harness, done } => self.updated(&harness, done),
                 Event::TimeToLook => {
-                    if self.has_an_app() {
-                        self.take(Box::new(Engine::look_at_pull_requests));
-                    }
+                    let which = match self.has_an_app() {
+                        true => Which::All,
+                        false => Which::Followed,
+                    };
+                    self.take(Box::new(move |engine| engine.look_at_pull_requests(which)));
                 }
             }
         }
@@ -746,6 +748,9 @@ impl Desk {
             Ask::PullStage(chat) => self
                 .apply(move |engine| pulls::stage(engine, &chat))
                 .map(answer),
+            Ask::PullFollow { chat, how } => self
+                .apply(move |engine| pulls::follow(engine, &chat, how))
+                .map(|done| done.and_then(answer)),
             Ask::PullStop(chat) => self
                 .apply(move |engine| pulls::stop(engine, &chat))
                 .map(answer),

@@ -32,10 +32,21 @@ pub struct ChatRef {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Origin {
-    Chat { chat: ChatRef },
-    Reports { chats: Vec<ChatRef> },
-    PullRequest { number: u64, about: String },
-    NewPullRequest { about: String },
+    Chat {
+        chat: ChatRef,
+    },
+    Reports {
+        chats: Vec<ChatRef>,
+    },
+    PullRequest {
+        number: u64,
+        about: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        is_news: bool,
+    },
+    NewPullRequest {
+        about: String,
+    },
 }
 
 impl ChatRef {

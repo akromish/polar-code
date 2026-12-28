@@ -798,6 +798,12 @@ fn the_pull_request_of_a_chat() {
         super::pulls::says(cx, &view, "1 check failed")
     });
     app.check("panel, a pull request", &[]);
+    app.tab_to("Follow up");
+    app.press("enter");
+    app.check("panel, a pull request that is followed", &[]);
+    assert!(!app.names("Button").contains(&"Fix checks".to_owned()));
+    app.tab_to("Follow up");
+    app.press("enter");
 
     app.tab_to("CI / test (linux)");
     app.press("enter");

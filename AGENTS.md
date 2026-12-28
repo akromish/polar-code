@@ -1407,8 +1407,8 @@ look and carries a step out, and `pull_view.rs` draws the tab.
 - `look_at_what_is_due` runs every 5 seconds and starts at most two looks at once: ten
   minutes after the last one, when a turn ends and once more ten seconds later, and when
   the window comes to the front. The tab on screen looks every minute, every 30 seconds
-  while checks run. Under a tenth of GitHub's hourly limit only the tab still looks. The
-  host looks by itself only while an app is connected.
+  while checks run. Under a tenth of GitHub's hourly limit only the tab still looks. With no app
+  connected the host looks only at requests that are followed.
 - A step reads the request again before it sends anything, and sends nothing if the
   request has changed. It only writes to the chat, like a message of the user's, and is
   marked with `Origin::PullRequest`.
@@ -1430,7 +1430,7 @@ look and carries a step out, and `pull_view.rs` draws the tab.
   is only here. That happens at most once, not if the user has written since, and is not
   remembered over a restart. `merged_chats` on `keep` turns it off; the app tells each
   machine with `Ask::AfterAMerge`.
-- `pull_request_read`, `pull_request_create` and `pull_request_merge` are `core`'s rules again, for the agent of the
+- `pull_request_read`, `pull_request_create`, `pull_request_merge` and `pull_request_follow` are `core`'s rules again, for the agent of the
   chat only. They are always listed, because a chat has no request yet when its session
   starts. The merge goes through the permission mode, and is refused if the checkout has work
   that is not in the request, where the button only warns.
@@ -1445,6 +1445,38 @@ look and carries a step out, and `pull_view.rs` draws the tab.
   what people wrote; use those as soon as there are any.
 - `POLAR_CODE_PULL_REQUEST=<address> cargo test -p polar-forge -- --ignored live` reads one
   real request with the user's `gh`. It changes nothing.
+
+### Following one up
+
+`core`'s `pulls/following.rs` holds the rules, with no clock and no process; `engine`'s
+`pulls/following.rs` carries them out. `following/tests.rs` has a case for each reason to stay
+quiet, and `engine/tests/pulls/following.rs` runs them on a chat.
+
+- `Following` in a chat's `meta.json` says that its request is followed, what the agent was told
+  and why it is paused. `PullRequest::news` compares it with what was just read. Failed checks
+  and conflicts are told once for each commit, comments up to a time (`comments_until`).
+- News is never queued. It is only sent to a chat that is in no turn and has an empty queue. When
+  a turn ends the request is read again, so the agent hears of the commit it pushed and not of
+  the one before. Do not queue it: a queued one would be out of date when it is sent.
+- Checks are told once those that count have ended, or five minutes after the first failure. A
+  cancelled one wakes nobody. Nothing is told of checks or conflicts while the checkout has
+  commits that are not pushed, because they are about an older one.
+- Comments are told two minutes after the last one. GitHub's `publishedAt` is their time, since a
+  comment of a review was created long before the review was sent. One that is still pending has
+  none and is not heard.
+- Only people who can push are heard, and GitHub Apps (`Bot`). GitHub is asked for each person's
+  permission (`Forge::can_push`), because the label beside a name does not say it. A no holds
+  for an hour. If it cannot be asked, the comments wait. GitHub answers only somebody who can push,
+  so for a request to a repository of others only Apps are heard. What the rest wrote is left out
+  of the message, also in a thread that is told.
+- `Following::is_worn_out` counts the news since the user's last message in the transcript, so an
+  agent cannot reset it by turning following off and on.
+- A turn that fails or is stopped pauses it in the runtime, and a restart in the first
+  `look_at_what_is_due`. A message of the user's, or "Go on", lets it continue. "Go on" tells again
+  what is still wrong, but not after a restart.
+- It is no activity of the user's: a snoozed chat stays snoozed. Completing the chat ends it, and
+  so does a request that is merged or closed.
+- Its messages are `Origin::PullRequest` with `is_news`. They never ask for a merge.
 
 ### Opening one
 
@@ -1599,10 +1631,14 @@ wrong. `publish/tests.rs`, `engine/tests/pulls/opening.rs` and `snapshot/opening
 - `beside` in `meta.json` makes a chat a side chat: the `chat` it stands beside, which
   may have been deleted, and `was_read`, whether what was said there was handed over.
 - A user message in the log has an `origin` if the user did not write it: another
-  chat, the reports of several, or a button about the chat's pull request or a new one.
+  chat, the reports of several, a button about the chat's pull request or a
+  new one, or news of the request it follows.
 - `pull_requests` in `meta.json` names the requests of a chat: the repository as
   `host/owner/name`, the number, the branch, and how each stood when it was last read. It is
   left out when empty. Comments, checks and logs are never saved.
+- `following` in `meta.json` says that the chat follows its request: which one, since when, why
+  it is paused, and in `told` the commit, the failed checks and the time of the last comment the
+  agent was told about. It is left out when the switch is off.
 - `machines` in `settings.json` lists the other machines, each with a `name`, its
   `ssh` name, a `folder` and its `host_build`. The name is what the app calls it and is
   also the folder of its images. `last_machine` is where the last new chat was started,

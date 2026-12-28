@@ -98,13 +98,14 @@ receives under its own policy.
   signed in with it. The app asks through `gh`, with your account, on the machine the chat
   runs on: which request belongs to a chat's branch, and how it stands. It does so when a
   turn ends, about every ten minutes while a request is open, and more often while you look
-  at it. It changes something there only when you press "Merge", "Merge when ready", "Mark as
+  at it. With "Follow up" on it asks every two minutes, every 30 seconds while checks run, and
+  also whether the people who commented can push to the repository. It changes something there only when you press "Merge", "Merge when ready", "Mark as
   ready", "Update branch", "Push" or the button of the form for a new pull request, or when your
   agent opens or merges one with the app's tools. Opening one sends the branch's commits with
   git, and the title and the description you see in the form. Which request a
   chat has, how it stands and the commit that was merged are saved with the chat; its comments
   and logs are not, unless they go to the agent. "Fix checks" and "Address comments" send
-  them, and the agent can read them with a tool of the app, so they reach the agent's model
+  them, "Follow up" does so by itself for as long as it is on, and the agent can read them with a tool of the app, so they reach the agent's model
   provider. See
   [GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 - **OpenRouter**, when the app starts and about once a day while it runs, for its public

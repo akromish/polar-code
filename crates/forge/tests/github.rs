@@ -112,6 +112,30 @@ fn only_what_is_still_open_or_still_stands_is_kept_of_a_review() {
 }
 
 #[test]
+fn a_comment_says_when_it_was_published_and_whether_an_app_wrote_it() {
+    let request = github().read(&repository("app"), 42).unwrap().request;
+    let apps = request.remarks.iter().filter(|it| it.comment.is_by_an_app);
+    let apps: Vec<_> = apps.map(|remark| remark.comment.author.as_str()).collect();
+    assert_eq!(apps, ["coverage"]);
+    assert_eq!(request.threads[0].comments[0].at, Some(1_798_106_460_000));
+    let ended = request.checks.iter().map(|check| check.ended_at.is_some());
+    let ended: Vec<bool> = ended.collect();
+    assert_eq!(ended, [true, true, true, true, false, true, true, true]);
+}
+
+#[test]
+fn github_says_who_can_push_and_a_no_is_not_mistaken_for_silence() {
+    let github = github();
+    let can_push = |name: &str, login: &str| github.can_push(&repository(name), login);
+    assert_eq!(can_push("app", "kim"), Ok(true));
+    assert_eq!(can_push("app", "sam"), Ok(false));
+    assert_eq!(can_push("app", "stranger"), Ok(false));
+    assert_eq!(can_push("fork", "kim"), Ok(false));
+    assert_eq!(can_push("app", "../../user"), Ok(false));
+    assert!(can_push("app", "busy").is_err());
+}
+
+#[test]
 fn a_branch_is_looked_up_with_where_its_requests_come_from() {
     let found = github().find(&repository("app"), "polar/cache").unwrap();
     let from = |number: u64, owner: Option<&str>| Found {

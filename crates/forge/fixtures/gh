@@ -18,6 +18,19 @@ if [ "$4 $5 $6" = "--method POST repos/acme/app/pulls" ]; then
   echo '{"number":43,"state":"open"}'
   exit
 fi
+case "$4" in
+  repos/acme/app/collaborators/kim/permission) echo '{"permission":"write","role_name":"maintain"}'; exit ;;
+  repos/acme/app/collaborators/sam/permission) echo '{"permission":"read","role_name":"triage"}'; exit ;;
+  repos/acme/app/collaborators/busy/permission)
+    echo "gh: You have exceeded a secondary rate limit (HTTP 403)" >&2
+    exit 1 ;;
+  repos/acme/fork/collaborators/*)
+    echo "gh: Must have push access to view collaborator permission. (HTTP 403)" >&2
+    exit 1 ;;
+  */collaborators/*)
+    echo "gh: Not Found (HTTP 404)" >&2
+    exit 1 ;;
+esac
 if [ "$4" != graphql ]; then
   echo "$4"
   exit

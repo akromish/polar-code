@@ -1,8 +1,8 @@
 # Pull requests in Polar Code
 
-A plan, written 2026-12-24. The first four of its [steps](#steps) are built: seeing a request,
-handing what is wrong with it to the agent, merging it, the Changes tab, and opening one.
-Following up is still a plan. Where the two differ, `AGENTS.md` says how it is.
+A plan, written 2026-12-24. The first five of its [steps](#steps) are built: seeing a request,
+handing what is wrong with it to the agent, merging it, the Changes tab, opening one and
+following it up. Where the two differ, `AGENTS.md` says how it is.
 
 ## The idea
 
@@ -192,10 +192,10 @@ as something you wrote.
 Passed checks, a merge and comments from anyone else change what the tab says and do not
 wake the agent.
 
-- **It waits its turn.** During a turn the message is queued, not steered. News that
-  arrives before it is sent replaces it.
-- **It stops** after five messages in a row without one from you, and says so. It also
-  stops when you press Stop, and when the request is merged or closed or the chat is
+- **It waits its turn.** During a turn nothing is sent or queued. When the turn has ended the
+  request is read again, and what is still true then is sent.
+- **It pauses** after five messages in a row without one from you, and says so in the tab. It also
+  pauses when a turn fails or you press Stop. It ends when the request is merged or closed or the chat is
   completed. Two bots cannot keep each other busy.
 - **After a restart it is paused** until you write to the chat or press "Go on", because
   nothing in this app goes on by itself after a restart. On another machine the host
@@ -214,7 +214,7 @@ instructions.
 
 ## Tools for the agent
 
-Four more tools on the `polar` server. The three that are built, all but following, are
+Four more tools on the `polar` server. They are
 always listed: a chat usually has no request yet when its session starts, and the list is
 settled then.
 
@@ -239,7 +239,7 @@ app finds the request.
 | `core/src/changes.rs` | The base of a branch (`changes/base.rs`), its diff, what is not committed |
 | `core/src/pulls/publish.rs`, `opening.rs` | What there is to open, committing chosen files, pushing; the form's rules, the prompt for its words, the stages and what a failure says |
 | `core/src/login.rs` | The environment of a login shell, for hooks |
-| `core/src/pulls.rs` | `PullRequest` and `PullLink`; `verdict()`, the table above; `follow_up()`, which takes the last state, the new one and the time, and says what to tell the agent; the messages. No processes and no clock, so all of it is tested as plain functions |
+| `core/src/pulls.rs` | `PullRequest` and `PullLink`; `verdict()`, the table above; `news()` in `pulls/following.rs`, which takes what the agent was told, the new state and the time, and says what to tell it; the messages. No processes and no clock, so all of it is tested as plain functions |
 | `crates/forge` (new) | The `Forge` trait and `GitHub`: runs `gh`, reads its JSON. No GPUI. Knows nothing about chats |
 | `engine/src/pulls.rs` | When to look, what to do with the news, and carrying out a `PullAction`. Written against `Office`, so the app and the host share it |
 | `app` | `pull_view.rs`, `changes_view.rs`, `pull_form.rs`, `pull_attempt.rs`, and the words in the header and the sidebar. They only draw |
@@ -300,9 +300,10 @@ fails; merging names its commit.
 In `meta.json`, left out when empty:
 
 - `pull_requests`: for each its host, repository, number and branch, and how it stood when it
-  was last read. To come: whether it is followed.
+  was last read.
+- `following`: which request is followed, since when, and why it is paused.
 - `merged` in `worktree`: the commit of its branch that was merged.
-- `told`: the commit, failed checks and last comment the agent was told about, so that a
+- `told` in it: the commit, failed checks and last comment the agent was told about, so that a
   restart repeats nothing.
 - `from` in `worktree`: the branch it started from. Worktrees from before the Changes tab have
   only the commit, and fall back to the default branch.
@@ -354,14 +355,14 @@ because it closes the loop for those.
 
 ## Tests
 
-- `verdict()` and `follow_up()` as tables, one row for each state and for each reason to stay
+- `verdict()` and `news()` as tables, one row for each state and for each reason to stay
   quiet. These two hold most of the rules.
 - Recorded answers of the real `gh`, made by a `tools/record.py` that strips names, addresses
   and tokens, as for the harnesses. A fake `gh` replays them. No test reaches GitHub, apart from
   an ignored `live` one that only reads.
 - `changes.rs` on real git repositories in a temporary folder, as `worktree/tests.rs` does: a
   base merged in, renames, a failing hook, a rejected push, a file another chat changed.
-- `engine/tests`: a wake during a turn is queued, a newer one replaces it, the fifth is the last,
+- `engine/tests`: nothing is sent or queued during a turn, the fifth in a row is the last,
   Stop ends it, a restart pauses it, and nothing is told twice.
 - `connection.rs`: an app that loses its connection during a merge or a create does it once.
 - Snapshots of both tabs, the form and the confirmation in both palettes, and all of them in
@@ -372,6 +373,8 @@ because it closes the loop for those.
 - No answer of the real GitHub has been recorded. The queries were checked against its
   published schema and sent by the real `gh`, but to a stand-in, and the fixtures are made up
   from the schema. `crates/forge/tools/record.py` is there to replace them.
+- Following up a real request: whether `publishedAt` of a review's comment is the time the review was
+  sent, and what GitHub answers about the permission of somebody who is not a collaborator.
 - What one read costs of GitHub's hourly limit, which decides whether the times above can stay.
 - Whether a check can be told to be required in a repository with rulesets instead of branch
   protection.

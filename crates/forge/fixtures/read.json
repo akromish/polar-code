@@ -86,6 +86,7 @@
         "name": "test",
         "status": "COMPLETED",
         "conclusion": "FAILURE",
+        "completedAt": "2026-12-24T09:51:00Z",
         "detailsUrl": "https://github.com/acme/app/actions/runs/900/job/101",
         "isRequired": true,
         "checkSuite": {
@@ -101,6 +102,7 @@
         "name": "lint",
         "status": "COMPLETED",
         "conclusion": "CANCELLED",
+        "completedAt": "2026-12-24T09:52:00Z",
         "detailsUrl": "https://github.com/acme/app/actions/runs/900/job/102",
         "isRequired": true,
         "checkSuite": {
@@ -116,6 +118,7 @@
         "name": "build",
         "status": "COMPLETED",
         "conclusion": "SUCCESS",
+        "completedAt": "2026-12-24T09:53:00Z",
         "detailsUrl": "https://github.com/acme/app/actions/runs/900/job/103",
         "isRequired": true,
         "checkSuite": {
@@ -131,6 +134,7 @@
         "name": "docs",
         "status": "COMPLETED",
         "conclusion": "SKIPPED",
+        "completedAt": "2026-12-24T09:54:00Z",
         "detailsUrl": "https://github.com/acme/app/actions/runs/900/job/104",
         "isRequired": false,
         "checkSuite": {
@@ -146,6 +150,7 @@
         "name": "e2e",
         "status": "IN_PROGRESS",
         "conclusion": null,
+        "completedAt": null,
         "detailsUrl": "https://github.com/acme/app/actions/runs/900/job/105",
         "isRequired": false,
         "checkSuite": {
@@ -171,15 +176,16 @@
         "nodes": [
          {
           "author": {
+           "__typename": "User",
            "login": "kim"
           },
           "body": "Why not a map?",
-          "createdAt": "2026-12-24T10:01:00Z"
+          "publishedAt": "2026-12-24T10:01:00Z"
          },
          {
           "author": null,
           "body": "I wondered too.",
-          "createdAt": "2026-12-24T10:02:00Z"
+          "publishedAt": "2026-12-24T10:02:00Z"
          }
         ]
        }
@@ -194,10 +200,11 @@
         "nodes": [
          {
           "author": {
+           "__typename": "User",
            "login": "kim"
           },
           "body": "Done.",
-          "createdAt": "2026-12-24T10:03:00Z"
+          "publishedAt": "2026-12-24T10:03:00Z"
          }
         ]
        }
@@ -212,10 +219,11 @@
         "nodes": [
          {
           "author": {
+           "__typename": "User",
            "login": "sam"
           },
           "body": "This moved.",
-          "createdAt": "2026-12-24T10:04:00Z"
+          "publishedAt": "2026-12-24T10:04:00Z"
          }
         ]
        }
@@ -227,6 +235,7 @@
       {
        "id": "R1",
        "author": {
+        "__typename": "User",
         "login": "sam"
        },
        "body": "Not yet.",
@@ -237,6 +246,7 @@
       {
        "id": "R2",
        "author": {
+        "__typename": "User",
         "login": "kim"
        },
        "body": "",
@@ -247,6 +257,7 @@
       {
        "id": "R3",
        "author": {
+        "__typename": "User",
         "login": "sam"
        },
        "body": "Good now.",
@@ -257,6 +268,7 @@
       {
        "id": "R4",
        "author": {
+        "__typename": "User",
         "login": "kim"
        },
        "body": "",
@@ -271,19 +283,21 @@
       {
        "id": "C1",
        "author": {
+        "__typename": "Bot",
         "login": "coverage"
        },
        "body": "Coverage fell.",
-       "createdAt": "2026-12-24T10:07:00Z",
+       "publishedAt": "2026-12-24T10:07:00Z",
        "isMinimized": false
       },
       {
        "id": "C2",
        "author": {
+        "__typename": "User",
         "login": "spam"
        },
        "body": "Buy now",
-       "createdAt": "2026-12-24T10:07:00Z",
+       "publishedAt": "2026-12-24T10:07:00Z",
        "isMinimized": true
       }
      ]

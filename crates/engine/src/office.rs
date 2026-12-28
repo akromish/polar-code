@@ -7,6 +7,7 @@ use polar_core::delegation::{
     self, Choice, Ended, MOST_WORKING_SUBAGENTS, Offered, Report, Wish, mode_in_effect,
     reports_message,
 };
+use polar_core::pulls::Following;
 use polar_core::{
     Activity, ChatRef, ChatState, DEFAULT_TITLE, Harness, HarnessId, HarnessRegistry, Message,
     MessageSearch, Model, ModelChoice, Origin, PullLink, Query, RequestKind, RunSettings, Snooze,
@@ -317,6 +318,7 @@ pub enum Change {
     ReportedTo(ThreadId),
     PullRequests(Vec<PullLink>),
     Merged { branch: String, commit: String },
+    Following(Option<Following>),
 }
 
 impl Change {
@@ -331,6 +333,7 @@ impl Change {
             Self::ReportedTo(receiver) => chat.reported_to(receiver),
             Self::PullRequests(links) => chat.set_pull_requests(links),
             Self::Merged { branch, commit } => chat.set_merged(branch, commit),
+            Self::Following(following) => chat.set_following(following.as_ref()),
         }
     }
 
@@ -345,6 +348,7 @@ impl Change {
             Self::ReportedTo(receiver) => meta.reported_to(receiver),
             Self::PullRequests(links) => meta.set_pull_requests(links),
             Self::Merged { branch, commit } => meta.set_merged(branch, commit),
+            Self::Following(following) => meta.set_following(following.as_ref()),
         }
     }
 }
@@ -477,7 +481,11 @@ fn start_subagent(
     ))
 }
 
-fn deliver(office: &mut dyn Office, id: &ThreadId, message: Message) -> Result<(), String> {
+pub(crate) fn deliver(
+    office: &mut dyn Office,
+    id: &ThreadId,
+    message: Message,
+) -> Result<(), String> {
     let mut message = Some(message);
     let mut received = false;
     let problem = office.with_chat(id, &mut |chat| {

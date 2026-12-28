@@ -6,6 +6,7 @@ use crate::protocol::ToolSpec;
 const READ: &str = "pull_request_read";
 const CREATE: &str = "pull_request_create";
 const MERGE: &str = "pull_request_merge";
+const FOLLOW: &str = "pull_request_follow";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PullTool {
@@ -15,6 +16,9 @@ pub enum PullTool {
         commit: String,
         method: Option<Method>,
         when_ready: bool,
+    },
+    Follow {
+        on: bool,
     },
 }
 
@@ -66,6 +70,19 @@ pub fn pull_tools() -> Vec<ToolSpec> {
             }),
             read_only: false,
         },
+        ToolSpec {
+            name: FOLLOW,
+            description: "Have this chat follow its open pull request on GitHub, or stop that. While it does, failed checks, conflicts and comments by people who can push come to you as messages. Turn it on only when the user asked you to keep an eye on it.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "on": { "type": "boolean", "description": "true follows it, false stops that." }
+                },
+                "required": ["on"],
+                "additionalProperties": false
+            }),
+            read_only: false,
+        },
     ]
 }
 
@@ -75,6 +92,10 @@ impl PullTool {
             READ => Some(Ok(Self::Read)),
             CREATE => Some(Self::create(arguments)),
             MERGE => Some(Self::merge(arguments)),
+            FOLLOW => Some(match arguments["on"].as_bool() {
+                Some(on) => Ok(Self::Follow { on }),
+                None => Err("on must be true or false".to_owned()),
+            }),
             _ => None,
         }
     }

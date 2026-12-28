@@ -51,15 +51,15 @@ query Read($owner: String!, $name: String!, $number: Int!) {
           path
           line
           comments(first: 30) {
-            nodes { author { login } body createdAt }
+            nodes { author { __typename login } body publishedAt }
           }
         }
       }
       reviews(last: 50) {
-        nodes { id author { login } body state submittedAt isMinimized }
+        nodes { id author { __typename login } body state submittedAt isMinimized }
       }
       comments(last: 30) {
-        nodes { id author { login } body createdAt isMinimized }
+        nodes { id author { __typename login } body publishedAt isMinimized }
       }
     }
   }

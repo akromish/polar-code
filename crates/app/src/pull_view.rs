@@ -5,8 +5,8 @@ use gpui::{
     ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px,
 };
 use polar_core::pulls::{
-    self, Check, Comment, Next, Outcome, Proposal, PullChange, Remark, ReviewThread, Step, Tone,
-    Trouble, Verdict,
+    self, Check, Comment, Follow, Following, Next, Outcome, Proposal, PullChange, Remark,
+    ReviewThread, State, Step, Tone, Trouble, Verdict, WHAT_FOLLOWING_DOES,
 };
 use polar_core::{FileLink, PullLink, PullReport, PullRequest, age_label, now_millis};
 
@@ -52,6 +52,8 @@ enum Log {
 pub struct PullView {
     thread: Entity<Thread>,
     links: Vec<PullLink>,
+    following: Option<Following>,
+    is_in_turn: bool,
     report: Option<PullReport>,
     problem: Option<SharedString>,
     refused: Option<SharedString>,
@@ -142,10 +144,15 @@ impl PullView {
                 AttemptEvent::Told => {}
             }),
         ];
-        let links = thread.read(cx).state().meta().pull_requests.clone();
+        let state = thread.read(cx).state();
+        let links = state.meta().pull_requests.clone();
+        let following = state.meta().following.clone();
+        let is_in_turn = state.activity().is_in_turn();
         Self {
             thread,
             links,
+            following,
+            is_in_turn,
             report: None,
             problem: None,
             refused: None,
@@ -227,6 +234,13 @@ impl PullView {
     fn follow(&mut self, cx: &mut Context<Self>) {
         let state = self.thread.read(cx).state();
         let is_busy = state.is_busy();
+        let is_in_turn = state.activity().is_in_turn();
+        let following = &state.meta().following;
+        let has_moved = is_in_turn != self.is_in_turn || *following != self.following;
+        if has_moved {
+            self.is_in_turn = is_in_turn;
+            self.following = following.clone();
+        }
         let links = &state.meta().pull_requests;
         let has_news = *links != self.links;
         if has_news {
@@ -239,7 +253,7 @@ impl PullView {
         if has_news {
             self.look(false, cx);
         }
-        if has_news || is_done {
+        if has_news || is_done || has_moved {
             cx.notify();
         }
     }
@@ -330,6 +344,24 @@ impl PullView {
                     this.refused = Some(problem.into());
                     this.look(false, cx);
                 }
+            }
+        });
+    }
+
+    fn followed(&self) -> Option<&Following> {
+        let link = self.link()?;
+        self.following
+            .as_ref()
+            .filter(|following| following.is_about(link))
+    }
+
+    pub(crate) fn follow_up(&mut self, how: Follow, cx: &mut Context<Self>) {
+        self.refused = None;
+        cx.notify();
+        let ask = |answer| PullAsk::Follow { how, answer };
+        self.ask(ask, cx, |this, answer, _| {
+            if let Err(problem) = answer {
+                this.refused = Some(problem.into());
             }
         });
     }
@@ -455,6 +487,8 @@ impl PullView {
         let is_free = waits_for.is_none() && pushing.is_none();
         let is_other = next != Some(Next::Merge);
         let merge = (is_other && request.can_be_merged()).then_some(Next::Merge);
+        let is_followed = self.followed().is_some();
+        let next = next.filter(|_| !(asks && is_followed));
         let steps = merge.into_iter().chain(next);
         let steps = steps.filter(|_| is_free).map(|next| {
             button(next.label(), next.label())
@@ -489,6 +523,44 @@ impl PullView {
                     .children(steps),
             )
             .child(note(place).text_size(px(theme::SMALL_SIZE)))
+    }
+
+    fn render_follow_up(
+        &self,
+        request: &PullRequest,
+        not_pushed: usize,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let followed = self.followed();
+        let is_paused = followed.is_some_and(|following| !following.is_going());
+        let says = match followed {
+            Some(following) => following.says(request, not_pushed, self.is_in_turn),
+            None => WHAT_FOLLOWING_DOES.to_owned(),
+        };
+        let other = match followed {
+            Some(_) => Follow::Off,
+            None => Follow::On,
+        };
+        let says = note(says)
+            .flex_1()
+            .min_w_0()
+            .text_size(px(theme::SMALL_SIZE));
+        div()
+            .pt_2()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                ui::switch("follow-up", "Follow up", followed.is_some())
+                    .on_click(cx.listener(move |this, _, _, cx| this.follow_up(other, cx))),
+            )
+            .child(says)
+            .when(is_paused, |row| {
+                row.child(
+                    button("follow-again", "Go on")
+                        .on_click(cx.listener(|this, _, _, cx| this.follow_up(Follow::GoOn, cx))),
+                )
+            })
     }
 
     fn render_when_ready(&self, request: &PullRequest, cx: &mut Context<Self>) -> Div {
@@ -896,6 +968,11 @@ impl PullView {
         };
         let verdict = self.render_verdict(request, report.not_pushed, cx);
         parts.push(verdict.into_any_element());
+        let is_completed = self.thread.read(cx).state().meta().is_completed();
+        if request.state == State::Open && !is_completed {
+            let row = self.render_follow_up(request, report.not_pushed, cx);
+            parts.push(row.into_any_element());
+        }
         if request.may_wait_to_merge() {
             parts.push(self.render_when_ready(request, cx).into_any_element());
         }

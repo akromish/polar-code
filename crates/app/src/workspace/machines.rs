@@ -793,7 +793,8 @@ impl Workspace {
             Change::ForgetReportTo(_)
             | Change::ReportedTo(_)
             | Change::PullRequests(_)
-            | Change::Merged { .. } => return,
+            | Change::Merged { .. }
+            | Change::Following(_) => return,
         };
         let Some(known) = self.machine_of(id) else {
             return;

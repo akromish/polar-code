@@ -1001,6 +1001,7 @@ fn gallery_of_every_transcript_state() {
                 origin: Some(Origin::PullRequest {
                     number: 42,
                     about: "2 checks failed".into(),
+                    is_news: true,
                 }),
             },
             ItemKind::Error {

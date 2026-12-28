@@ -10,13 +10,15 @@ use polar_core::{
     ThreadId, ThreadMeta, ThreadStore, Worktree, now_millis,
 };
 use polar_engine::pulls::{
-    answer_pull_tool, ask_the_agent, change_request, look, look_at_what_is_due, read_log,
+    Which, answer_pull_tool, ask_the_agent, change_request, look, look_at_what_is_due, read_log,
 };
 use polar_engine::{Action, Engine, EngineOptions, Input};
 use polar_forge::{Budget, FakeForge};
 use polar_harness_replay::ReplayHarness;
 use polar_mcp::{Call, Content, PullTool, Request, ToolOutput};
 
+#[path = "pulls/following.rs"]
+mod following;
 #[path = "pulls/opening.rs"]
 mod opening;
 
@@ -160,8 +162,13 @@ impl Rig {
     }
 
     fn time_passes(&mut self, now: u64) {
-        self.engine
-            .take(Box::new(move |engine| look_at_what_is_due(engine, now)));
+        self.time_passes_for(now, Which::All);
+    }
+
+    fn time_passes_for(&mut self, now: u64, which: Which) {
+        self.engine.take(Box::new(move |engine| {
+            look_at_what_is_due(engine, now, which)
+        }));
         std::thread::sleep(Duration::from_millis(150));
         while let Ok(input) = self.inputs.try_recv() {
             self.engine.take(input);
@@ -231,6 +238,7 @@ fn with_a_failed_check() -> polar_core::PullRequest {
         is_required: true,
         job: Some(7),
         address: None,
+        ended_at: None,
     }];
     request
 }
@@ -377,7 +385,14 @@ fn the_agent_is_given_the_failed_checks_with_their_logs() {
     let (text, origin) = told.expect("the chat got a message");
     assert!(text.contains(&end), "{text}");
     let about = "1 check failed".to_owned();
-    assert_eq!(*origin, Origin::PullRequest { number: 42, about });
+    assert_eq!(
+        *origin,
+        Origin::PullRequest {
+            number: 42,
+            about,
+            is_news: false
+        }
+    );
 }
 
 #[test]

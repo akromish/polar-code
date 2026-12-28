@@ -561,6 +561,16 @@ If something is in the way, one button hands it to the agent: "Fix checks", "Res
 conflicts" or "Address comments". It sends the agent the logs or the comments, and asks
 it to commit and push. The chat's permission mode applies as always.
 
+"Follow up" in the same tab does that by itself for as long as the request is open. The agent is
+told of checks once they have all ended, of a conflict, and of comments two minutes after the
+last one. It hears only people who can push to the repository, and GitHub Apps; you still see
+every comment. Each message starts a turn and uses your plan, in the chat's permission mode,
+and the agent pushes what it fixes, which can start workflows. It waits while the chat works, and
+it pauses after five messages without one from you, after a turn that failed or that you stopped,
+and when the app was restarted. Write to the chat or press "Go on" to let it continue. A chat on
+another machine follows its request there, also while your Mac sleeps. In a repository where you
+cannot push yourself, GitHub does not tell who can, so only checks, conflicts and Apps count.
+
 This uses the [GitHub CLI](https://cli.github.com), with the account you are signed in
 to: `brew install gh`, then `gh auth login`. A chat on another machine uses the `gh`
 there. The app finds the request of a chat's own worktree by its branch, and in a shared
@@ -576,8 +586,8 @@ Once it is merged, the chat is completed when it is at rest, its reply is read a
 its work is committed and pushed. Its worktree then goes after a day, and so does the
 branch, also after a squash merge.
 
-The agent can open a request for what it has committed, read it, and merge it when you ask
-for that. Such a merge goes through the chat's permission mode, and is refused where the
+The agent can open a request for what it has committed, read it, and follow or merge it when you
+ask for that. Such a merge goes through the chat's permission mode, and is refused where the
 button would be, or if the chat has work that is not in the request. The app never comments on GitHub.
 
 ## Permissions

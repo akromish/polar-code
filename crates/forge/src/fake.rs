@@ -22,6 +22,8 @@ struct Inner {
     created: Vec<NewRequest>,
     loses_answers: bool,
     held: Option<Receiver<()>>,
+    can_push: Vec<String>,
+    asked_about: Vec<String>,
 }
 
 impl FakeForge {
@@ -96,6 +98,14 @@ impl FakeForge {
         release
     }
 
+    pub fn let_push(&self, login: &str) {
+        self.inner().can_push.push(login.to_owned());
+    }
+
+    pub fn asked_about(&self) -> Vec<String> {
+        self.inner().asked_about.clone()
+    }
+
     pub fn lose_answers(&self) {
         self.inner().loses_answers = true;
     }
@@ -159,6 +169,15 @@ impl Forge for FakeForge {
         Ok(format!(
             "job {job}\n##[error]Process completed with exit code 1.\n"
         ))
+    }
+
+    fn can_push(&self, _: &Repository, login: &str) -> Result<bool, Trouble> {
+        let mut inner = self.inner();
+        inner.asked_about.push(login.to_owned());
+        match &inner.trouble {
+            Some(trouble) => Err(trouble.clone()),
+            None => Ok(inner.can_push.iter().any(|known| known == login)),
+        }
     }
 
     fn create(&self, new: &NewRequest, _: &Repository) -> Result<u64, Trouble> {

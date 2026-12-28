@@ -1,4 +1,5 @@
 use anyhow::{Error, Result};
+use polar_core::pulls::Following;
 use polar_core::runtime::{Sent, SessionEvents};
 use polar_core::{
     ChatState, Created, FollowUp, HarnessEvent, HarnessId, LeftAt, Message, Order, PermissionMode,
@@ -314,6 +315,11 @@ impl Chat {
 
     pub fn set_merged(&mut self, branch: &str, commit: &str) {
         let update = self.runtime.set_merged(branch, commit);
+        self.publish_if_changed(update);
+    }
+
+    pub fn set_following(&mut self, following: Option<&Following>) {
+        let update = self.runtime.set_following(following);
         self.publish_if_changed(update);
     }
 

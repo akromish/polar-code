@@ -4,7 +4,7 @@ use std::time::Duration;
 use gpui::{Context, Window};
 use polar_core::pulls::{self, Tone};
 use polar_core::{MergedChats, ThreadId, ThreadMeta, now_millis};
-use polar_engine::pulls as following;
+use polar_engine::pulls::{self as following, Which};
 use polar_remote::Ask;
 
 use super::{RowStatus, Workspace};
@@ -60,7 +60,8 @@ impl Workspace {
     }
 
     fn look_at_pulls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        following::look_at_what_is_due(&mut self.desk(window, cx), now_millis());
+        let desk = &mut self.desk(window, cx);
+        following::look_at_what_is_due(desk, now_millis(), Which::All);
         if !window.is_window_active() {
             return;
         }
@@ -115,6 +116,10 @@ impl Workspace {
                     let step = *step;
                     pass_on(link.ask(Ask::PullStep { chat, step }).get(), answer, cx);
                 }
+                PullAsk::Follow { how, answer } => {
+                    let how = *how;
+                    pass_on(link.ask(Ask::PullFollow { chat, how }).get(), answer, cx);
+                }
                 PullAsk::Log { job, answer } => {
                     let job = *job;
                     pass_on(link.ask(Ask::PullLog { chat, job }).get(), answer, cx);
@@ -160,6 +165,7 @@ impl Workspace {
             PullAsk::Step { step, answer } => {
                 following::ask_the_agent(desk, id, *step, tell(answer));
             }
+            PullAsk::Follow { how, answer } => tell(answer)(following::follow(desk, id, *how)),
             PullAsk::Log { job, answer } => following::read_log(desk, id, *job, tell(answer)),
             PullAsk::Change { change, answer } => {
                 following::change_request(desk, id, change.clone(), tell(answer));
@@ -191,6 +197,7 @@ fn refuse(ask: &PullAsk, problem: &str) {
     match ask {
         PullAsk::Look { answer, .. } => answer.try_send(Err(problem)).ok(),
         PullAsk::Step { answer, .. } => answer.try_send(Err(problem)).ok(),
+        PullAsk::Follow { answer, .. } => answer.try_send(Err(problem)).ok(),
         PullAsk::Log { answer, .. } => answer.try_send(Err(problem)).ok(),
         PullAsk::Change { answer, .. } => answer.try_send(Err(problem)).ok(),
         PullAsk::Prepare { answer, .. } => answer.try_send(Err(problem)).ok(),

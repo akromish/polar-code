@@ -192,6 +192,7 @@ enum Context {
         name: String,
         status: String,
         conclusion: Option<String>,
+        completed_at: Option<String>,
         details_url: Option<String>,
         is_required: bool,
         check_suite: Option<OfWorkflow>,
@@ -200,6 +201,7 @@ enum Context {
     StatusContext {
         context: String,
         state: String,
+        created_at: Option<String>,
         target_url: Option<String>,
         is_required: bool,
     },
@@ -234,6 +236,8 @@ struct Thread {
 
 #[derive(Deserialize)]
 struct Author {
+    #[serde(rename = "__typename")]
+    kind: String,
     login: String,
 }
 
@@ -243,7 +247,7 @@ struct Said {
     id: Option<String>,
     author: Option<Author>,
     body: String,
-    created_at: String,
+    published_at: Option<String>,
     #[serde(default)]
     is_minimized: bool,
 }
@@ -264,17 +268,19 @@ fn millis(time: &str) -> Option<u64> {
     time.as_millisecond().try_into().ok()
 }
 
-fn name_of(author: Option<Author>) -> String {
-    author.map_or_else(|| "ghost".to_owned(), |author| author.login)
+fn comment_by(author: Option<Author>, text: String, at: Option<&str>) -> Comment {
+    let is_by_an_app = author.as_ref().is_some_and(|author| author.kind == "Bot");
+    Comment {
+        author: author.map_or_else(|| "ghost".to_owned(), |author| author.login),
+        text,
+        at: at.and_then(millis),
+        is_by_an_app,
+    }
 }
 
 impl From<Said> for Comment {
     fn from(said: Said) -> Self {
-        Self {
-            author: name_of(said.author),
-            text: said.body,
-            at: millis(&said.created_at),
-        }
+        comment_by(said.author, said.body, said.published_at.as_deref())
     }
 }
 
@@ -318,6 +324,7 @@ impl From<Context> for Check {
                 name,
                 status,
                 conclusion,
+                completed_at,
                 details_url,
                 is_required,
                 check_suite,
@@ -330,11 +337,13 @@ impl From<Context> for Check {
                     is_required,
                     job: details_url.as_deref().and_then(job_in),
                     address: page(details_url),
+                    ended_at: completed_at.as_deref().and_then(millis),
                 }
             }
             Context::StatusContext {
                 context,
                 state,
+                created_at,
                 target_url,
                 is_required,
             } => Self {
@@ -344,6 +353,7 @@ impl From<Context> for Check {
                 is_required,
                 job: None,
                 address: page(target_url),
+                ended_at: created_at.as_deref().and_then(millis),
             },
         }
     }
@@ -371,23 +381,19 @@ fn remarks(reviews: Vec<Submitted>, comments: Vec<Said>) -> Vec<Remark> {
     let mut decided = HashSet::new();
     let mut remarks: Vec<Remark> = Vec::new();
     for review in reviews.into_iter().rev() {
-        let author = name_of(review.author);
+        let comment = comment_by(review.author, review.body, review.submitted_at.as_deref());
         let is_opinion = matches!(
             review.state.as_str(),
             "APPROVED" | "CHANGES_REQUESTED" | "DISMISSED"
         );
-        let is_latest = is_opinion && decided.insert(author.clone());
+        let is_latest = is_opinion && decided.insert(comment.author.clone());
         let wants_changes = is_latest && review.state == "CHANGES_REQUESTED";
         let is_shown = !review.is_minimized && review.state != "PENDING";
-        if wants_changes || (is_shown && !review.body.trim().is_empty()) {
+        if wants_changes || (is_shown && !comment.text.trim().is_empty()) {
             remarks.push(Remark {
                 id: review.id,
                 wants_changes,
-                comment: Comment {
-                    author,
-                    text: review.body,
-                    at: review.submitted_at.as_deref().and_then(millis),
-                },
+                comment,
             });
         }
     }
@@ -623,6 +629,15 @@ pub fn created(text: &[u8]) -> Result<u64, Trouble> {
         false => reasons.join(" "),
     };
     Err(Trouble::Failed(said))
+}
+
+pub fn may_push(text: &[u8]) -> Result<bool, Trouble> {
+    let answer: Value = serde_json::from_slice(text)
+        .map_err(|error| Trouble::Failed(format!("{NOT_UNDERSTOOD} {error}")))?;
+    Ok(matches!(
+        answer["permission"].as_str(),
+        Some("admin" | "maintain" | "write")
+    ))
 }
 
 pub fn changed(text: &[u8]) -> Result<(), Trouble> {

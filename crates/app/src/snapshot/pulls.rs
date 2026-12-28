@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use polar_core::pulls::{
-    Check, Comment, Commit, Gate, Method, Next, Outcome, PullChange, Remark, Review, ReviewThread,
-    Step, Trouble,
+    Check, Comment, Commit, Follow, Gate, Method, Next, Outcome, Paused, PullChange, Remark,
+    Review, ReviewThread, Step, Trouble,
 };
 use polar_core::{PullReport, PullRequest};
 use polar_forge::FakeForge;
@@ -35,6 +35,7 @@ fn check(name: &str, outcome: Outcome, job: u64) -> Check {
         address: Some(format!(
             "https://github.com/acme/app/actions/runs/1/job/{job}"
         )),
+        ended_at: Some(now_millis() - 60 * 60 * 1_000),
     }
 }
 
@@ -43,6 +44,7 @@ fn comment(author: &str, text: &str) -> Comment {
         author: author.into(),
         text: text.into(),
         at: Some(now_millis() - 2 * 60 * 60 * 1_000),
+        is_by_an_app: author.ends_with("-bot"),
     }
 }
 
@@ -484,4 +486,70 @@ fn a_merge_of_something_that_changed_meanwhile_is_refused() {
     });
     assert_eq!(forge.changes(), []);
     app.save_snapshot("pull-request-merge-refused.png", SIZE);
+}
+
+#[test]
+fn a_followed_request_tells_the_agent_by_itself_until_a_turn_is_stopped() {
+    let work = tempfile::tempdir().unwrap();
+    let folder = work.path().join("app");
+    checkout(&folder);
+    let forge = Arc::new(FakeForge::default());
+    let failing = PullRequest {
+        checks: vec![check("test (linux)", Outcome::Failed, 4)],
+        threads: Vec::new(),
+        remarks: Vec::new(),
+        ..with_failed_checks()
+    };
+    forge.put(failing.clone());
+    let crew = Crew::default();
+    let mut app = open_workspace_changed(
+        vec![Arc::new(crew.clone())],
+        SIZE,
+        |store| chat_with_a_request(store, &folder, &failing),
+        |options| options.forge = forge.clone(),
+    );
+    with_app_keys(&mut app);
+    app.window
+        .update(&mut app.cx, |workspace, window, cx| {
+            let id = workspace.threads()[0].id.clone();
+            workspace.select(id, window, cx);
+        })
+        .unwrap();
+    app.press("cmd-j p");
+    let view = pull_of(&mut app);
+    app.wait_until("the request is read", |cx| {
+        says(cx, &view, "1 check failed")
+    });
+    save_both(&mut app, "pull-request-not-followed");
+
+    app.cx
+        .update(|cx| view.update(cx, |view, cx| view.follow_up(Follow::On, cx)));
+    let sent = |crew: &Crew| {
+        let members = crew.0.lock().unwrap();
+        let sent = members.iter().flat_map(|member| member.sent.clone());
+        sent.collect::<Vec<Message>>()
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while sent(&crew).is_empty() {
+        assert!(Instant::now() < deadline, "the agent is told by itself");
+        app.cx.advance_clock(PULL_TICK);
+        app.cx.run_until_parked();
+        thread::sleep(Duration::from_millis(2));
+    }
+    let told = sent(&crew).remove(0);
+    assert!(told.text.contains("CI / test (linux)"), "{}", told.text);
+    save_both(&mut app, "pull-request-followed");
+
+    let (thread, _) = app.active().unwrap();
+    app.cx
+        .update(|cx| thread.update(cx, |thread, cx| thread.interrupt(cx)));
+    let paused = |cx: &App| {
+        let following = thread.read(cx).state().meta().following.clone();
+        following.and_then(|following| following.paused())
+    };
+    app.wait_until("it is paused", |cx| paused(cx) == Some(Paused::Stopped));
+    save_both(&mut app, "pull-request-paused");
+    app.cx
+        .update(|cx| view.update(cx, |view, cx| view.follow_up(Follow::GoOn, cx)));
+    app.wait_until("it goes on", |cx| paused(cx).is_none());
 }

@@ -1,4 +1,4 @@
-use super::{Check, Comment, Outcome, PullReport, PullRequest, ReviewThread, Step, counted};
+use super::{Check, Comment, News, Outcome, PullReport, PullRequest, ReviewThread, Step, counted};
 use crate::chats::Origin;
 use crate::files::{as_printed, fenced};
 use crate::handoff::excerpt;
@@ -10,6 +10,14 @@ const LINES_AFTER_THE_ERROR: usize = 5;
 const MAX_LOG_CHARS: usize = 8_000;
 const MAX_COMMENT_CHARS: usize = 4_000;
 const MAX_MESSAGE_CHARS: usize = 40_000;
+const FIX_CHECKS: &str = "Find out why the checks below failed and fix the cause. Do not weaken a test or a \
+     check to make it pass.";
+const RESOLVE_CONFLICTS: &str = "The branch conflicts with its base. Bring the newest state of the base into the \
+     branch, and resolve the conflicts so that the intent of both sides is kept. Do it \
+     the way this repository usually does. Do not force a push without asking.";
+const ADDRESS_COMMENTS: &str = "Go through the review comments below. Check each point against the code before you \
+     change anything. Where a comment is mistaken, leave the code as it is and say why \
+     in your reply.";
 const STAMP_LENGTH: usize = "2026-12-24T22:33:21.6286943Z ".len();
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,22 +114,17 @@ pub fn request_for(step: Step, request: &PullRequest, failed: &[FailedCheck]) ->
     let (about, task, details) = match step {
         Step::FixChecks => (
             counted(failed.len(), "check failed", "checks failed"),
-            "Find out why the checks below failed and fix the cause. Do not weaken a test or a \
-             check to make it pass.",
+            FIX_CHECKS,
             about_checks(failed),
         ),
         Step::ResolveConflicts => (
             format!("Conflicts with {base}"),
-            "The branch conflicts with its base. Bring the newest state of the base into the \
-             branch, and resolve the conflicts so that the intent of both sides is kept. Do it \
-             the way this repository usually does. Do not force a push without asking.",
+            RESOLVE_CONFLICTS,
             String::new(),
         ),
         Step::AddressComments => (
             "Comments to address".to_owned(),
-            "Go through the review comments below. Check each point against the code before you \
-             change anything. Where a comment is mistaken, leave the code as it is and say why \
-             in your reply.",
+            ADDRESS_COMMENTS,
             about_comments(request),
         ),
     };
@@ -137,7 +140,65 @@ pub fn request_for(step: Step, request: &PullRequest, failed: &[FailedCheck]) ->
     }
     Message {
         text,
-        origin: Some(Origin::PullRequest { number, about }),
+        origin: Some(Origin::PullRequest {
+            number,
+            about,
+            is_news: false,
+        }),
+        ..Message::default()
+    }
+}
+
+pub fn news_message(news: &News, request: &PullRequest, failed: &[FailedCheck]) -> Message {
+    let number = request.number;
+    let mut tasks = Vec::new();
+    let mut details = Vec::new();
+    if news.has_conflicts() {
+        tasks.push(RESOLVE_CONFLICTS);
+    }
+    if news.has_failed_checks() {
+        tasks.push(FIX_CHECKS);
+        details.push(about_checks(failed));
+    }
+    let remarks = news.remarks().iter().map(|remark| {
+        let what = match remark.wants_changes {
+            true => "Review that asks for changes",
+            false => "Comment on the pull request",
+        };
+        format!("{what}\n{}", said(&remark.comment))
+    });
+    let comments: Vec<String> = remarks.chain(news.threads().iter().map(quoted)).collect();
+    if !comments.is_empty() {
+        tasks.push(ADDRESS_COMMENTS);
+        details.extend(comments);
+    }
+    let left_out = match news.left_out() {
+        0 => String::new(),
+        count => format!(
+            "\n\nLeft out: {} by people who cannot push to the repository.",
+            counted(count, "comment", "comments")
+        ),
+    };
+    let mut text = format!(
+        "News of pull request #{number} of this chat, {}, from {} into {}.\n\n{}{left_out}\n\n\
+         If something has to change, commit it and push to the same branch when you are done. If \
+         nothing has to, change nothing and say so in a sentence. Do not write anything on \
+         GitHub and do not merge.",
+        request.address(),
+        request.branch,
+        request.base,
+        tasks.join("\n\n"),
+    );
+    if !details.is_empty() {
+        text.push_str(&format!("\n\n{}", from_github(&details.join("\n\n"))));
+    }
+    Message {
+        text,
+        origin: Some(Origin::PullRequest {
+            number,
+            about: news.about(&request.base, failed.len()),
+            is_news: true,
+        }),
         ..Message::default()
     }
 }
@@ -294,7 +355,11 @@ mod tests {
         let about = "2 checks failed".to_owned();
         assert_eq!(
             message.origin,
-            Some(Origin::PullRequest { number: 42, about })
+            Some(Origin::PullRequest {
+                number: 42,
+                about,
+                is_news: false,
+            })
         );
 
         request.threads = vec![thread("Why not a map?")];
@@ -306,6 +371,7 @@ mod tests {
                     author: "kim".into(),
                     text: "Needs a test.".into(),
                     at: None,
+                    is_by_an_app: false,
                 },
             },
             Remark {
@@ -315,6 +381,7 @@ mod tests {
                     author: "bot".into(),
                     text: "Preview is ready".into(),
                     at: None,
+                    is_by_an_app: false,
                 },
             },
         ];

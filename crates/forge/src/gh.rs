@@ -3,7 +3,7 @@ use std::env;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use polar_core::program::{Finished, Program};
 use polar_core::pulls::{NewRequest, PullChange, Trouble};
@@ -18,12 +18,17 @@ const GITHUB: &str = "github.com";
 const GITHUB_ENTERPRISE_CLOUD: &str = ".ghe.com";
 const SIGNED_OUT: i32 = 4;
 const BAD_CREDENTIALS: &str = "(HTTP 401)";
+const NOT_FOUND: &str = "(HTTP 404)";
+const FORBIDDEN: &str = "(HTTP 403)";
+const TOO_MANY_QUESTIONS: &str = "rate limit";
+const PERMISSION_HOLDS_FOR: Duration = Duration::from_secs(60 * 60);
 const MOST_PAGES_OF_CHECKS: usize = 10;
 
 #[derive(Debug, Default)]
 pub struct GitHub {
     program: Option<PathBuf>,
     signed_in: Mutex<HashMap<String, bool>>,
+    can_push: Mutex<HashMap<(String, String), (bool, Instant)>>,
 }
 
 fn installed() -> Option<PathBuf> {
@@ -38,11 +43,16 @@ fn installed() -> Option<PathBuf> {
         .find(|program| program.is_file())
 }
 
+fn is_no(said: &str) -> bool {
+    let is_refused = said.contains(FORBIDDEN) && !said.contains(TOO_MANY_QUESTIONS);
+    said.contains(NOT_FOUND) || is_refused
+}
+
 impl GitHub {
     pub fn at(program: PathBuf) -> Self {
         Self {
             program: Some(program),
-            signed_in: Mutex::default(),
+            ..Self::default()
         }
     }
 
@@ -170,6 +180,29 @@ impl Forge for GitHub {
         let path = format!("repos/{owner}/{name}/actions/jobs/{job}/logs");
         let log = self.ask(repository.host(), &[&path], None)?;
         Ok(String::from_utf8_lossy(&log).into_owned())
+    }
+
+    fn can_push(&self, repository: &Repository, login: &str) -> Result<bool, Trouble> {
+        let is_plain = |letter: char| letter.is_ascii_alphanumeric() || "-_".contains(letter);
+        if login.is_empty() || !login.chars().all(is_plain) {
+            return Ok(false);
+        }
+        let known = || self.can_push.lock().unwrap_or_else(PoisonError::into_inner);
+        let key = (repository.to_string(), login.to_owned());
+        if let Some((can_push, asked)) = known().get(&key)
+            && asked.elapsed() < PERMISSION_HOLDS_FOR
+        {
+            return Ok(*can_push);
+        }
+        let (owner, name) = (repository.owner(), repository.name());
+        let path = format!("repos/{owner}/{name}/collaborators/{login}/permission");
+        let can_push = match self.ask(repository.host(), &[&path], None) {
+            Ok(text) => answer::may_push(&text)?,
+            Err(Trouble::Failed(said)) if is_no(&said) => false,
+            Err(trouble) => return Err(trouble),
+        };
+        known().insert(key, (can_push, Instant::now()));
+        Ok(can_push)
     }
 
     fn create(&self, new: &NewRequest, from: &Repository) -> Result<u64, Trouble> {
