@@ -46,6 +46,14 @@ pub enum ModelScores {
     Off,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelOrder {
+    #[default]
+    Harness,
+    Score,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionChoice {
@@ -136,6 +144,7 @@ pub struct Settings {
     pub completed_worktrees: CompletedWorktrees,
     pub update_checks: UpdateChecks,
     pub model_scores: ModelScores,
+    pub model_order: ModelOrder,
     pub sidebar_width: Option<f32>,
     pub sidebar_hidden: bool,
     pub panel_width: Option<f32>,
@@ -439,6 +448,7 @@ mod tests {
             completed_worktrees: CompletedWorktrees::Keep,
             update_checks: UpdateChecks::Off,
             model_scores: ModelScores::Off,
+            model_order: ModelOrder::Score,
             sidebar_width: Some(320.),
             sidebar_hidden: true,
             panel_width: Some(520.),

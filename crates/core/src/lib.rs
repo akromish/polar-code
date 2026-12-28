@@ -69,7 +69,7 @@ pub use runtime::{Prepared, Rewound, Sent, ThreadRuntime, Update};
 pub use scores::{CodingScores, SCORES_BY, SCORES_BY_URL};
 pub use search::{Excerpt, Matches, MessageSearch, Query};
 pub use settings::{
-    AgentCommand, CompletedWorktrees, Machine, ModelScores, PermissionChoice, Settings,
+    AgentCommand, CompletedWorktrees, Machine, ModelOrder, ModelScores, PermissionChoice, Settings,
     ThemeChoice, TitleChoice, UpdateChecks,
 };
 pub use snooze::{Snooze, SnoozeChoice, snooze_choices};

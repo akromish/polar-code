@@ -9,6 +9,7 @@ use polar_core::{
 use polar_engine::ModelLists;
 
 use crate::composer;
+use crate::known_scores::Ranking;
 use crate::model_menu::{Offer, RailItem};
 
 pub const TITLES_OFF: &str = "Off";
@@ -115,7 +116,7 @@ impl TitleSource {
             current,
             is_off,
             pick: ModelPick::new(model, None, []),
-            scores: Rc::default(),
+            ranking: Ranking::default(),
         }
     }
 

@@ -504,7 +504,12 @@ number from 0 to 100, stands in 12 px `muted` at the right of its row, before th
 check; a model without a known score has nothing there. The row's tooltip says what
 the number means. While any model in the menu has a score, "Coding scores by Artificial
 Analysis" stands in a 24 px line of 12 px `muted` under the list, at the right, and
-opens their site. Looking at another
+opens their site. As long as that line is there, a switch at the right end of the
+search field (`Icon::Sort`, `ui::icon_switch`), "Best coding score first", puts the
+models with the highest score on top and those without one last. Off, they stand in
+the harness's own order. It moves the `button` fill to the first row, leaves the
+keyboard in the field, and holds for every model menu until it is pressed again.
+Harnesses in the rail never change places. Looking at another
 harness changes nothing until one of its models is picked. The model that names
 chats is picked in the same menu in Settings: every harness that can name one is in
 the rail, whatever the chats run on, with no reasoning levels or scores, and "Off" stands

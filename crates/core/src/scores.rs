@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use anyhow::{Context, Result, ensure};
@@ -42,6 +43,12 @@ impl CodingScores {
         .iter()
         .find_map(|known_as| self.0.get(known_as).copied())
     }
+
+    pub fn best_first(&self, models: &[Model]) -> Vec<Model> {
+        let mut models = models.to_vec();
+        models.sort_by_cached_key(|model| Reverse(self.of(model)));
+        models
+    }
 }
 
 fn plain(name: &str) -> String {
@@ -71,8 +78,8 @@ mod tests {
         {"id": "maker/unscored"}
     ]}"#;
 
-    fn score(id: &str, name: &str) -> Option<u8> {
-        CodingScores::read(LIST).unwrap().of(&Model {
+    fn model(id: &str, name: &str) -> Model {
+        Model {
             id: id.into(),
             name: name.into(),
             description: String::new(),
@@ -80,7 +87,33 @@ mod tests {
             efforts: Vec::new(),
             default_effort: None,
             toggles: Vec::new(),
-        })
+        }
+    }
+
+    fn score(id: &str, name: &str) -> Option<u8> {
+        CodingScores::read(LIST).unwrap().of(&model(id, name))
+    }
+
+    #[test]
+    fn the_best_come_first_and_the_rest_keep_the_harness_order() {
+        let listed = [
+            model("unscored", "Unscored"),
+            model("gpt-6.3-astra", "GPT-6.3-Astra"),
+            model("opus", "Opus 5.6"),
+            model("another", "Another"),
+            model("opus[1m]", "Opus 5.6 (1M context)"),
+        ];
+        let ids = |models: Vec<Model>| -> Vec<String> {
+            models.into_iter().map(|model| model.id).collect()
+        };
+        assert_eq!(
+            ids(CodingScores::read(LIST).unwrap().best_first(&listed)),
+            ["opus", "opus[1m]", "gpt-6.3-astra", "unscored", "another"]
+        );
+        assert_eq!(
+            ids(CodingScores::default().best_first(&listed)),
+            ids(listed.to_vec())
+        );
     }
 
     #[test]

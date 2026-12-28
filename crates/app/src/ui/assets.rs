@@ -56,6 +56,7 @@ const FILES: &[(&str, &[u8])] = svgs![
     "icons/shrink",
     "icons/side-chat",
     "icons/sidebar",
+    "icons/sort",
     "icons/steps",
     "icons/stop",
     "icons/subagents",

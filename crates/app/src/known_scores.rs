@@ -3,23 +3,39 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use gpui::{AppContext as _, Context};
-use polar_core::{CodingScores, ModelScores};
+use gpui::{AppContext as _, Context, EventEmitter};
+use polar_core::{CodingScores, ModelOrder, ModelScores};
 
 const LOOK_EVERY: Duration = Duration::from_secs(60 * 60);
 const FRESH_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub type FindScores = Arc<dyn Fn() -> Result<CodingScores> + Send + Sync>;
 
+#[derive(Clone, Default)]
+pub struct Ranking {
+    pub scores: Rc<CodingScores>,
+    pub order: ModelOrder,
+}
+
+pub struct OrderChosen(pub ModelOrder);
+
+impl EventEmitter<OrderChosen> for KnownScores {}
+
 pub struct KnownScores {
     scores: Rc<CodingScores>,
     find: FindScores,
     choice: ModelScores,
+    order: ModelOrder,
     found_at: Option<Instant>,
 }
 
 impl KnownScores {
-    pub fn new(find: FindScores, choice: ModelScores, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        find: FindScores,
+        choice: ModelScores,
+        order: ModelOrder,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.spawn(async move |this, cx| {
             while this.update(cx, |this, cx| this.look(cx)).is_ok() {
                 cx.background_executor().timer(LOOK_EVERY).await;
@@ -30,12 +46,22 @@ impl KnownScores {
             scores: Rc::default(),
             find,
             choice,
+            order,
             found_at: None,
         }
     }
 
-    pub fn scores(&self) -> Rc<CodingScores> {
-        self.scores.clone()
+    pub fn ranking(&self) -> Ranking {
+        Ranking {
+            scores: self.scores.clone(),
+            order: self.order,
+        }
+    }
+
+    pub fn sort(&mut self, order: ModelOrder, cx: &mut Context<Self>) {
+        self.order = order;
+        cx.emit(OrderChosen(order));
+        cx.notify();
     }
 
     pub fn choose(&mut self, choice: ModelScores, cx: &mut Context<Self>) {
@@ -94,7 +120,7 @@ mod tests {
     }
 
     fn has_scores(known: &Entity<KnownScores>, cx: &mut TestAppContext) -> bool {
-        cx.read(|cx| *known.read(cx).scores() != CodingScores::default())
+        cx.read(|cx| *known.read(cx).ranking().scores != CodingScores::default())
     }
 
     #[test]
@@ -107,7 +133,9 @@ mod tests {
             _ => CodingScores::read(LIST),
         });
         let times = || asked.load(Ordering::SeqCst);
-        let known = cx.update(|cx| cx.new(|cx| KnownScores::new(find, ModelScores::On, cx)));
+        let known = cx.update(|cx| {
+            cx.new(|cx| KnownScores::new(find, ModelScores::On, ModelOrder::Harness, cx))
+        });
         cx.run_until_parked();
         assert_eq!((times(), has_scores(&known, &mut cx)), (1, false));
 

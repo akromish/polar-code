@@ -413,6 +413,10 @@ turns and validates what it emits.
   - Time to first token and speed are left out. OpenRouter gives them only to a caller
     with a key, and they would be those of its own routes and not of the user's plan.
   - With `model_scores` off nothing is asked and nothing is shown.
+  - `CodingScores::best_first` sorts a harness's models. Models with the same score or
+    none keep the harness's order. `KnownScores` holds the `ModelOrder` for all model
+    menus, and the workspace saves it as `model_order`. Only what the menu lists is
+    sorted (`Offer::listed`); `ModelPick` always gets the harness's own list.
   - `cargo test -p polar-scores -- --ignored live` asks the real list. It uses no quota.
 - A harness that can say how much of its plan is used declares `usage` and
   answers `Harness::usage` with its limits (`UsageLimit`). The usage screen

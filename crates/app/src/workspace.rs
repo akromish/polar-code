@@ -27,9 +27,9 @@ use polar_core::delegation::Outline;
 use polar_core::{
     Activity, ChatRef, CompletedWorktrees, Direction, Draft, Drafts, Excerpt, Fate, FileLink,
     FollowUp, HarnessId, HarnessRegistry, Machine, Matches, Message, MessageSearch, Model,
-    ModelScores, PermissionChoice, Query, Section, Sections, Settings, Snooze, SnoozeChoice,
-    ThemeChoice, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice, Unseen,
-    UpdateChecks, Visit, Visits, Worktree, age_label, delegation, files, now_millis, paths,
+    ModelOrder, ModelScores, PermissionChoice, Query, Section, Sections, Settings, Snooze,
+    SnoozeChoice, ThemeChoice, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice,
+    Unseen, UpdateChecks, Visit, Visits, Worktree, age_label, delegation, files, now_millis, paths,
     snooze_choices, worktree,
 };
 use polar_engine::office::{self, Change};
@@ -50,7 +50,7 @@ use crate::chat_menu::KnownChats;
 use crate::dictation::Dictation;
 use crate::glass::{self, Glass};
 use crate::home_view::{HomeEvent, HomeView, ThisMac, Turn};
-use crate::known_scores::{FindScores, KnownScores};
+use crate::known_scores::{FindScores, KnownScores, OrderChosen};
 use crate::message_input::MessageInput;
 use crate::panel::{Kind, Opened, Panel, PanelEvent};
 use crate::quran_view::{LOOK_AGAIN, QuranEvent, QuranView};
@@ -247,6 +247,7 @@ pub struct WorkspaceOptions {
     pub completed_worktrees: CompletedWorktrees,
     pub update_checks: UpdateChecks,
     pub model_scores: ModelScores,
+    pub model_order: ModelOrder,
     pub sidebar_width: Option<f32>,
     pub sidebar_hidden: bool,
     pub panel_width: Option<f32>,
@@ -348,7 +349,7 @@ pub struct Workspace {
     search_focused: bool,
     search: Option<Search>,
     search_scroll: ScrollHandle,
-    _subscriptions: [Subscription; 9],
+    _subscriptions: [Subscription; 10],
 }
 
 struct Search {
@@ -559,6 +560,7 @@ impl Workspace {
             completed_worktrees,
             update_checks,
             model_scores,
+            model_order,
             sidebar_width,
             sidebar_hidden,
             panel_width,
@@ -607,7 +609,13 @@ impl Workspace {
         tidied.sort();
         tidied.dedup();
         let known_chats = cx.new(|_| KnownChats::default());
-        let known_scores = cx.new(|cx| KnownScores::new(find_scores, model_scores, cx));
+        let known_scores =
+            cx.new(|cx| KnownScores::new(find_scores, model_scores, model_order, cx));
+        let order_chosen = cx.subscribe(&known_scores, |this, _, OrderChosen(order), cx| {
+            let saved = Settings::write_one(&this.settings_file, "model_order", order);
+            this.report_save(saved);
+            cx.notify();
+        });
         let home = cx.new(|cx| {
             let (dictation, known_chats) = (dictation.clone(), known_chats.clone());
             let scores = known_scores.clone();
@@ -814,6 +822,7 @@ impl Workspace {
                 appearance,
                 search_events,
                 focus_lost,
+                order_chosen,
             ],
         };
         for machine in machines {

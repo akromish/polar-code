@@ -16,11 +16,11 @@ use gpui::{
 use polar_core::{
     Attachment, BackgroundOutcome, BackgroundTask, Cancel, Capabilities, ChatRef, Choice,
     CompletedWorktrees, Decision, Drafts, Effort, Fate, FollowUp, Harness, HarnessEvent, HarnessId,
-    HarnessRegistry, Item, ItemKind, Load, Message, Model, ModelScores, Origin, PermissionChoice,
-    PermissionMode, PlanStatus, PlanStep, Request, RequestKind, Response, RunSettings, Section,
-    Session, SessionHandle, SessionOptions, Snooze, ThemeChoice, ThreadId, ThreadMeta, ThreadStore,
-    TitleChoice, Toggle, ToolStatus, TurnOutcome, Unseen, UpdateChecks, Upload, UsageLimit,
-    now_millis, snooze_choices,
+    HarnessRegistry, Item, ItemKind, Load, Message, Model, ModelOrder, ModelScores, Origin,
+    PermissionChoice, PermissionMode, PlanStatus, PlanStep, Request, RequestKind, Response,
+    RunSettings, Section, Session, SessionHandle, SessionOptions, Snooze, ThemeChoice, ThreadId,
+    ThreadMeta, ThreadStore, TitleChoice, Toggle, ToolStatus, TurnOutcome, Unseen, UpdateChecks,
+    Upload, UsageLimit, now_millis, snooze_choices,
 };
 use polar_harness_replay::ReplayHarness;
 use polar_quran::{
@@ -220,6 +220,7 @@ fn stand_in_options(
         completed_worktrees: CompletedWorktrees::default(),
         update_checks: UpdateChecks::default(),
         model_scores: ModelScores::default(),
+        model_order: ModelOrder::default(),
         sidebar_width: None,
         sidebar_hidden: false,
         panel_width: None,
