@@ -14,6 +14,7 @@ pub mod message;
 pub mod mirror;
 pub mod model;
 pub mod moment;
+pub mod moving;
 pub mod paths;
 pub mod plan;
 pub mod runtime;

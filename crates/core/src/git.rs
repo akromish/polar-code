@@ -57,6 +57,7 @@ pub(crate) struct Git {
     folder: PathBuf,
     patience: Option<Duration>,
     cancel: Cancel,
+    index: Option<PathBuf>,
 }
 
 impl Git {
@@ -65,6 +66,7 @@ impl Git {
             folder: folder.to_owned(),
             patience: Some(PATIENCE),
             cancel: Cancel::default(),
+            index: None,
         }
     }
 
@@ -73,6 +75,16 @@ impl Git {
             folder: folder.to_owned(),
             patience: None,
             cancel: cancel.clone(),
+            index: None,
+        }
+    }
+
+    pub fn with_index(&self, index: &Path) -> Self {
+        Self {
+            folder: self.folder.clone(),
+            patience: self.patience,
+            cancel: self.cancel.clone(),
+            index: Some(index.to_owned()),
         }
     }
 
@@ -111,6 +123,9 @@ impl Git {
             .process_group(0);
         for name in ABOUT_ANOTHER_REPOSITORY {
             command.env_remove(name);
+        }
+        if let Some(index) = &self.index {
+            command.env("GIT_INDEX_FILE", index);
         }
         #[cfg(test)]
         command.env("GIT_CONFIG_GLOBAL", "/dev/null");

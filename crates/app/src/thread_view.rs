@@ -20,6 +20,7 @@ use crate::chat_menu::KnownChats;
 use crate::composer;
 use crate::dictation::Dictation;
 use crate::family::{self, Family};
+use crate::home_view::THIS_MAC;
 use crate::message_input::{MessageInput, MessageInputEvent};
 use crate::model_menu::{Change, ModelMenuEvent, ModelPicker, Offer, RailItem};
 use crate::panel;
@@ -28,10 +29,25 @@ use crate::search_menu::Searched;
 use crate::theme;
 use crate::thread::{NOT_CONNECTED, Thread, ThreadEvent};
 use crate::ui::{
-    self, Folders, Icon, LineInputEvent, OpenFile, Submit, attachment_chip, button,
-    compact_icon_button, control, disclosure, harness_logo, hinted_label, icon, icon_button,
-    live_disclosure, markdown, problem_banner, round_button, selectable_text, title_bar, working,
+    self, Choice as Row, Folders, Icon, LineInputEvent, OpenFile, Placement, Submit,
+    attachment_chip, button, compact_icon_button, control, disclosure, harness_logo, hinted_label,
+    icon, icon_button, live_disclosure, markdown, menu, popup, problem_banner, round_button,
+    selectable_text, title_bar, working,
 };
+
+#[derive(Clone, Default)]
+pub struct Moves {
+    pub places: Vec<Destination>,
+    pub moving_to: Option<SharedString>,
+}
+
+#[derive(Clone)]
+pub struct Destination {
+    pub name: Option<String>,
+    pub label: SharedString,
+    pub problem: Option<SharedString>,
+    pub lacks: Option<SharedString>,
+}
 
 pub struct ThreadView {
     thread: Entity<Thread>,
@@ -39,6 +55,8 @@ pub struct ThreadView {
     input: Entity<MessageInput>,
     mode_menu_open: bool,
     model_menu_open: bool,
+    machine_menu_open: bool,
+    moves: Moves,
     sidebar_hidden: bool,
     panel_open: bool,
     page_width: f32,
@@ -67,6 +85,7 @@ pub enum ThreadViewEvent {
     ShowBackground,
     ShowSubagents,
     OpenOnPage,
+    MoveRequested(Option<String>),
 }
 
 impl EventEmitter<ThreadViewEvent> for ThreadView {}
@@ -122,6 +141,8 @@ impl ThreadView {
             input,
             mode_menu_open: false,
             model_menu_open: false,
+            machine_menu_open: false,
+            moves: Moves::default(),
             sidebar_hidden: false,
             panel_open: false,
             page_width: 0.,
@@ -158,6 +179,10 @@ impl ThreadView {
 
     pub fn set_beside(&mut self, beside: bool) {
         self.beside = beside;
+    }
+
+    pub fn set_moves(&mut self, moves: Moves) {
+        self.moves = moves;
     }
 
     pub fn chat(&self, cx: &App) -> ThreadId {
@@ -244,6 +269,7 @@ impl ThreadView {
     pub(crate) fn open_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.model_menu_open = true;
         self.mode_menu_open = false;
+        self.machine_menu_open = false;
         let offer = offer(&self.models, self.thread.read(cx).state());
         self.model_picker.open(&offer, window, cx);
         cx.notify();
@@ -288,6 +314,66 @@ impl ThreadView {
                 cx.listener(|this, _, window, cx| this.close_models(window, cx)),
             )
         })
+    }
+
+    pub(crate) fn toggle_machines(&mut self, cx: &mut Context<Self>) {
+        self.machine_menu_open = !self.machine_menu_open;
+        self.mode_menu_open = false;
+        self.model_menu_open = false;
+        cx.notify();
+    }
+
+    fn render_machine_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        if self.beside || self.moves.places.is_empty() || self.moves.moving_to.is_some() {
+            return None;
+        }
+        let current = self.thread.read(cx).state().meta().machine.clone();
+        let label = match &current {
+            Some(name) => name.clone().into(),
+            None => SharedString::from(THIS_MAC),
+        };
+        let trigger = composer::picker(
+            "chat-machine",
+            "Machine",
+            None::<Div>,
+            label,
+            None,
+            theme::muted(),
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.toggle_machines(cx)));
+        let wrapper = div().relative().child(trigger);
+        Some(wrapper.when(self.machine_menu_open, |wrapper| {
+            let places = self.moves.places.clone();
+            let rows = places
+                .iter()
+                .map(|place| {
+                    let is_here = place.name == current;
+                    let row = Row::new(place.label.clone()).selected(is_here);
+                    match place
+                        .problem
+                        .clone()
+                        .or(place.lacks.clone())
+                        .filter(|_| !is_here)
+                    {
+                        Some(problem) => row.description(problem),
+                        None => row,
+                    }
+                })
+                .collect();
+            let pick = cx.listener(move |this, index: &usize, _, cx| {
+                this.machine_menu_open = false;
+                if let Some(place) = places.get(*index).filter(|place| place.name != current) {
+                    cx.emit(ThreadViewEvent::MoveRequested(place.name.clone()));
+                }
+                cx.notify();
+            });
+            let dismiss = cx.listener(|this, _, _, cx| {
+                this.machine_menu_open = false;
+                cx.notify();
+            });
+            let list = menu("Machine", Some("Move this chat to"), rows, pick);
+            wrapper.child(popup(Placement::AboveRight, list, window, dismiss))
+        }))
     }
 
     pub fn focus_input(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -376,6 +462,9 @@ impl ThreadView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.moves.moving_to.is_some() {
+            return;
+        }
         let follow_up = match how {
             Submit::Usual => self.follow_up,
             Submit::Alternate => self.follow_up.opposite(),
@@ -742,29 +831,22 @@ impl ThreadView {
         let body = match &item.kind {
             ItemKind::TurnTime { .. } => return None,
 
-            ItemKind::HarnessSwitched { from, to } => {
-                let rule = || div().flex_1().h(px(1.)).bg(theme::border());
+            ItemKind::HarnessSwitched { from, to } => between_rules(
                 div()
-                    .pt_2()
                     .flex()
                     .items_center()
-                    .gap_3()
-                    .text_size(px(theme::LABEL_SIZE))
-                    .text_color(theme::muted())
-                    .child(rule())
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .children(harness_logo(to.as_str()))
-                            .child(format!(
-                                "Switched from {} to {}",
-                                runtime.name_of(from),
-                                runtime.name_of(to)
-                            )),
-                    )
-                    .child(rule())
+                    .gap_1p5()
+                    .children(harness_logo(to.as_str()))
+                    .child(format!(
+                        "Switched from {} to {}",
+                        runtime.name_of(from),
+                        runtime.name_of(to)
+                    )),
+            ),
+
+            ItemKind::MachineChanged { from, to } => {
+                let [from, to] = [from, to].map(|name| machine_in_words(name.as_deref()));
+                between_rules(div().child(format!("Moved from {from} to {to}")))
             }
 
             ItemKind::UserMessage {
@@ -1378,6 +1460,7 @@ impl ThreadView {
                 cx.listener(|this, _, _, cx| {
                     this.mode_menu_open = !this.mode_menu_open;
                     this.model_menu_open = false;
+                    this.machine_menu_open = false;
                     cx.notify();
                 }),
                 cx.listener(|this, mode: &PermissionMode, _, cx| {
@@ -1408,7 +1491,10 @@ impl ThreadView {
             ))
         });
         let actions = send.into_iter().chain(stop);
-        let handing_over = handing_over(self.thread.read(cx).state()).map(|notice| {
+        let moving = self.moves.moving_to.as_ref();
+        let moving = moving.map(|place| format!("Moving to {place}\u{2026}"));
+        let notice = moving.or_else(|| handing_over(self.thread.read(cx).state()));
+        let handing_over = notice.map(|notice| {
             div()
                 .flex_1()
                 .min_w_0()
@@ -1437,6 +1523,7 @@ impl ThreadView {
                     .justify_end()
                     .gap_1()
                     .children(handing_over)
+                    .children(self.render_machine_picker(window, cx))
                     .children(self.render_model_picker(window, cx))
                     .children(mode_control),
             )
@@ -1458,6 +1545,24 @@ fn row_on_its_way(text: &str) -> Div {
                 .child(SharedString::from(first_line(text))),
         )
         .child(div().flex_none().text_color(theme::muted()).child(SENDING))
+}
+
+pub(crate) fn machine_in_words(name: Option<&str>) -> SharedString {
+    name.map_or("this Mac".into(), |name| name.to_owned().into())
+}
+
+fn between_rules(words: Div) -> Div {
+    let rule = || div().flex_1().h(px(1.)).bg(theme::border());
+    div()
+        .pt_2()
+        .flex()
+        .items_center()
+        .gap_3()
+        .text_size(px(theme::LABEL_SIZE))
+        .text_color(theme::muted())
+        .child(rule())
+        .child(words)
+        .child(rule())
 }
 
 fn offer<'a>(models: &'a ModelLists, runtime: &ChatState) -> Offer<'a> {

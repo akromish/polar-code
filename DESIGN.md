@@ -495,6 +495,14 @@ why in its row and can still be picked. The line under the greeting then says so
 too, in the interface font and not in mono, since it is no path. Without other
 machines there is no such picker.
 
+A chat has the same picker, also first in its row, with the machine it is on. Its
+menu says "Move this chat to" at its top, and a machine that cannot be reached
+says why in its row. One without the chat's harness says so there too, and in the
+question, but can be picked. Picking another opens a question with a plain "Move", since
+nothing is lost. While the chat moves, "Moving to pc…" in `muted` stands where the
+picker was, and what is written stays in the composer. A chat in the panel has no
+such picker.
+
 On the home screen the repo picker comes first after it: "No repo" in `muted`, or the
 repo's name in `text`. It starts on the last chat's choice. "No repo" tops its
 menu, with "The folder that holds them all" beside it in 12 px `muted`. A long repo name is cut short so that the row stays as wide as the
@@ -699,7 +707,9 @@ has taken effect a line of 13 px `muted` at the left of the pickers says when it
 will: "Codex takes over when this turn ends", then "Codex reads this chat with
 your next message". In the transcript a row between two hairlines, in 13 px
 `muted` with the new harness's logo, says "Switched from Claude Code to Codex"
-above the first message that went to it. It is not there before that message.
+above the first message that went to it. It is not there before that message. A chat
+that moved to another machine has the same row without a logo, "Moved from this Mac to
+pc", from the moment it arrives.
 
 **Work.** Everything a harness does on the way to its answer is a step: one
 `muted` line with a chevron (`ui::disclosure`), closed until clicked.

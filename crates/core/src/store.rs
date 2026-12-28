@@ -167,6 +167,12 @@ impl ThreadStore {
         Ok(file)
     }
 
+    pub fn keep_image(&self, id: &ThreadId, file: &str, bytes: &[u8]) -> Result<()> {
+        let folder = image_in(&self.threads_dir, id.as_str());
+        let path = folder.and_then(|folder| image_in(&folder.join(IMAGES_DIR), file));
+        write_atomically(&path.context("this is not the name of an image")?, bytes)
+    }
+
     pub fn keep_files(&self, id: &ThreadId, files: &[(PathBuf, Vec<u8>)]) -> Result<PathBuf> {
         let is_plain = |path: &Path| {
             path.components()

@@ -833,6 +833,10 @@ fn gallery_of_every_transcript_state() {
                 from: HarnessId::new("claude"),
                 to: HarnessId::new(ReplayHarness::ID),
             },
+            ItemKind::MachineChanged {
+                from: Some("pc".into()),
+                to: None,
+            },
             ItemKind::UserMessage {
                 text: "An earlier message with attachments, loaded from disk".into(),
                 attachments: vec![
@@ -928,9 +932,18 @@ fn gallery_of_every_transcript_state() {
                 ItemKind::Error { .. } => "error",
                 ItemKind::TurnTime { .. } => "time",
                 ItemKind::HarnessSwitched { .. } => "switch",
+                ItemKind::MachineChanged { .. } => "move",
             })
             .collect();
-        for kind in ["user", "assistant", "reasoning", "tool", "error", "switch"] {
+        for kind in [
+            "user",
+            "assistant",
+            "reasoning",
+            "tool",
+            "error",
+            "switch",
+            "move",
+        ] {
             assert!(kinds.contains(&kind), "no {kind} row in {kinds:?}");
         }
         let awaiting = transcript

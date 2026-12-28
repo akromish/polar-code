@@ -944,6 +944,11 @@ fn another_machine_and_a_chat_on_it() {
     let (thread, _) = app.chat();
     app.wait_until("the chat is read", |cx| !thread.read(cx).is_unread());
     app.check("a chat on another machine", &["Edit message"]);
+    let (_, view) = app.chat();
+    view.update(&mut app.cx, |view, cx| view.toggle_machines(cx));
+    assert_eq!(app.names("Menu"), ["Machine"]);
+    app.check("a chat, Machine menu", &["Edit message"]);
+    view.update(&mut app.cx, |view, cx| view.toggle_machines(cx));
 
     app.act(|workspace, window, cx| workspace.open_settings(window, cx));
     app.check("settings, a machine", &[]);

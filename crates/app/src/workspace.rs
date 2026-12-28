@@ -3,6 +3,7 @@ mod desk;
 mod drafts;
 mod families;
 mod machines;
+mod moving;
 mod roster;
 mod updates;
 mod worktrees;
@@ -50,7 +51,7 @@ use crate::quran_view::{LOOK_AGAIN, QuranEvent, QuranView};
 use crate::settings_view::{SavedChoices, SettingsEvent, SettingsView};
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
-use crate::thread_view::{self, ThreadView, ThreadViewEvent};
+use crate::thread_view::{self, ThreadView, ThreadViewEvent, machine_in_words};
 use crate::ui::{
     self, Choice, Control, Icon, LineInput, LineInputEvent, Placement, button, control,
     danger_button, disclosure_in, icon, icon_button, icon_button_in, icon_control, menu, popup,
@@ -310,6 +311,8 @@ pub struct Workspace {
     hovered_row: Option<ThreadId>,
     row_menu: Option<RowMenu>,
     asking: Option<Question>,
+    base: PathBuf,
+    moving: HashMap<ThreadId, Option<String>>,
     prompt_focus: FocusHandle,
     image_focus: FocusHandle,
     quran_focus: FocusHandle,
@@ -398,6 +401,10 @@ enum Question {
     },
     Discard {
         draft: ThreadId,
+    },
+    Move {
+        chat: ThreadId,
+        to: Option<String>,
     },
 }
 
@@ -711,6 +718,8 @@ impl Workspace {
             subagents_clock: None,
             row_menu: None,
             asking: None,
+            base: base.clone(),
+            moving: HashMap::new(),
             prompt_focus: cx.focus_handle(),
             image_focus: cx.focus_handle(),
             quran_focus: cx.focus_handle(),
@@ -1617,6 +1626,9 @@ impl Workspace {
                 ThreadViewEvent::ShowBackground => this.show_background(&id, window, cx),
                 ThreadViewEvent::ShowSubagents => this.show_subagents(window, cx),
                 ThreadViewEvent::OpenOnPage => this.select(id.clone(), window, cx),
+                ThreadViewEvent::MoveRequested(to) => {
+                    this.ask_to_move(&id, to.clone(), window, cx);
+                }
             },
         );
         let panel = cx.new(|cx| Panel::new(thread.clone(), self.terminal_command.clone(), cx));
@@ -2110,6 +2122,7 @@ impl Workspace {
                 cx.notify();
             }
             Some(Question::Discard { draft }) => self.discard(&draft, window, cx),
+            Some(Question::Move { chat, to }) => self.move_chat(chat, to, window, cx),
             None => {}
         }
     }
@@ -2901,9 +2914,10 @@ impl Workspace {
     fn render_question(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let doomed = match self.asking.as_ref()? {
             Question::Delete { worktree, .. } => worktree.as_ref(),
-            Question::Edit { .. } | Question::Discard { .. } => None,
+            Question::Edit { .. } | Question::Discard { .. } | Question::Move { .. } => None,
         };
         let mut leaves_subagents = false;
+        let mut lacks_harness = None;
         let mut has_attachments = false;
         let (question, consequence, action) = match self.asking.as_ref()? {
             Question::Delete { chat, .. } => {
@@ -2940,9 +2954,34 @@ impl Workspace {
                     "Discard",
                 )
             }
+            Question::Move { chat, to } => {
+                lacks_harness = self
+                    .threads
+                    .get(chat)
+                    .and_then(|meta| self.lacks_harness_of(meta, to.as_deref()))
+                    .map(|lacks| format!("{lacks}, so pick another model after the move."));
+                leaves_subagents = delegation::subagents_of(chat, &self.threads)
+                    .next()
+                    .is_some();
+                let meta = self.threads.get(chat)?;
+                let from = machine_in_words(meta.machine.as_deref());
+                let to = machine_in_words(to.as_deref());
+                (
+                    format!("Move \u{201c}{}\u{201d} to {to}?", meta.title),
+                    format!(
+                        "It goes on there with its conversation. In a git repository its commits \
+                         and uncommitted changes go along, into a new worktree. It is then \
+                         removed from {from}. Files that git ignores, and files you attached, \
+                         stay behind."
+                    ),
+                    "Move",
+                )
+            }
         };
+        let is_a_move = matches!(self.asking, Some(Question::Move { .. }));
         let question = SharedString::from(question);
         let more = [
+            lacks_harness,
             leaves_subagents.then(|| SUBAGENTS_STAY.to_owned()),
             has_attachments.then(|| ATTACHED_FILES_STAY.to_owned()),
             doomed.and_then(Doomed::consequence),
@@ -2989,9 +3028,15 @@ impl Workspace {
                             cx.listener(|this, _, window, cx| this.keep_worktree(window, cx)),
                         )
                     }))
-                    .child(danger_button("confirm-question", action).on_click(
-                        cx.listener(|this, _, window, cx| this.confirm_question(window, cx)),
-                    )),
+                    .child(
+                        match is_a_move {
+                            true => button("confirm-question", action),
+                            false => danger_button("confirm-question", action),
+                        }
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.confirm_question(window, cx)),
+                        ),
+                    ),
             );
         let cancel = cx.listener(|this, _: &(), window, cx| this.cancel_question(window, cx));
         let dialog = div()
@@ -3361,8 +3406,10 @@ impl Render for Workspace {
         let page_width = self.width_beside_sidebar(window) - beside_page;
         let main = div().relative().flex_1().min_w_0().h_full();
         if let Some(beside) = self.view_beside(cx) {
-            let family = self.family_of(&beside.read(cx).chat(cx), cx);
+            let chat = beside.read(cx).chat(cx);
+            let (family, moves) = (self.family_of(&chat, cx), self.moves_of(&chat));
             beside.update(cx, |view, _| {
+                view.set_moves(moves);
                 view.set_beside(true);
                 view.set_page_width(beside_page - PANEL_BORDER);
                 view.set_family(family);
@@ -3373,9 +3420,12 @@ impl Render for Workspace {
             Some((view, panel)) => {
                 let family = self.active.as_ref().map(|id| self.family_of(id, cx));
                 let family = family.unwrap_or_default();
+                let moves = self.active.as_ref().map(|id| self.moves_of(id));
+                let moves = moves.unwrap_or_default();
                 panel.update(cx, |panel, _| panel.set_family(family.clone()));
                 view.update(cx, |view, _| {
                     view.set_beside(false);
+                    view.set_moves(moves);
                     view.set_page_width(page_width);
                     view.set_family(family);
                 });

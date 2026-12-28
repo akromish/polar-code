@@ -1,3 +1,4 @@
+pub mod carry;
 mod put_away;
 mod removal;
 
@@ -204,13 +205,17 @@ pub fn create(folder: &Path, title: &str, named: &[PathBuf], cancel: &Cancel) ->
     }
 }
 
-fn claim(git: &Git, source: &Source, title: &str, named: &[PathBuf]) -> Result<Worktree> {
-    let home = source
+fn home_of(source: &Source) -> Result<PathBuf> {
+    source
         .repository
         .parent()
         .zip(source.repository.file_name())
         .map(|(parent, name)| parent.join(FOLDER).join(name))
-        .context("a repository at the top of a disk cannot have a worktree beside it")?;
+        .context("a repository at the top of a disk cannot have a worktree beside it")
+}
+
+fn claim(git: &Git, source: &Source, title: &str, named: &[PathBuf]) -> Result<Worktree> {
+    let home = home_of(source)?;
     let name = short_name(title);
     let mut last_error = None;
     for _ in 0..3 {

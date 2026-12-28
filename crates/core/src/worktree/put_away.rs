@@ -28,7 +28,7 @@ pub struct LeftAt {
     pub branch: Option<String>,
 }
 
-enum Start {
+pub(super) enum Start {
     Branch(String),
     NewBranch { name: String, commit: String },
     Commit(String),
@@ -140,7 +140,7 @@ impl Worktree {
             .map(drop)
     }
 
-    fn start(&self, git: &Git, registered: Option<&Registered>) -> Result<Start> {
+    pub(super) fn start(&self, git: &Git, registered: Option<&Registered>) -> Result<Start> {
         let has_branch = |name: &str| {
             let name = format!("{HEADS}{name}");
             git.succeeds(["show-ref", "--verify", "--quiet", "--", &name])

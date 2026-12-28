@@ -8,7 +8,7 @@ use polar_core::runtime::SessionEvents;
 use polar_core::{
     Activity, ChatState, Created, Fate, Harness, HarnessId, HarnessRegistry, Message, Model, Order,
     Patch, Publisher, Snapshot, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice,
-    Worktree, paths,
+    Worktree, moving, paths,
 };
 use polar_mcp::{AppTool, Call, ToolOutput};
 use serde::{Deserialize, Serialize};
@@ -296,6 +296,20 @@ impl Engine {
         office::forget_reports_to(self, id);
         office::deliver_reports(self, receivers);
         Ok(())
+    }
+
+    pub fn let_go(&mut self, id: &ThreadId, last_item: &str) -> Result<()> {
+        office::may_let_go(self, id, last_item)?;
+        let worktree = moving::worktree_left_by(id, &self.threads);
+        self.delete(id, worktree.is_some())
+    }
+
+    pub fn adopt(&mut self, meta: ThreadMeta) {
+        let id = meta.id.clone();
+        self.threads.insert(0, meta);
+        self.threads
+            .sort_by_key(|meta| std::cmp::Reverse(meta.updated_at));
+        self.announce(&id);
     }
 
     fn remove_worktree(&self, worktree: Worktree) {

@@ -26,7 +26,7 @@ use crate::ui::{
 
 const NO_REPO: &str = "No repo";
 const NO_REPO_MEANS: &str = "The folder that holds them all";
-const THIS_MAC: &str = "This Mac";
+pub(crate) const THIS_MAC: &str = "This Mac";
 const NEW_WORKTREE: &str = "New worktree";
 
 const REPO_MENU_SIDE: f32 = 320.;

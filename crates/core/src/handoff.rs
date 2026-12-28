@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -46,6 +46,7 @@ pub struct History<'a> {
     pub from: &'a str,
     pub image_path: &'a dyn Fn(&str) -> Option<PathBuf>,
     pub log: PathBuf,
+    pub folder: &'a Path,
 }
 
 struct Entry {
@@ -96,7 +97,15 @@ impl History<'_> {
         }
 
         entries.sort_by_key(|entry| entry.index);
+        let was_moved = unseen
+            .iter()
+            .any(|item| matches!(item.kind, ItemKind::MachineChanged { .. }));
         let intro = match start {
+            _ if was_moved => format!(
+                "The user moved this chat here from another machine, where it ran on {}. This is the conversation so far. You now work in {}, so paths in it may be those of the other machine. What git ignores, such as dependencies, build output and secrets, did not come along, and nothing that ran there runs here.",
+                self.from,
+                self.folder.display()
+            ),
             0 => format!(
                 "The user moved this chat to you from {}. This is the conversation so far.",
                 self.from
@@ -294,6 +303,7 @@ mod tests {
             from: "Claude Code",
             image_path: &|file| Some(PathBuf::from("/images").join(file)),
             log: "/chats/1/log.jsonl".into(),
+            folder: Path::new("/work"),
         }
         .written()
     }
@@ -344,6 +354,26 @@ mod tests {
             "what it saw is unknown, so it gets everything"
         );
         assert_eq!(written(&[], None), None);
+    }
+
+    #[test]
+    fn a_harness_on_another_machine_is_told_what_did_not_come_along() {
+        let moved = item(
+            "m1",
+            ItemKind::MachineChanged {
+                from: None,
+                to: Some("pc".into()),
+            },
+        );
+        let text = written(&[user("u1", "First"), moved], None).unwrap();
+        for said in [
+            "from another machine",
+            "ran on Claude Code",
+            "work in /work",
+        ] {
+            assert!(text.contains(said), "{said}");
+        }
+        assert!(text.ends_with("[user]\nFirst\n</earlier_conversation>"));
     }
 
     #[test]

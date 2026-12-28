@@ -620,3 +620,156 @@ fn a_draft_keeps_its_choices_until_its_machine_can_be_reached() {
     app.press("enter");
     assert_eq!(sent_first(&mut app, &crew).text, "Tune the radio");
 }
+
+fn ask_to_move(app: &mut Harnessed, id: &ThreadId, to: Option<&str>) {
+    let (id, to) = (id.clone(), to.map(str::to_owned));
+    app.window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.ask_to_move(&id, to, window, cx);
+        })
+        .unwrap();
+    app.cx.run_until_parked();
+}
+
+fn confirm(app: &mut Harnessed) {
+    app.window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.confirm_question(window, cx);
+        })
+        .unwrap();
+}
+
+fn wait_until_moved(app: &mut Harnessed, left: &ThreadId) {
+    let window = app.window;
+    app.wait_until("the chat has moved", |cx| {
+        let chats = window.read(cx).threads();
+        chats.len() == 1 && chats[0].id != *left
+    });
+    app.wait_until("the chat that moved is read", |cx| {
+        let thread = window.read(cx).active_thread();
+        thread.is_some_and(|thread| !thread.read(cx).is_unread())
+    });
+}
+
+fn problem(app: &mut Harnessed) -> Option<gpui::SharedString> {
+    let window = app.window;
+    app.cx.update(|cx| window.read(cx).problem())
+}
+
+#[test]
+fn a_chat_moves_to_another_machine_with_its_changes_and_its_draft_and_back() {
+    let (here, there) = (Crew::default(), Crew::default());
+    let pc = Pc::new(&there);
+    let mut app = open_workspace_changed(vec![Arc::new(here.clone())], SIZE, |_| {}, pc.known());
+    wait_for_status(&mut app, "Connected");
+    let theirs = pc.dir.path().join("git/radio");
+    std::fs::write(theirs.join("main.rs"), "fn main() {}\n").unwrap();
+    git(&theirs, &["init", "-q", "-b", "main"]);
+    git(&theirs, &["add", "."]);
+    git(&theirs, &["commit", "-q", "-m", "First"]);
+    let workspace = app._data.path().join("workspace");
+    let from = theirs.to_str().unwrap();
+    git(&workspace, &["clone", "-q", from, "wireless"]);
+    let home = app.home();
+    app.cx.update(|cx| {
+        home.update(cx, |home, cx| home.pick_repo(Some("wireless"), cx));
+    });
+    let (thread, view) = start_there(&mut app, "Tune the radio");
+    sent_first(&mut app, &here);
+    let id = id_of(&mut app, &thread);
+    ask_to_move(&mut app, &id, Some("pc"));
+    let refusal = problem(&mut app).unwrap();
+    assert!(refusal.contains("cannot move now"), "{refusal}");
+
+    here.reply(0, "It hums.");
+    wait_for_reply(&mut app, &thread, "It hums.");
+    std::fs::write(workspace.join("wireless/main.rs"), "fn tuned() {}\n").unwrap();
+    app.window
+        .update(&mut app.cx, |_, window, cx| {
+            let input = view.read(cx).input();
+            let draft = Message::from("And louder");
+            input.update(cx, |input, cx| input.put_back(draft, window, cx));
+        })
+        .unwrap();
+    app.cx
+        .update(|cx| view.update(cx, |view, cx| view.toggle_machines(cx)));
+    app.save_snapshot("machines-move-menu.png", SIZE);
+    app.cx
+        .update(|cx| view.update(cx, |view, cx| view.toggle_machines(cx)));
+    ask_to_move(&mut app, &id, Some("pc"));
+    app.save_snapshot("machines-move-question.png", SIZE);
+    confirm(&mut app);
+    app.save_frame("machines-moving.png", SIZE);
+    wait_until_moved(&mut app, &id);
+
+    assert!(app.store.list().unwrap().is_empty());
+    let landed = pc.store().list().unwrap().remove(0);
+    let file = landed.working_dir.join("main.rs");
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "fn tuned() {}\n");
+    assert_eq!(
+        landed.repo.as_deref(),
+        Some("radio"),
+        "it is found by its history"
+    );
+    let untouched = std::fs::read_to_string(theirs.join("main.rs")).unwrap();
+    assert_eq!(untouched, "fn main() {}\n");
+    let (_, view) = app.active().unwrap();
+    app.cx
+        .update(|cx| assert_eq!(view.read(cx).input_text(cx), "And louder"));
+    app.save_snapshot("machines-moved.png", SIZE);
+    app.window
+        .update(&mut app.cx, |_, window, cx| {
+            view.update(cx, |view, cx| view.focus_input(window, cx));
+        })
+        .unwrap();
+    app.press("enter");
+    let sent = sent_first(&mut app, &there);
+    assert_eq!(sent.text, "And louder");
+    assert!(sent.history.is_some(), "the next session is told the chat");
+    there.reply(0, "Louder it is.");
+    let (thread, _) = app.active().unwrap();
+    wait_for_reply(&mut app, &thread, "Louder it is.");
+    app.wait_until("the turn ends", |cx| !thread.read(cx).state().is_working());
+
+    ask_to_move(&mut app, &landed.id, None);
+    confirm(&mut app);
+    wait_until_moved(&mut app, &landed.id);
+    assert_eq!(app.store.list().unwrap().len(), 1);
+    assert!(pc.store().list().unwrap().is_empty());
+}
+
+#[test]
+fn a_chat_stays_when_the_other_machine_is_gone_or_lacks_its_repository() {
+    let crew = Crew::default();
+    let pc = Pc::new(&crew);
+    let mut app = open_workspace_changed(vec![Arc::new(crew.clone())], SIZE, |_| {}, pc.known());
+    wait_for_status(&mut app, "Connected");
+    let repo = make_repository(app._data.path());
+    let home = app.home();
+    app.cx.update(|cx| {
+        home.update(cx, |home, cx| home.pick_repo(Some("jobradar"), cx));
+    });
+    let (thread, _) = start_there(&mut app, "Find a job");
+    sent_first(&mut app, &crew);
+    crew.reply(0, "Found one.");
+    wait_for_reply(&mut app, &thread, "Found one.");
+    let id = id_of(&mut app, &thread);
+
+    ask_to_move(&mut app, &id, Some("pc"));
+    confirm(&mut app);
+    let window = app.window;
+    app.wait_until("the move has failed", |cx| {
+        let problem = window.read(cx).problem();
+        problem.is_some_and(|problem| problem.contains("Could not move"))
+    });
+    assert_eq!(app.store.list().unwrap()[0].id, id);
+    assert!(pc.store().list().unwrap().is_empty());
+    assert!(repo.join("main.rs").is_file());
+    app.save_snapshot("machines-move-failed.png", SIZE);
+
+    pc.unplug();
+    wait_for_status(&mut app, "timed out");
+    ask_to_move(&mut app, &id, Some("pc"));
+    let refusal = problem(&mut app).unwrap();
+    assert!(refusal.contains("cannot move now"), "{refusal}");
+}

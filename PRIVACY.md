@@ -1,6 +1,6 @@
 # Privacy policy for Polar Code
 
-Effective and last updated: 2026-12-23
+Effective and last updated: 2026-12-28
 
 Polar Code is a free, open-source Mac app by
 [akromish](https://github.com/akromish). It has no account and no server of its
@@ -59,7 +59,9 @@ receives under its own policy.
   with what you attach to them, and its agents send what they need to their
   providers, as above. An agent there can show you files of that machine. It can
   use the browser on your Mac, with your sign-ins, only if you allow it for that
-  machine.
+  machine. If you move a chat to another machine, its conversation, its images and,
+  from a git repository, its commits and uncommitted changes are copied there through
+  this app, and the chat is then removed from where it was.
 - **Quran Foundation**, when you use the Quran. It gets your keys, and requests
   for the text, its corrections and the fonts. Once there is a copy, the app
   asks for corrections about once a day while it runs. The page you are on is
@@ -98,7 +100,7 @@ The files are yours to open, copy or correct. To delete:
 
 - **A chat:** delete it in the app. This removes its folder. The coding agent
   may keep its own history of the chat, on your Mac or with its provider; delete
-  that with the agent.
+  that with the agent. After a move this also holds for the machine it left.
 - **Chats on another machine:** delete them in the app while it is connected.
   Removing the machine in Settings leaves them there. To delete everything there,
   run `polar-code-host stop` on it, then delete `~/.local/share/Polar Code/host`

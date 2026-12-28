@@ -288,6 +288,7 @@ fn check_kind(item: &Item) -> Result<(), String> {
         }
         ItemKind::TurnTime { .. } => Err("only a thread times its turns".into()),
         ItemKind::HarnessSwitched { .. } => Err("only a thread switches harness".into()),
+        ItemKind::MachineChanged { .. } => Err("only the app moves a chat".into()),
         ItemKind::ToolCall {
             changes, images, ..
         } => {
@@ -806,6 +807,14 @@ mod tests {
             },
         };
         rejects(vec![TurnStarted, completed(switched)], "switches harness");
+        let moved = Item {
+            id: "m1".into(),
+            kind: ItemKind::MachineChanged {
+                from: None,
+                to: Some("pc".into()),
+            },
+        };
+        rejects(vec![TurnStarted, completed(moved)], "moves a chat");
     }
 
     #[test]

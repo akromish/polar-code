@@ -13,9 +13,9 @@ use anyhow::{Context as _, Result};
 use polar_core::delegation::Outline;
 use polar_core::{
     Fate, FileLink, HarnessId, HarnessRegistry, MessageSearch, Query, Source, ThreadId,
-    ThreadStore, Transcript, Version, files, paths, worktree,
+    ThreadStore, Transcript, Version, files, moving, paths, worktree,
 };
-use polar_engine::{AppTools, Engine, EngineOptions, Input, Notice, Office};
+use polar_engine::{AppTools, Engine, EngineOptions, Input, Notice, Office, office};
 use polar_mcp::{AppTool, Call, ToolOutput};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -687,6 +687,52 @@ impl Desk {
                     .collect();
                 answer(located)
             }),
+            Ask::HistoryOf(chat) => match office::ready_to_move(&self.engine, &chat) {
+                Err(error) => Some(Err(format!("{error:#}"))),
+                Ok(meta) => {
+                    self.in_background(client, id, move || answered(moving::history_of(&meta)))
+                }
+            },
+            Ask::RepoWith {
+                history,
+                base,
+                likely,
+            } => self.in_background(client, id, move || {
+                answered(moving::repo_with(&history, &base, &likely))
+            }),
+            Ask::CommitsIn(folder) => {
+                self.in_background(client, id, move || answered(moving::commits_in(&folder)))
+            }
+            Ask::Pack { chat, known } => match office::ready_to_move(&self.engine, &chat) {
+                Err(error) => Some(Err(format!("{error:#}"))),
+                Ok(meta) => {
+                    let store = self.store.clone();
+                    self.in_background(client, id, move || {
+                        answered(moving::pack(&store, meta, known.as_deref()))
+                    })
+                }
+            },
+            Ask::KeepImage { chat, file, bytes } => {
+                let store = self.store.clone();
+                self.in_background(client, id, move || {
+                    answered(store.keep_image(&chat, &file, &bytes.0))
+                })
+            }
+            Ask::Land { luggage, arrival } => {
+                let (store, events) = (self.store.clone(), self.events.clone());
+                self.in_background(client, id, move || {
+                    let landed = moving::land(&store, *luggage, arrival);
+                    if let Ok(landed) = &landed {
+                        let meta = (*landed.meta).clone();
+                        let adopt: Input = Box::new(move |engine| engine.adopt(meta));
+                        events.send(Event::Input(adopt)).ok();
+                    }
+                    answered(landed)
+                })
+            }
+            Ask::LetGo { chat, last_item } => self
+                .apply(move |engine| engine.let_go(&chat, &last_item))
+                .map(|gone| answer(gone.map_err(|error| format!("{error:#}")))),
         }
     }
 

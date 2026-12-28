@@ -34,6 +34,7 @@ pub fn over_ssh() -> Connect {
 pub(super) struct Connection {
     pub(super) machine: Machine,
     pub(super) place: Distant,
+    pub(super) folder: PathBuf,
     pub(super) harnesses: HarnessRegistry,
     pub(super) models: Rc<ModelLists>,
     pub(super) glances: HashMap<ThreadId, Glance>,
@@ -47,7 +48,7 @@ impl Connection {
         self.standing == Standing::Online
     }
 
-    fn waiting(&self) -> Option<SharedString> {
+    pub(super) fn waiting(&self) -> Option<SharedString> {
         let name = &self.machine.name;
         match &self.standing {
             Standing::Online => None,
@@ -164,6 +165,7 @@ impl Workspace {
         });
         let folder_name = polar_core::store::image_in(&self.machines_dir, &name);
         let connection = Connection {
+            folder: PathBuf::new(),
             place: Distant {
                 name: name.clone(),
                 link,
@@ -354,6 +356,7 @@ impl Workspace {
         let link = known.place.link.clone();
         drop(link.ask::<()>(Ask::NameWith(naming)));
         known.place.home = home.clone();
+        known.folder = folder.clone();
         known.is_outdated = build != BUILD;
         known.harnesses = remote_harnesses(&harnesses, name, &link);
         known.models = Rc::new(models.into_iter().collect());

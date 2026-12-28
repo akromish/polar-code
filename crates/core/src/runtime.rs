@@ -259,6 +259,7 @@ impl ThreadRuntime {
             from: &self.name_of(&handoff.from),
             image_path: &|file| self.image_path(file),
             log: self.store.log_path(&self.state.meta.id),
+            folder: &self.state.meta.working_dir,
         }
         .written()
     }

@@ -2,25 +2,28 @@ use std::collections::HashSet;
 use std::io::{self, BufReader, Read};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Waker};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 use async_channel::Receiver;
+use polar_core::moving::Arrival;
 use polar_core::{
-    ChatState, FollowUp, HarnessId, HarnessRegistry, Item, ItemKind, Message, Snapshot, ThreadId,
-    ThreadMeta, ThreadStore, files,
+    Attachment, ChatState, FollowUp, HarnessId, HarnessRegistry, Item, ItemKind, Message, Snapshot,
+    ThreadId, ThreadMeta, ThreadStore, files,
 };
 use polar_engine::{Action, Taken};
 use polar_harness_replay::ReplayHarness;
 use polar_mcp::ToolOutput;
-use polar_remote::wire::{ActReply, KeptFile, ToApp};
+use polar_remote::wire::{ActReply, KeptFile, LetGo, ToApp};
 use polar_remote::{
-    Ask, Connector, Greeting, Host, HostOptions, Link, LinkEvent, Naming, PROTOCOL, RemoteChat,
-    Standing, Welcome, Wire, remote_harnesses,
+    Arrived, Ask, Connector, End, Greeting, Host, HostOptions, Journey, Link, LinkEvent, Naming,
+    PROTOCOL, RemoteChat, Standing, Welcome, Wire, remote_harnesses,
 };
 use serde_json::{Value, json};
 
@@ -519,4 +522,176 @@ fn two_apps_see_the_same_chat() {
     assert_eq!(shown(&first), shown(&second));
     let answered = ToolOutput::text("nobody asked");
     first.link.answer_panel(7, answered);
+}
+
+struct Home {
+    dir: tempfile::TempDir,
+    store: ThreadStore,
+}
+
+fn git(folder: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(folder)
+        .args(["-c", "user.name=A", "-c", "user.email=a@example.com"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .unwrap();
+    let complaint = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "git {args:?}: {complaint}");
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+impl Home {
+    fn beside(pc: &Pc) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        std::fs::create_dir(&app).unwrap();
+        git(&app, &["init", "-q", "-b", "main"]);
+        std::fs::write(app.join("notes.md"), "one").unwrap();
+        git(&app, &["add", "-A"]);
+        git(&app, &["commit", "-q", "-m", "First"]);
+        let there = pc.dir.path().join("app");
+        let (app, there) = (app.to_str().unwrap(), there.to_str().unwrap());
+        git(dir.path(), &["clone", "-q", app, there]);
+        let store = ThreadStore::open(dir.path()).unwrap();
+        Self { dir, store }
+    }
+
+    fn end(&self) -> End {
+        End::Here(self.store.clone())
+    }
+
+    fn chat(&self) -> ThreadMeta {
+        let folder = self.dir.path().join("app");
+        let id = ThreadId::generate();
+        let mut meta = ThreadMeta::new(id, "Notes", HarnessId::new(ReplayHarness::ID), folder);
+        meta.repo = Some("app".into());
+        self.store.save_meta(&meta).unwrap();
+        let file = self.store.save_image(&meta.id, "image/png", b"bear");
+        let asked = Item {
+            id: "asked".into(),
+            kind: ItemKind::UserMessage {
+                text: "Write it down".into(),
+                attachments: vec![Attachment::Image {
+                    name: "bear.png".into(),
+                    media_type: "image/png".into(),
+                    file: file.unwrap(),
+                }],
+                sent_from: None,
+                steered: false,
+                origin: None,
+            },
+        };
+        self.store.append_item(&meta.id, &asked).unwrap();
+        meta
+    }
+}
+
+fn travel(meta: ThreadMeta, (from, to): (End, End), base: &Path) -> Result<Arrived> {
+    let journey = Journey {
+        meta,
+        from,
+        to,
+        arrival: Arrival {
+            chat: ThreadId::generate(),
+            base: base.to_owned(),
+            repo: None,
+            from: None,
+            to: Some("pc".into()),
+        },
+    };
+    let (sender, arrived) = async_channel::bounded(1);
+    let mut journey = std::pin::pin!(async move {
+        sender.send(journey.travel().await).await.ok();
+    });
+    let mut context = Context::from_waker(Waker::noop());
+    let deadline = Instant::now() + PATIENCE;
+    while journey.as_mut().poll(&mut context).is_pending() {
+        assert!(Instant::now() < deadline, "it never arrived");
+        thread::sleep(Duration::from_millis(1));
+    }
+    arrived.recv_blocking().unwrap()
+}
+
+#[test]
+fn a_chat_moves_to_the_machine_goes_on_there_and_comes_back() {
+    let pc = Pc::new(&long_turn(), Duration::ZERO);
+    let home = Home::beside(&pc);
+    let mut mac = Mac::connect(&pc);
+    let there = End::There(mac.link.clone());
+    let left = home.chat();
+    std::fs::write(home.dir.path().join("app/notes.md"), "two").unwrap();
+
+    let base = pc.dir.path().to_owned();
+    std::fs::rename(base.join("app"), base.join("app-there")).unwrap();
+    let arrived = travel(left.clone(), (home.end(), there.clone()), &base).unwrap();
+    assert_eq!(arrived.last_item, "asked");
+    let meta = *arrived.landed.meta;
+    assert_ne!(meta.id, left.id);
+    assert_eq!(meta.repo.as_deref(), Some("app-there"));
+    let notes = std::fs::read_to_string(meta.working_dir.join("notes.md"));
+    assert_eq!(notes.unwrap(), "two");
+    let known = |frame: &ToApp| matches!(frame, ToApp::Listed(listed) if listed.meta.id == meta.id);
+    mac.until(|mac| mac.other.iter().any(known));
+    let images = ThreadStore::open(pc.dir.path()).unwrap();
+    let images = std::fs::read_dir(images.images_dir(&meta.id)).unwrap();
+    assert_eq!(images.count(), 1);
+
+    let action = Action::Submit {
+        message: "Go on".into(),
+        how: FollowUp::Queue,
+    };
+    let chat = meta.id.clone();
+    mac.watching = Some(chat.clone());
+    mac.link.watch(chat.clone());
+    mac.until(|mac| mac.chat.is_some());
+    let ask = Ask::Act {
+        chat: chat.clone(),
+        action,
+    };
+    mac.link.ask::<ActReply>(ask).wait().unwrap();
+    let let_go = |last_item: &str| Ask::LetGo {
+        chat: chat.clone(),
+        last_item: last_item.to_owned(),
+    };
+    let refused = mac.link.ask::<LetGo>(let_go("asked")).wait().unwrap();
+    assert!(refused.is_err(), "it has gone on since");
+    mac.until(|mac| {
+        let items = mac.state().transcript().items();
+        said(items).contains(&"Go on") && is_done(mac)
+    });
+
+    let mut back = meta.clone();
+    back.working_dir = PathBuf::new();
+    let arrived = travel(back, (there, home.end()), home.dir.path()).unwrap();
+    assert_eq!(arrived.landed.meta.repo.as_deref(), Some("app"));
+    let items = home.store.load_items(&arrived.landed.meta.id).unwrap();
+    assert_eq!(said(&items), ["Write it down", "Go on"]);
+    let folder = &arrived.landed.meta.working_dir;
+    let notes = std::fs::read_to_string(folder.join("notes.md")).unwrap();
+    assert_eq!(notes, "two");
+    let last = arrived.last_item;
+    let gone = mac.link.ask::<LetGo>(let_go(&last)).wait().unwrap();
+    assert_eq!(gone, Ok(()));
+    mac.until(|mac| mac.other.contains(&ToApp::Gone(chat.clone())));
+    assert_eq!(pc.items(&chat), []);
+}
+
+#[test]
+fn a_move_that_cannot_land_leaves_the_chat_where_it_is() {
+    let pc = Pc::new(&long_turn(), Duration::ZERO);
+    let home = Home::beside(&pc);
+    let mac = Mac::connect(&pc);
+    let meta = home.chat();
+    std::fs::remove_dir_all(pc.dir.path().join("app")).unwrap();
+    let ends = (home.end(), End::There(mac.link.clone()));
+    let Err(error) = travel(meta.clone(), ends, pc.dir.path()) else {
+        panic!("there is nowhere to land");
+    };
+    assert!(error.to_string().contains("Clone it there"), "{error:#}");
+    assert_eq!(home.store.load_items(&meta.id).unwrap().len(), 1);
+    let threads = std::fs::read_dir(pc.dir.path().join("threads")).unwrap();
+    assert_eq!(threads.count(), 0);
 }

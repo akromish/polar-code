@@ -315,12 +315,30 @@ through all of them.
   server on the other machine, use that machine's name.
 - An agent there cannot use that browser, which holds your sign-ins, unless you
   allow it for the machine under Settings, Machines.
-- A chat can start, read and mention only chats on its own machine, and cannot
-  move to another.
+- A chat can start, read and mention only chats on its own machine.
 - Settings that only the machine reads, such as `harness_paths`, go into
   `~/.local/share/Polar Code/host/settings.json` there.
 - "Usage" shows the plans you are signed in to on this Mac.
 - The worktree of a completed chat stays there until you delete the chat.
+
+A chat can move to another machine, to this Mac or from it, once it has nothing
+running. Pick the machine under the message box. The conversation goes along, and
+from a git repository so do the commits the other machine lacks and the changes that
+are not committed yet. They arrive in a new worktree, so nothing that is checked out
+there is touched. The agent starts a new session there and is given the conversation
+to read. The chat is then removed from the machine it left; if anything fails before
+that, it stays where it was.
+
+- The other machine needs a copy of the repository in its folder for repos. It is
+  found by its history, so it may have another name there.
+- If the chat's agent is not installed there, pick another in the model menu after
+  the move. It is given the conversation too.
+- Files that git ignores stay behind, and so do files you attached. In a folder
+  without git no files move. The chat then says so.
+- A chat cannot move in the middle of a merge or a rebase, with changes inside a
+  submodule, or with more than 50 MB to carry.
+- Its subagents stay where they are, as chats of their own.
+- Messages from before the move can be read there, but not edited.
 
 If the machine restarts, a turn that was running is lost, and the chat can be
 picked up with a new message. Some Linux systems end everything you started when

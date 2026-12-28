@@ -8,9 +8,9 @@ use polar_core::delegation::{
     reports_message,
 };
 use polar_core::{
-    Activity, ChatRef, ChatState, DEFAULT_TITLE, Harness, HarnessId, HarnessRegistry, Message,
-    MessageSearch, Model, Origin, Query, RequestKind, RunSettings, Snooze, Source, ThreadId,
-    ThreadMeta, ThreadStore, TitleChoice, Transcript, now_millis, title,
+    Activity, ChatRef, ChatState, DEFAULT_TITLE, Harness, HarnessId, HarnessRegistry, Item,
+    Message, MessageSearch, Model, Origin, Query, RequestKind, RunSettings, Snooze, Source,
+    ThreadId, ThreadMeta, ThreadStore, TitleChoice, Transcript, moving, now_millis, title,
 };
 use polar_mcp::{Call, ChatState as WantedState, ChatTool, StartChat, ToolOutput};
 
@@ -655,6 +655,30 @@ fn update_for_agent(
     let meta = office.meta_of(&id)?;
     let state = office.activity(&id).describe(meta, now_millis());
     Ok(format!("{} is up to date: {state}.", ChatRef::from(meta)))
+}
+
+pub fn ready_to_move(office: &dyn Office, id: &ThreadId) -> Result<ThreadMeta> {
+    let state = office.state(id);
+    let meta = state.map_or_else(|| office.meta_of(id), |state| Ok(state.meta()))?;
+    moving::may_leave(meta, state)?;
+    let family = delegation::family_under(id, office.chats());
+    if family.iter().any(|(meta, _)| office.is_busy(&meta.id)) {
+        bail!("Its subagents are still working. Stop them, or wait for their reports.");
+    }
+    Ok(meta.clone())
+}
+
+pub fn may_let_go(office: &dyn Office, id: &ThreadId, last_item: &str) -> Result<()> {
+    ready_to_move(office, id)?;
+    let is_last = |items: &[Item]| items.last().is_some_and(|item| item.id == last_item);
+    let is_unchanged = match office.state(id) {
+        Some(state) => is_last(state.transcript().items()),
+        None => is_last(&office.store().load_items(id)?),
+    };
+    if !is_unchanged {
+        bail!("It went on while it was being moved.");
+    }
+    Ok(())
 }
 
 pub fn stop_chat(office: &mut dyn Office, id: &ThreadId) -> bool {

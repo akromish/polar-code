@@ -92,8 +92,8 @@ turns and validates what it emits.
    is an assistant message or reasoning.
 5. `ItemCompleted` keeps the item's kind, and for streamed text the
    completed text equals what was streamed.
-6. Harnesses never emit user messages, error items, turn times or switches of
-   harness. A failure is reported through `TurnEnded`.
+6. Harnesses never emit user messages, error items, turn times, switches of
+   harness or changes of machine. A failure is reported through `TurnEnded`.
 7. A request id is used once. A request about an item names one that is
    still open. An approval offers at least one option. A question offers
    choices or takes typing, and only one with choices takes several.
@@ -1047,6 +1047,28 @@ host program, and `snapshot/machines.rs` drives the app against a host.
   is on its way it stands with the queued ones, and one that did not arrive comes
   back to the composer. `deliver` first copies its files to the machine.
 - A mention, a subagent and a chat tool reach only chats of the same machine.
+- A chat moves to another machine through the app; machines never talk to each other.
+  `core`'s `moving` packs and lands it, `worktree/carry.rs` carries the git part,
+  `remote`'s `Journey` takes the steps and `workspace/moving.rs` asks and tidies up.
+  `core/tests/moving.rs` and `connection.rs` test it. T3 Code and Codex do it alike.
+  - The order must stay: `HistoryOf`, `RepoWith`, `CommitsIn`, `Pack`, `KeepImage`, `Land`, and only then
+    `LetGo`. It arrives under a new id, so the chat is never gone from both. `LetGo`
+    names the last item that was packed and is refused if the chat went on since; the
+    copy is then deleted. If its answer never comes both stay, and the user is told.
+  - `RepoWith` finds the repository by the commits it shares, first under the name it has
+    here, then in the other folders. A name alone is never enough for a git repository.
+  - A machine without the chat's harness takes it all the same. The chat's own model menu
+    then offers what is there, and the switch goes by the usual rules.
+  - `may_leave` says what may move: nothing running, waiting or asking, and no
+    subagent at work. Never wait for a turn and move by itself later.
+  - The git part is a bundle of what the other side lacks, with the uncommitted files
+    in one commit on top that is undone after landing. It always lands in a new
+    worktree and never touches a checkout. An existing branch is only moved forward.
+    The copy of the index keeps the original's time, or git misses an edit made in the
+    same second as a commit. No hooks run, nothing is fetched, and a failure undoes all of it.
+  - The old worktree goes only by the rules of `Fate`, so one with uncommitted files stays.
+  - No session is taken along. The next one gets the conversation as `Message::history`,
+    like after a switch of harness, and earlier messages lose their `sent_from`.
 - The host's data is in `host` in the data folder there, apart from what an app on
   that machine would keep.
 - `scripts/install-host.sh` builds the host for Linux as a static program with
@@ -1163,6 +1185,8 @@ host program, and `snapshot/machines.rs` drives the app against a host.
 - `parent` in `meta.json` is the chat that started this one, and `reports_to` the
   chats that wait for its report. Both are left out when empty. Either may name a
   chat that has been deleted.
+- `machine_changed` in the log is a move: `from` and `to` name the machines as the app
+  calls them, and a missing one is the Mac the app ran on.
 - A user message in the log has an `origin` if the user did not write it: another
   chat, or the reports of several.
 - `machines` in `settings.json` lists the other machines, each with a `name`, its

@@ -81,7 +81,9 @@ impl Layout {
         let mut start = 0;
         for (index, item) in items.iter().enumerate() {
             let end = match item.kind {
-                ItemKind::UserMessage { .. } | ItemKind::HarnessSwitched { .. } => index,
+                ItemKind::UserMessage { .. }
+                | ItemKind::HarnessSwitched { .. }
+                | ItemKind::MachineChanged { .. } => index,
                 ItemKind::TurnTime { .. } => index + 1,
                 _ => continue,
             };
