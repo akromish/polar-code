@@ -1,0 +1,46 @@
+{
+ "data": {
+  "repository": {
+   "pullRequest": {
+    "statusCheckRollup": {
+     "contexts": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": "end"
+      },
+      "nodes": [
+       {
+        "__typename": "StatusContext",
+        "context": "deploy/preview",
+        "state": "PENDING",
+        "createdAt": "2026-12-24T09:58:00Z",
+        "targetUrl": "https://ci.example.com/7",
+        "isRequired": false
+       },
+       {
+        "__typename": "CheckRun",
+        "name": "security",
+        "status": "COMPLETED",
+        "conclusion": "NEUTRAL",
+        "completedAt": "2026-12-24T09:51:00Z",
+        "detailsUrl": "https://scan.example.com/1",
+        "isRequired": false,
+        "checkSuite": {
+         "workflowRun": null
+        }
+       },
+       {
+        "__typename": "StatusContext",
+        "context": "legacy",
+        "state": "ERROR",
+        "createdAt": "2026-12-24T09:58:00Z",
+        "targetUrl": null,
+        "isRequired": false
+       }
+      ]
+     }
+    }
+   }
+  }
+ }
+}

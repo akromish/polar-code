@@ -1,0 +1,30 @@
+{
+  "data": {
+    "project": {
+      "mergeRequest": {
+        "headPipeline": {
+          "jobs": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": "page-3"
+            },
+            "nodes": [
+              {
+                "id": "gid://gitlab/Ci::Build/905",
+                "name": "docs",
+                "kind": "BUILD",
+                "status": "SUCCESS",
+                "allowFailure": false,
+                "finishedAt": "2026-12-24T12:03:00Z",
+                "webPath": "/acme/web/shop/-/jobs/905",
+                "stage": {
+                  "name": "build"
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

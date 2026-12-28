@@ -1,8 +1,9 @@
 use anyhow::{Error, Result};
+use polar_core::pulls::Following;
 use polar_core::runtime::{Sent, SessionEvents};
 use polar_core::{
     ChatState, Created, FollowUp, HarnessEvent, HarnessId, LeftAt, Message, Order, PermissionMode,
-    Response, RunSettings, Snooze, ThreadId, ThreadRuntime, Update, Worktree,
+    PullLink, Response, RunSettings, Snooze, ThreadId, ThreadRuntime, Update, Worktree,
 };
 use serde::{Deserialize, Serialize};
 
@@ -57,6 +58,7 @@ pub enum Action {
     SetCompleted(bool),
     SetSnoozed(Option<Snooze>),
     MarkSeen,
+    MarkUnread,
     Rename(String),
 }
 
@@ -107,6 +109,7 @@ impl Chat {
             Action::SetCompleted(completed) => self.set_completed(completed),
             Action::SetSnoozed(snoozed) => self.set_snoozed(snoozed),
             Action::MarkSeen => self.mark_seen(),
+            Action::MarkUnread => self.mark_unread(),
             Action::Rename(title) => self.rename(&title),
         }
         acted
@@ -147,6 +150,15 @@ impl Chat {
         self.problem = None;
         let sent = self.runtime.receive(message);
         self.sent(sent)
+    }
+
+    pub fn hand_over(&mut self, message: Message) -> bool {
+        if !self.runtime.transcript().is_turn_active() {
+            return self.send(message);
+        }
+        self.problem = None;
+        let update = self.runtime.follow_up(message, FollowUp::Queue);
+        self.updated(update)
     }
 
     pub fn send_queued(&mut self, id: &str) {
@@ -271,6 +283,11 @@ impl Chat {
         }
     }
 
+    pub fn mark_unread(&mut self) {
+        let update = self.runtime.mark_unread();
+        self.publish_if_changed(update);
+    }
+
     pub fn mark_seen(&mut self) {
         let update = self.runtime.mark_seen();
         self.publish_if_changed(update);
@@ -288,6 +305,21 @@ impl Chat {
 
     pub fn reported_to(&mut self, receiver: &ThreadId) {
         let update = self.runtime.reported_to(receiver);
+        self.publish_if_changed(update);
+    }
+
+    pub fn set_pull_requests(&mut self, links: &[PullLink]) {
+        let update = self.runtime.set_pull_requests(links);
+        self.publish_if_changed(update);
+    }
+
+    pub fn set_merged(&mut self, branch: &str, commit: &str) {
+        let update = self.runtime.set_merged(branch, commit);
+        self.publish_if_changed(update);
+    }
+
+    pub fn set_following(&mut self, following: Option<&Following>) {
+        let update = self.runtime.set_following(following);
         self.publish_if_changed(update);
     }
 

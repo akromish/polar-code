@@ -9,7 +9,7 @@ MCP servers, hooks, plugins and account details of whoever made it.
     record.py OUT.jsonl [--resume ID] [--deny] [--interrupt-after N]
               [--model NAME] [--effort LEVEL] [--seed DIR] [--attach NAME]... [--mcp-config JSON]
               [--local-api [--local-tool COMMAND [--background [--stop-background]]] [--local-call NAME JSON]...]
-              [--steer TEXT [--stop-steer]] [--history TEXT]
+              [--steer TEXT [--stop-steer] [--move-aside]] [--history TEXT] [--refuse-full-access]
               PROMPT [PROMPT...]
 
 Questions Claude asks are answered with their first choice, or the first two
@@ -41,10 +41,16 @@ turn.
 `--steer TEXT` sends TEXT while the first turn runs, the way the adapter
 steers: once a tool has started, or else at the first piece of the reply.
 `--stop-steer` then takes TEXT back and interrupts, as the adapter does when
-the user stops a turn whose last message was not read yet.
+the user stops a turn whose last message was not read yet. `--move-aside` asks
+the CLI each second to go on without the tool that runs, as the adapter does so
+that TEXT is read sooner. COMMAND has to run for some seconds before the CLI agrees.
 
 `--history TEXT` sends TEXT with the first prompt, in a block of its own before
 it, the way the adapter hands over a chat from another harness.
+
+`--refuse-full-access` goes with `--local-api`: the session starts in full
+access, and asks for it again after the first turn, with settings that turn
+that mode off.
 
     record.py --sanitize RAW.jsonl OUT.jsonl
     record.py --models OUT.jsonl
@@ -72,6 +78,7 @@ prompts tiny.
 """
 import base64, http.server, json, os, re, shutil, subprocess, sys, tempfile, threading, time
 
+ASIDE_ID, ASIDE_ATTEMPTS = "polar-aside-", 15
 FAKE_SESSION = "00000000-0000-4000-8000-000000000001"
 WORK = "/work"
 STEER_ID = "01900000-0000-7000-8000-000000000001"
@@ -169,7 +176,8 @@ def answered(tool_input):
     return dict(tool_input, answers=answers)
 
 def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mcp_config=None, attach=(), effort=None, extra_env=None,
-           steer=None, stop_steer=False, background=False, stop_background=False, history=None):
+           steer=None, stop_steer=False, background=False, stop_background=False, history=None, refuse_full_access=False,
+           move_aside=False):
     cmd = ["claude", "--print", "--output-format", "stream-json", "--input-format", "stream-json",
            "--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio",
            "--thinking-display", "summarized", "--model", model]
@@ -179,6 +187,11 @@ def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mc
         cmd += ["--strict-mcp-config", "--mcp-config", mcp_config, "--allowedTools", PLAN_TOOL]
     if resume:
         cmd += ["--resume", resume]
+    if refuse_full_access:
+        cmd += ["--allow-dangerously-skip-permissions", "--permission-mode", "bypassPermissions"]
+        os.makedirs(extra_env["CLAUDE_CONFIG_DIR"], exist_ok=True)
+        with open(os.path.join(extra_env["CLAUDE_CONFIG_DIR"], "settings.json"), "w") as settings:
+            json.dump({"permissions": {"disableBypassPermissionsMode": "disable"}}, settings)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC", "MCP_"))}
     env.update(extra_env or {})
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -207,10 +220,20 @@ def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mc
     finished = False
     deltas, interrupted, steer_state = 0, False, "unsent" if steer else "completed"
     task, task_over = None, not background
+    running, aside = [], {"moved": False}
+
+    def ask_aside(attempt):
+        if aside["moved"] or not running or attempt > ASIDE_ATTEMPTS:
+            return
+        send({"type": "control_request", "request_id": f"{ASIDE_ID}{attempt}",
+              "request": {"subtype": "background_tasks", "tool_use_id": running[0]}})
+        threading.Timer(1, ask_aside, [attempt + 1]).start()
 
     def send_steer():
         send({"type": "user", "uuid": STEER_ID, "priority": "next", "message": {"role": "user", "content": steer},
               "parent_tool_use_id": None, "session_id": ""})
+        if move_aside:
+            ask_aside(1)
         if stop_steer:
             time.sleep(0.5)
             send({"type": "control_request", "request_id": "cancel-1",
@@ -228,6 +251,14 @@ def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mc
         note("out", msg)
         kind = msg.get("type")
         tool_started = kind == "assistant" and any(b.get("type") == "tool_use" for b in msg["message"]["content"])
+        if tool_started:
+            running.extend(b["id"] for b in msg["message"]["content"] if b.get("type") == "tool_use")
+        if kind == "user" and isinstance(msg["message"]["content"], list):
+            for block in msg["message"]["content"]:
+                if block.get("tool_use_id") in running:
+                    running.remove(block["tool_use_id"])
+        if kind == "control_response" and str(msg["response"].get("request_id")).startswith(ASIDE_ID):
+            aside["moved"] = aside["moved"] or (msg["response"].get("response") or {}).get("backgrounded") is True
         replying = kind == "stream_event" and msg["event"].get("delta", {}).get("type") == "text_delta"
         if steer_state == "unsent" and (tool_started or replying):
             steer_state = "sent"
@@ -253,7 +284,11 @@ def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mc
             if stop_background:
                 send({"type": "control_request", "request_id": "stop-1",
                       "request": {"subtype": "stop_task", "task_id": task}})
-        elif kind == "result" or (kind == "control_response" and msg["response"].get("request_id") == "stop-1"):
+        elif kind == "result" and refuse_full_access:
+            send({"type": "control_request", "request_id": "polar-mode-1",
+                  "request": {"subtype": "set_permission_mode", "mode": "bypassPermissions"}})
+        elif kind == "result" or (kind == "control_response"
+                                  and msg["response"].get("request_id") in ("stop-1", "polar-mode-1")):
             finished = True
         if finished and steer_state in ("completed", "cancelled"):
             finished = False
@@ -519,7 +554,7 @@ def main():
     out_path = args.pop(0)
     resume, deny, interrupt_after, model, seed, mcp_config = None, False, None, "haiku", None, None
     attach, effort, local, steer, stop_steer = [], None, False, None, False
-    stop_background, history = False, None
+    stop_background, history, refuse_full_access, move_aside = False, None, False, False
     while args and args[0].startswith("--"):
         flag = args.pop(0)
         if flag == "--resume":
@@ -550,8 +585,12 @@ def main():
             steer, LocalApi.slow = args.pop(0), True
         elif flag == "--history":
             history = args.pop(0)
+        elif flag == "--refuse-full-access":
+            refuse_full_access = True
         elif flag == "--stop-steer":
             stop_steer = True
+        elif flag == "--move-aside":
+            move_aside = True
         elif flag == "--mcp-config":
             mcp_config = args.pop(0)
         else:
@@ -567,7 +606,7 @@ def main():
         raw_path = os.path.join(scratch, "raw.jsonl")
         extra_env = local_api(os.path.join(scratch, "config")) if local else None
         record(raw_path, work_dir, args, resume, deny, interrupt_after, model, mcp_config, attach, effort, extra_env,
-               steer, stop_steer, LocalApi.background, stop_background, history)
+               steer, stop_steer, LocalApi.background, stop_background, history, refuse_full_access, move_aside)
         sanitize(raw_path, out_path, work_dir)
 
 if __name__ == "__main__":

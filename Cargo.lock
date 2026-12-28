@@ -4746,11 +4746,13 @@ dependencies = [
  "polar-browser",
  "polar-core",
  "polar-engine",
+ "polar-forge",
  "polar-harness-replay",
  "polar-mcp",
  "polar-quran",
  "polar-releases",
  "polar-remote",
+ "polar-scores",
  "polar-speech",
  "polar-terminal",
  "serde_json",
@@ -4783,8 +4785,22 @@ dependencies = [
  "anyhow",
  "async-channel",
  "polar-core",
+ "polar-forge",
  "polar-harness-replay",
  "polar-mcp",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "polar-forge"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dirs",
+ "jiff 1.1.1",
+ "polar-core",
  "serde",
  "serde_json",
  "tempfile",
@@ -4922,6 +4938,7 @@ dependencies = [
  "dirs",
  "polar-core",
  "polar-engine",
+ "polar-forge",
  "polar-harness-acp",
  "polar-harness-claude",
  "polar-harness-codex",
@@ -4933,6 +4950,15 @@ dependencies = [
  "serde_json",
  "tempfile",
  "uuid",
+]
+
+[[package]]
+name = "polar-scores"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "polar-core",
+ "ureq",
 ]
 
 [[package]]

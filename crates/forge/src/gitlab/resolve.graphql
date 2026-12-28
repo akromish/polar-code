@@ -1,0 +1,5 @@
+mutation Resolve($input: DiscussionToggleResolveInput!) {
+  changed: discussionToggleResolve(input: $input) {
+    errors
+  }
+}

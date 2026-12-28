@@ -12,6 +12,7 @@ path = "src/bin/polar-code-host.rs"
 [dependencies]
 polar-core.workspace = true
 polar-engine.workspace = true
+polar-forge.workspace = true
 polar-harness-acp.workspace = true
 polar-harness-claude.workspace = true
 polar-harness-codex.workspace = true
@@ -23,8 +24,10 @@ dirs.workspace = true
 rustix = { workspace = true, features = ["fs"] }
 serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
+polar-forge = { workspace = true, features = ["test-support"] }
 proptest.workspace = true
 tempfile.workspace = true

@@ -1,18 +1,19 @@
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FollowMode,
-    FontWeight, ListAlignment, ListOffset, ListState, Rgba, Role, SharedString, Stateful,
-    Subscription, Task, Window, div, list, prelude::*, px, relative,
+    AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter,
+    FontWeight, MouseButton, Pixels, Point, Rgba, Role, SharedString, Stateful, Subscription, Task,
+    Window, canvas, div, list, point, prelude::*, px, relative,
 };
 use polar_core::{
-    Activity, Answer, Attachment, ChatState, Choice, Decision, FileChange, FileLink, FollowUp,
-    Group, HarnessId, Headline, Image, Item, ItemKind, Layout, Message, ModelPick, Moment, Now,
-    Origin, PermissionMode, Place, PlanStep, Preparing, Queued, Request, RequestKind, Response,
-    ThreadId, ThreadMeta, ToolStatus, Turn, duration_label, paths,
+    Activity, Answer, Attachment, ChatState, Choice, DEFAULT_TITLE, Decision, FileChange, FileLink,
+    FollowUp, Group, HarnessId, Headline, Image, Item, ItemKind, Layout, Message, ModelPick,
+    Moment, Now, Origin, PermissionMode, Place, PlanStep, Preparing, Queued, Request, RequestKind,
+    Response, ThreadId, ThreadMeta, ToolStatus, Turn, duration_label, paths, pulls,
 };
 use polar_engine::{ModelLists, Taken};
 
@@ -20,25 +21,45 @@ use crate::chat_menu::KnownChats;
 use crate::composer;
 use crate::dictation::Dictation;
 use crate::family::{self, Family};
+use crate::home_view::THIS_MAC;
+use crate::known_scores::{KnownScores, Ranking};
 use crate::message_input::{MessageInput, MessageInputEvent};
 use crate::model_menu::{Change, ModelMenuEvent, ModelPicker, Offer, RailItem};
-use crate::panel;
+use crate::panel::{self, Kind};
 use crate::plan_card::plan_card;
+use crate::pull_view;
 use crate::search_menu::Searched;
 use crate::theme;
 use crate::thread::{NOT_CONNECTED, Thread, ThreadEvent};
 use crate::ui::{
-    self, Folders, Icon, LineInputEvent, OpenFile, Submit, attachment_chip, button,
-    compact_icon_button, control, disclosure, harness_logo, hinted_label, icon, icon_button,
-    live_disclosure, markdown, problem_banner, round_button, selectable_text, title_bar, working,
+    self, Choice as Row, Control, Folders, Icon, LineInputEvent, OpenFile, Placement, Submit,
+    TallList, attachment_chip, button, compact_icon_button, control, disclosure, harness_logo,
+    hinted_label, icon, icon_button, icon_control, live_disclosure, markdown, menu, popup,
+    problem_banner, round_button, selectable_text, title_bar, working,
 };
+
+#[derive(Clone, Default)]
+pub struct Moves {
+    pub places: Vec<Destination>,
+    pub moving_to: Option<SharedString>,
+}
+
+#[derive(Clone)]
+pub struct Destination {
+    pub name: Option<String>,
+    pub label: SharedString,
+    pub problem: Option<SharedString>,
+    pub lacks: Option<SharedString>,
+}
 
 pub struct ThreadView {
     thread: Entity<Thread>,
-    list_state: ListState,
+    rows: TallList,
     input: Entity<MessageInput>,
     mode_menu_open: bool,
     model_menu_open: bool,
+    machine_menu_open: bool,
+    moves: Moves,
     sidebar_hidden: bool,
     panel_open: bool,
     page_width: f32,
@@ -47,6 +68,7 @@ pub struct ThreadView {
     known: Entity<KnownChats>,
     follow_up: FollowUp,
     model_picker: ModelPicker,
+    scores: Entity<KnownScores>,
     models: Rc<ModelLists>,
     layout: Layout,
     open_turns: HashSet<usize>,
@@ -55,18 +77,33 @@ pub struct ThreadView {
     picked: HashMap<String, BTreeSet<usize>>,
     now: Option<Now>,
     plan: Vec<PlanStep>,
+    plan_above: Option<usize>,
     clock: Option<Task<()>>,
     copied: Option<(String, Task<()>)>,
     wanted: Option<String>,
-    _subscriptions: [Subscription; 4],
+    menu_button: Rc<Cell<Bounds<Pixels>>>,
+    menu_open: bool,
+    says_what_is_still_asked: bool,
+    _subscriptions: [Subscription; 5],
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Standing {
+    previous: Option<usize>,
+    next: Option<usize>,
+    far_from_end: bool,
+    scrolls: bool,
 }
 
 pub enum ThreadViewEvent {
     EditRequested(String),
     StopRequested(ThreadId),
+    MenuRequested(Point<Pixels>),
     ShowBackground,
     ShowSubagents,
+    ShowPull,
     OpenOnPage,
+    MoveRequested(Option<String>),
 }
 
 impl EventEmitter<ThreadViewEvent> for ThreadView {}
@@ -76,12 +113,12 @@ impl ThreadView {
         thread: Entity<Thread>,
         dictation: Entity<Dictation>,
         known: Entity<KnownChats>,
+        scores: Entity<KnownScores>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let item_count = thread.read(cx).state().transcript().items().len();
-        let list_state = ListState::new(item_count, ListAlignment::Top, px(1000.));
-        list_state.set_follow_mode(FollowMode::Tail);
+        let rows = TallList::new(item_count);
         let id = thread.read(cx).state().meta().id.clone();
         let input = cx.new(|cx| {
             MessageInput::new("Message", 1, dictation, known.clone(), window, cx).in_chat(id)
@@ -109,6 +146,7 @@ impl ThreadView {
             },
         );
 
+        let scored = cx.observe(&scores, |_, _, cx| cx.notify());
         let model_picker = ModelPicker::new(window, cx);
         let searched = cx.subscribe_in(
             model_picker.input(),
@@ -118,10 +156,12 @@ impl ThreadView {
 
         let mut view = Self {
             thread,
-            list_state,
+            rows,
             input,
             mode_menu_open: false,
             model_menu_open: false,
+            machine_menu_open: false,
+            moves: Moves::default(),
             sidebar_hidden: false,
             panel_open: false,
             page_width: 0.,
@@ -130,6 +170,7 @@ impl ThreadView {
             known,
             follow_up: FollowUp::default(),
             model_picker,
+            scores,
             models: Rc::default(),
             layout: Layout::default(),
             open_turns: HashSet::new(),
@@ -138,10 +179,14 @@ impl ThreadView {
             picked: HashMap::new(),
             now: None,
             plan: Vec::new(),
+            plan_above: None,
             clock: None,
             copied: None,
             wanted: None,
-            _subscriptions: [transcript_changes, redraw, submitted, searched],
+            menu_button: Rc::default(),
+            menu_open: false,
+            says_what_is_still_asked: false,
+            _subscriptions: [transcript_changes, redraw, submitted, searched, scored],
         };
         view.refresh_layout(cx);
         view
@@ -160,13 +205,28 @@ impl ThreadView {
         self.beside = beside;
     }
 
+    pub fn set_moves(&mut self, moves: Moves) {
+        self.moves = moves;
+    }
+
+    pub fn set_menu_open(&mut self, open: bool) {
+        self.menu_open = open;
+    }
+
     pub fn chat(&self, cx: &App) -> ThreadId {
         self.thread.read(cx).state().meta().id.clone()
     }
 
     pub fn title(&self, cx: &App) -> SharedString {
-        let runtime = self.thread.read(cx).state();
-        SharedString::from(runtime.meta().title.clone())
+        let meta = self.thread.read(cx).state().meta();
+        match meta.beside.is_some() && meta.title == DEFAULT_TITLE {
+            true => Kind::SideChat.name().into(),
+            false => SharedString::from(meta.title.clone()),
+        }
+    }
+
+    pub fn is_side_chat(&self, cx: &App) -> bool {
+        self.thread.read(cx).state().meta().beside.is_some()
     }
 
     pub fn activity(&self, cx: &App) -> Activity {
@@ -214,13 +274,21 @@ impl ThreadView {
                 pick.select_model(model.as_deref());
                 harness
             }
-            Change::Effort(effort) => {
+            Change::Effort(Some(effort)) => {
                 pick.select_effort(models_of(&current), effort);
+                current
+            }
+            Change::Effort(None) => {
+                pick.leave_effort_to_model();
                 current
             }
             Change::Toggle(toggle, on) => {
                 pick.set_toggle(&toggle, on);
                 current
+            }
+            Change::Order(order) => {
+                self.scores.update(cx, |scores, cx| scores.sort(order, cx));
+                return;
             }
         };
         let settings = pick.settle(models_of(&harness));
@@ -234,7 +302,8 @@ impl ThreadView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let offer = offer(&self.models, self.thread.read(cx).state());
+        let ranking = self.scores.read(cx).ranking();
+        let offer = offer(&self.models, ranking, self.thread.read(cx).state());
         if let Some(change) = self.model_picker.handle(event, &offer, window, cx) {
             self.change_pick(change, cx);
         }
@@ -244,7 +313,9 @@ impl ThreadView {
     pub(crate) fn open_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.model_menu_open = true;
         self.mode_menu_open = false;
-        let offer = offer(&self.models, self.thread.read(cx).state());
+        self.machine_menu_open = false;
+        let ranking = self.scores.read(cx).ranking();
+        let offer = offer(&self.models, ranking, self.thread.read(cx).state());
         self.model_picker.open(&offer, window, cx);
         cx.notify();
     }
@@ -262,7 +333,8 @@ impl ThreadView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let offer = offer(&self.models, self.thread.read(cx).state());
+        let ranking = self.scores.read(cx).ranking();
+        let offer = offer(&self.models, ranking, self.thread.read(cx).state());
         match self.model_picker.typed(event, &offer) {
             Some(Searched::Chose(change)) => {
                 self.change_pick(change, cx);
@@ -275,7 +347,8 @@ impl ThreadView {
     }
 
     fn render_model_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        let offer = offer(&self.models, self.thread.read(cx).state());
+        let ranking = self.scores.read(cx).ranking();
+        let offer = offer(&self.models, ranking, self.thread.read(cx).state());
         offer.has_choices().then(|| {
             self.model_picker.render(
                 &offer,
@@ -288,6 +361,66 @@ impl ThreadView {
                 cx.listener(|this, _, window, cx| this.close_models(window, cx)),
             )
         })
+    }
+
+    pub(crate) fn toggle_machines(&mut self, cx: &mut Context<Self>) {
+        self.machine_menu_open = !self.machine_menu_open;
+        self.mode_menu_open = false;
+        self.model_menu_open = false;
+        cx.notify();
+    }
+
+    fn render_machine_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        if self.beside || self.moves.places.is_empty() || self.moves.moving_to.is_some() {
+            return None;
+        }
+        let current = self.thread.read(cx).state().meta().machine.clone();
+        let label = match &current {
+            Some(name) => name.clone().into(),
+            None => SharedString::from(THIS_MAC),
+        };
+        let trigger = composer::picker(
+            "chat-machine",
+            "Machine",
+            None::<Div>,
+            label,
+            None,
+            theme::muted(),
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.toggle_machines(cx)));
+        let wrapper = div().relative().child(trigger);
+        Some(wrapper.when(self.machine_menu_open, |wrapper| {
+            let places = self.moves.places.clone();
+            let rows = places
+                .iter()
+                .map(|place| {
+                    let is_here = place.name == current;
+                    let row = Row::new(place.label.clone()).selected(is_here);
+                    match place
+                        .problem
+                        .clone()
+                        .or(place.lacks.clone())
+                        .filter(|_| !is_here)
+                    {
+                        Some(problem) => row.description(problem),
+                        None => row,
+                    }
+                })
+                .collect();
+            let pick = cx.listener(move |this, index: &usize, _, cx| {
+                this.machine_menu_open = false;
+                if let Some(place) = places.get(*index).filter(|place| place.name != current) {
+                    cx.emit(ThreadViewEvent::MoveRequested(place.name.clone()));
+                }
+                cx.notify();
+            });
+            let dismiss = cx.listener(|this, _, _, cx| {
+                this.machine_menu_open = false;
+                cx.notify();
+            });
+            let list = menu("Machine", Some("Move this chat to"), rows, pick);
+            wrapper.child(popup(Placement::AboveRight, list, window, dismiss))
+        }))
     }
 
     pub fn focus_input(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -305,27 +438,214 @@ impl ThreadView {
         {
             self.toggle_turn(turn, cx);
         }
-        self.list_state.scroll_to(ListOffset {
-            item_ix: index,
-            offset_in_item: px(0.),
-        });
+        self.rows.go_to(index);
         cx.notify();
+    }
+
+    fn standing(&self, cx: &App) -> Standing {
+        let transcript = self.thread.read(cx).state().transcript();
+        let top = self.rows.state().logical_scroll_top();
+        let is_inside = top.offset_in_item > px(1.);
+        let next = transcript.own_message_after(top.item_ix);
+        Standing {
+            previous: transcript.own_message_before(top.item_ix + usize::from(is_inside)),
+            next: next.filter(|_| !self.rows.is_at_end()),
+            far_from_end: self.rows.left_below() > px(FAR_FROM_END),
+            scrolls: self.rows.is_taller_than_its_room(),
+        }
+    }
+
+    fn go_to_message(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.rows.go_to(index);
+        cx.notify();
+    }
+
+    fn go_to_end(&mut self, cx: &mut Context<Self>) {
+        self.rows.go_to_end();
+        cx.notify();
+    }
+
+    fn expected_heights(&self, cx: &App) -> Vec<f32> {
+        let transcript = self.thread.read(cx).state().transcript();
+        let width = composer::column_room(self.page_width);
+        let items = transcript.items().iter().enumerate();
+        let mut heights: Vec<f32> = items
+            .map(|(index, item)| self.expected_height(index, item, width))
+            .collect();
+        if let (Some(first), Some(still_asked)) = (heights.first_mut(), self.still_asked(cx)) {
+            *first += TRANSCRIPT_START + note_height(&still_asked, width);
+        }
+        heights
+    }
+
+    pub(crate) fn still_asked(&self, cx: &App) -> Option<String> {
+        let runtime = self.thread.read(cx).state();
+        let is_full = runtime.capabilities().permission_modes.len() > 1
+            && runtime.permission_mode() == PermissionMode::FullAccess;
+        let still_asks = runtime.full_access_still_asks().filter(|_| is_full)?;
+        Some(format!(
+            "{}. {still_asks}",
+            PermissionMode::FullAccess.label()
+        ))
+    }
+
+    fn follow_what_is_still_asked(&mut self, cx: &App) {
+        let says = self.still_asked(cx).is_some();
+        if says != self.says_what_is_still_asked {
+            self.says_what_is_still_asked = says;
+            if self.rows.state().item_count() > 0 {
+                self.rows.state().remeasure_items(0..1);
+            }
+        }
+    }
+
+    fn expected_height(&self, index: usize, item: &Item, width: f32) -> f32 {
+        let line = match self.layout.place(index) {
+            Place::Hidden => return 0.,
+            Place::Work(turn) if !self.open_turns.contains(&turn) => {
+                let is_head = self
+                    .layout
+                    .turn(turn)
+                    .is_some_and(|fold| fold.work.start == index);
+                return if is_head { STEP_HEIGHT } else { 0. };
+            }
+            Place::Shown | Place::Work(_) => STEP_HEIGHT,
+        };
+        match &item.kind {
+            ItemKind::UserMessage {
+                origin: Some(Origin::Reports { .. }),
+                ..
+            } => line,
+            ItemKind::UserMessage { text, .. } => {
+                MESSAGE_FRAME_HEIGHT + prose_height(text, width * BUBBLE_SHARE)
+            }
+            ItemKind::AssistantMessage { text } => line + prose_height(text, width),
+            _ => match self.layout.group_at(index) {
+                Some(group) if group.steps.start != index => 0.,
+                _ => line,
+            },
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn offers(&self, cx: &App) -> (bool, bool, bool) {
+        let standing = self.standing(cx);
+        (
+            standing.previous.is_some(),
+            standing.next.is_some(),
+            standing.far_from_end,
+        )
+    }
+
+    fn render_message_arrows(&self, standing: Standing, cx: &Context<Self>) -> Option<Div> {
+        let transcript = self.thread.read(cx).state().transcript();
+        let last = transcript.own_message_before(transcript.items().len());
+        last.filter(|_| standing.scrolls)?;
+        let arrow = |id, glyph, name, to: Option<usize>| {
+            let glyph = icon(glyph).size(px(theme::SMALL_ICON_SIZE));
+            let arrow = icon_control(id, Role::Button, name)
+                .flex_none()
+                .size(px(MESSAGE_ARROW_SIZE))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full();
+            match to {
+                Some(to) => arrow
+                    .hover(|style| style.bg(theme::button()))
+                    .child(glyph.text_color(theme::muted()))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.go_to_message(to, cx);
+                    })),
+                None => arrow.unavailable().child(glyph.text_color(theme::border())),
+            }
+        };
+        let beside_column = (self.page_width - composer::column_room(self.page_width)) / 2.;
+        let inset = ((beside_column - MESSAGE_ARROWS_WIDTH) / 2.).clamp(0., MESSAGE_ARROWS_INSET);
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(px(inset))
+                .flex()
+                .flex_col()
+                .justify_center()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .p(px(MESSAGE_ARROWS_PADDING))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(theme::border())
+                        .bg(theme::surface())
+                        .occlude()
+                        .child(arrow(
+                            "previous-message",
+                            Icon::ChevronUp,
+                            "Your previous message",
+                            standing.previous,
+                        ))
+                        .child(arrow(
+                            "next-message",
+                            Icon::ChevronDown,
+                            "Your next message",
+                            standing.next,
+                        )),
+                ),
+        )
+    }
+
+    fn watch_standing(&self, drawn: Standing, cx: &Context<Self>) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        canvas(
+            move |_, window, cx| {
+                let now = view.read_with(cx, |this, cx| this.standing(cx));
+                if now.is_ok_and(|now| now != drawn) {
+                    window.defer(cx, move |_, cx| {
+                        view.update(cx, |_, cx| cx.notify()).ok();
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_0()
+    }
+
+    fn render_jump_to_end(&self, cx: &Context<Self>) -> Div {
+        div()
+            .absolute()
+            .bottom_2()
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(
+                round_button("jump-to-end", Icon::ArrowDown, "Jump to the end", false)
+                    .bg(theme::surface())
+                    .border_1()
+                    .border_color(theme::border())
+                    .occlude()
+                    .on_click(cx.listener(|this, _, _, cx| this.go_to_end(cx))),
+            )
     }
 
     #[cfg(test)]
     pub(crate) fn top_row(&self) -> usize {
-        self.list_state.logical_scroll_top().item_ix
+        self.rows.state().logical_scroll_top().item_ix
     }
 
     #[cfg(test)]
     pub(crate) fn scroll_place(&self) -> (usize, gpui::Pixels) {
-        let top = self.list_state.logical_scroll_top();
+        let top = self.rows.state().logical_scroll_top();
         (top.item_ix, top.offset_in_item)
     }
 
     #[cfg(test)]
     pub(crate) fn transcript_height(&self) -> gpui::Pixels {
-        self.list_state.viewport_bounds().size.height
+        self.rows.state().viewport_bounds().size.height
     }
 
     pub fn add_to_composer(&mut self, block: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -376,6 +696,9 @@ impl ThreadView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.moves.moving_to.is_some() {
+            return;
+        }
         let follow_up = match how {
             Submit::Usual => self.follow_up,
             Submit::Alternate => self.follow_up.opposite(),
@@ -420,20 +743,21 @@ impl ThreadView {
 
     fn sync_list(&mut self, updated: &[usize], cx: &mut Context<Self>) {
         let item_count = self.thread.read(cx).state().transcript().items().len();
-        let known = self.list_state.item_count();
+        let known = self.rows.state().item_count();
         if item_count < known {
-            self.list_state.splice(item_count..known, 0);
-            self.list_state
+            self.rows.state().splice(item_count..known, 0);
+            self.rows
+                .state()
                 .remeasure_items(item_count.saturating_sub(1)..item_count);
         }
         if item_count > known {
-            self.list_state.splice(known..known, item_count - known);
+            self.rows.state().splice(known..known, item_count - known);
             if known > 0 {
-                self.list_state.remeasure_items(known - 1..known);
+                self.rows.state().remeasure_items(known - 1..known);
             }
         }
         for &index in updated {
-            self.list_state.remeasure_items(index..index + 1);
+            self.rows.state().remeasure_items(index..index + 1);
         }
         self.refresh_layout(cx);
         if item_count < known {
@@ -443,7 +767,7 @@ impl ThreadView {
         for &index in updated {
             if let Some(group) = self.layout.group_at(index) {
                 let head = group.steps.start;
-                self.list_state.remeasure_items(head..head + 1);
+                self.rows.state().remeasure_items(head..head + 1);
             }
         }
         if let Some(wanted) = self.wanted.take() {
@@ -459,16 +783,24 @@ impl ThreadView {
         });
         let now = layout.now(transcript);
         let plan = transcript.plan().to_vec();
-        let known = self.list_state.item_count();
+        let plan_above = layout
+            .group_at_end(transcript.items())
+            .filter(|_| !plan.is_empty())
+            .map(|group| group.steps.start);
+        let known = self.rows.state().item_count();
         let moved = (0..known).any(|index| !layout.arranges_like(&self.layout, index));
         self.layout = layout;
         if moved {
-            self.list_state.remeasure();
-        } else if (now != self.now || plan != self.plan) && known > 0 {
-            self.list_state.remeasure_items(known - 1..known);
+            self.rows.state().remeasure();
+        } else if now != self.now || plan != self.plan || plan_above != self.plan_above {
+            let rows = [self.plan_above, plan_above, known.checked_sub(1)];
+            for row in rows.into_iter().flatten().filter(|&row| row < known) {
+                self.rows.state().remeasure_items(row..row + 1);
+            }
         }
         self.now = now;
         self.plan = plan;
+        self.plan_above = plan_above;
         match now {
             None => self.clock = None,
             Some(_) if self.clock.is_none() => self.clock = Some(redraw_each_second(cx)),
@@ -481,7 +813,7 @@ impl ThreadView {
             self.open_turns.insert(turn);
         }
         if let Some(fold) = self.layout.turn(turn) {
-            self.list_state.remeasure_items(fold.work.clone());
+            self.rows.state().remeasure_items(fold.work.clone());
         }
         cx.notify();
     }
@@ -509,7 +841,7 @@ impl ThreadView {
             self.open_groups.insert(id.to_owned());
         }
         if let Some(group) = self.layout.group_at(index) {
-            self.list_state.remeasure_items(group.steps.clone());
+            self.rows.state().remeasure_items(group.steps.clone());
         }
         cx.notify();
     }
@@ -518,7 +850,7 @@ impl ThreadView {
         if !self.open_items.remove(id) {
             self.open_items.insert(id.to_owned());
         }
-        self.list_state.remeasure_items(index..index + 1);
+        self.rows.state().remeasure_items(index..index + 1);
         cx.notify();
     }
 
@@ -529,18 +861,39 @@ impl ThreadView {
         self.open_turns = (0..ids.len()).collect();
         self.open_groups = ids.iter().cloned().collect();
         self.open_items = ids.into_iter().collect();
-        self.list_state.remeasure();
+        self.rows.state().remeasure();
         cx.notify();
     }
 
     fn render_item(&self, index: usize, cx: &Context<Self>) -> AnyElement {
         let row = self.render_row(index, cx);
+        let still_asked = self.still_asked(cx).filter(|_| index == 0);
+        let row = match still_asked {
+            Some(still_asked) => div()
+                .child(render_still_asked(still_asked))
+                .child(row)
+                .into_any_element(),
+            None => row,
+        };
         let runtime = self.thread.read(cx).state();
         let count = runtime.transcript().items().len();
         match index + 1 == count {
             true => div()
                 .pb(px(TRANSCRIPT_END))
                 .child(row)
+                .children(
+                    self.plan_above
+                        .is_none()
+                        .then(|| self.render_plan(cx))
+                        .flatten()
+                        .map(|plan| {
+                            div()
+                                .w_full()
+                                .flex()
+                                .justify_center()
+                                .child(composer::column().child(plan))
+                        }),
+                )
                 .children(self.now.and_then(|now| {
                     let words = match (runtime.preparing(), now) {
                         (Some(preparing), _) => Some(preparing_label(preparing)),
@@ -551,10 +904,14 @@ impl ThreadView {
                     let is_working = runtime.preparing().is_none();
                     Some(now_row(words, is_working.then(|| runtime.turn_for())))
                 }))
-                .children(plan_card(&self.plan))
                 .into_any_element(),
             false => row,
         }
+    }
+
+    fn render_plan(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let transcript = self.thread.read(cx).state().transcript();
+        plan_card(&self.plan, !transcript.requests().is_empty())
     }
 
     fn render_row(&self, index: usize, cx: &Context<Self>) -> AnyElement {
@@ -578,6 +935,9 @@ impl ThreadView {
         if fold.is_none() && body.is_none() {
             return div().into_any_element();
         }
+        let plan = (self.plan_above == Some(index))
+            .then(|| self.render_plan(cx))
+            .flatten();
         let body = body.map(|body| match in_fold {
             true => ruled(body),
             false => body,
@@ -589,6 +949,7 @@ impl ThreadView {
             .child(
                 composer::column()
                     .when(index == 0, |first| first.pt(px(TRANSCRIPT_START)))
+                    .children(plan)
                     .children(fold)
                     .children(body),
             )
@@ -742,37 +1103,45 @@ impl ThreadView {
         let body = match &item.kind {
             ItemKind::TurnTime { .. } => return None,
 
-            ItemKind::HarnessSwitched { from, to } => {
-                let rule = || div().flex_1().h(px(1.)).bg(theme::border());
+            ItemKind::HarnessSwitched { from, to } => between_rules(
                 div()
-                    .pt_2()
                     .flex()
                     .items_center()
-                    .gap_3()
-                    .text_size(px(theme::LABEL_SIZE))
-                    .text_color(theme::muted())
-                    .child(rule())
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .children(harness_logo(to.as_str()))
-                            .child(format!(
-                                "Switched from {} to {}",
-                                runtime.name_of(from),
-                                runtime.name_of(to)
-                            )),
-                    )
-                    .child(rule())
+                    .gap_1p5()
+                    .children(harness_logo(to.as_str()))
+                    .child(format!(
+                        "Switched from {} to {}",
+                        runtime.name_of(from),
+                        runtime.name_of(to)
+                    )),
+            ),
+
+            ItemKind::MachineChanged { from, to } => {
+                let [from, to] = [from, to].map(|name| machine_in_words(name.as_deref()));
+                between_rules(div().child(format!("Moved from {from} to {to}")))
             }
 
             ItemKind::UserMessage {
                 text,
-                origin: Some(Origin::Reports { chats }),
+                origin:
+                    Some(
+                        origin @ (Origin::Reports { .. }
+                        | Origin::PullRequest { .. }
+                        | Origin::NewPullRequest { .. }),
+                    ),
                 ..
             } => {
-                let label = SharedString::from(family::reported_back(chats));
+                let label = SharedString::from(match origin {
+                    Origin::Reports { chats } => family::reported_back(chats),
+                    Origin::PullRequest {
+                        site,
+                        number,
+                        about,
+                        ..
+                    } => format!("{}: {about}", site.numbered(*number)),
+                    Origin::NewPullRequest { about } => about.clone(),
+                    Origin::Chat { .. } => String::new(),
+                });
                 div()
                     .pt_2()
                     .child(
@@ -809,7 +1178,9 @@ impl ThreadView {
                         let title = self.known.read(cx).title_now(chat);
                         Some(family::sent_from(index, chat, title))
                     }
-                    Origin::Reports { .. } => None,
+                    Origin::Reports { .. }
+                    | Origin::PullRequest { .. }
+                    | Origin::NewPullRequest { .. } => None,
                 }))
                 .when(!attachments.is_empty(), |message| {
                     let known = self.known.read(cx);
@@ -818,7 +1189,7 @@ impl ThreadView {
                 .when(!text.trim().is_empty(), |message| {
                     message.child(
                         div()
-                            .max_w(relative(0.8))
+                            .max_w(relative(BUBBLE_SHARE))
                             .px_3()
                             .py_2()
                             .rounded(px(theme::PANEL_RADIUS))
@@ -847,7 +1218,12 @@ impl ThreadView {
                             .pb_2()
                             .text_size(px(theme::PROSE_SIZE))
                             .line_height(px(theme::PROSE_LINE_HEIGHT))
-                            .child(markdown(("message", index), text.clone(), folders)),
+                            .child(ui::reply(
+                                ("message", index),
+                                text.clone(),
+                                folders,
+                                self.chat(cx),
+                            )),
                     )
                     .children(
                         answer.map(|answer| self.render_reply_actions(&item.id, text, answer, cx)),
@@ -1371,13 +1747,17 @@ impl ThreadView {
     ) -> impl IntoElement {
         let mode_control = permission_mode.map(|mode| {
             composer::permission_picker(
-                mode,
-                self.thread.read(cx).permission_choices(),
+                composer::Permissions {
+                    current: mode,
+                    choices: self.thread.read(cx).permission_choices(),
+                    still_asks: self.thread.read(cx).state().full_access_still_asks(),
+                },
                 self.mode_menu_open,
                 window,
                 cx.listener(|this, _, _, cx| {
                     this.mode_menu_open = !this.mode_menu_open;
                     this.model_menu_open = false;
+                    this.machine_menu_open = false;
                     cx.notify();
                 }),
                 cx.listener(|this, mode: &PermissionMode, _, cx| {
@@ -1407,8 +1787,24 @@ impl ThreadView {
                 },
             ))
         });
-        let actions = send.into_iter().chain(stop);
-        let handing_over = handing_over(self.thread.read(cx).state()).map(|notice| {
+        let offers_other_way = turn_active
+            && !awaiting_typed_answer
+            && self.input.read(cx).has_draft(cx)
+            && self.thread.read(cx).state().can_steer();
+        let other_way = offers_other_way.then(|| {
+            composer::Action::other_way(self.follow_up.opposite()).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.input
+                        .update(cx, |input, cx| input.submit_as(Submit::Alternate, cx));
+                },
+            ))
+        });
+        let round = send.into_iter().chain(stop).map(composer::Action::round);
+        let actions = other_way.into_iter().chain(round).collect();
+        let moving = self.moves.moving_to.as_ref();
+        let moving = moving.map(|place| format!("Moving to {place}\u{2026}"));
+        let notice = moving.or_else(|| handing_over(self.thread.read(cx).state()));
+        let handing_over = notice.map(|notice| {
             div()
                 .flex_1()
                 .min_w_0()
@@ -1437,10 +1833,42 @@ impl ThreadView {
                     .justify_end()
                     .gap_1()
                     .children(handing_over)
+                    .children(self.render_machine_picker(window, cx))
                     .children(self.render_model_picker(window, cx))
                     .children(mode_control),
             )
     }
+}
+
+fn render_still_asked(still_asked: String) -> Div {
+    div().w_full().flex().justify_center().child(
+        composer::column().pt(px(TRANSCRIPT_START)).child(
+            div()
+                .flex()
+                .gap_1p5()
+                .text_size(px(theme::SMALL_SIZE))
+                .line_height(px(NOTE_LINE_HEIGHT))
+                .text_color(theme::muted())
+                .child(
+                    div()
+                        .flex_none()
+                        .h(px(NOTE_LINE_HEIGHT))
+                        .flex()
+                        .items_center()
+                        .child(
+                            icon(Icon::Unlock)
+                                .size(px(theme::SMALL_ICON_SIZE))
+                                .text_color(theme::muted()),
+                        ),
+                )
+                .child(div().min_w_0().child(SharedString::from(still_asked))),
+        ),
+    )
+}
+
+fn note_height(text: &str, width: f32) -> f32 {
+    let letters = (width / NOTE_LETTER_WIDTH).max(1.);
+    (text.len() as f32 / letters).ceil() * NOTE_LINE_HEIGHT
 }
 
 fn row_on_its_way(text: &str) -> Div {
@@ -1460,14 +1888,34 @@ fn row_on_its_way(text: &str) -> Div {
         .child(div().flex_none().text_color(theme::muted()).child(SENDING))
 }
 
-fn offer<'a>(models: &'a ModelLists, runtime: &ChatState) -> Offer<'a> {
+pub(crate) fn machine_in_words(name: Option<&str>) -> SharedString {
+    name.map_or("this Mac".into(), |name| name.to_owned().into())
+}
+
+fn between_rules(words: Div) -> Div {
+    let rule = || div().flex_1().h(px(1.)).bg(theme::border());
+    div()
+        .pt_2()
+        .flex()
+        .items_center()
+        .gap_3()
+        .text_size(px(theme::LABEL_SIZE))
+        .text_color(theme::muted())
+        .child(rule())
+        .child(words)
+        .child(rule())
+}
+
+fn offer<'a>(models: &'a ModelLists, ranking: Ranking, runtime: &ChatState) -> Offer<'a> {
     let (current, settings) = runtime.chosen();
     Offer {
         harnesses: runtime.harness_choices().map(RailItem::of).collect(),
         models,
         current_name: runtime.name_of(&current),
         current,
+        is_off: false,
         pick: settings.into(),
+        ranking,
     }
 }
 
@@ -1507,6 +1955,7 @@ impl ThreadView {
         let repo = runtime.meta().repo.clone().map(SharedString::from);
         let branch = runtime.meta().worktree.as_ref();
         let branch = branch.map(|worktree| SharedString::from(worktree.branch.clone()));
+        let pull = pulls::shown(&runtime.meta().pull_requests);
         let logo = harness_logo(runtime.meta().harness.as_str());
         let running_on = running_on(runtime.meta(), &runtime.harness_name(), &self.models);
         title_bar()
@@ -1525,7 +1974,15 @@ impl ThreadView {
                     .items_center()
                     .gap_2()
                     .children(self.family.parent.as_ref().map(family::parent_link))
-                    .child(ui::title_text(self.title(cx)).font_weight(FontWeight::MEDIUM)),
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(ui::title_text(self.title(cx)).font_weight(FontWeight::MEDIUM))
+                            .child(self.render_menu_button(cx)),
+                    ),
             )
             .children([machine, repo, branch].into_iter().flatten().map(|place| {
                 div()
@@ -1535,6 +1992,20 @@ impl ThreadView {
                     .text_size(px(theme::LABEL_SIZE))
                     .text_color(theme::muted())
                     .child(place)
+            }))
+            .children(pull.map(|link| {
+                control("show-pull", Role::Button, pull_view::spoken(link))
+                    .flex_none()
+                    .max_w(px(REPO_MAX_WIDTH))
+                    .truncate()
+                    .with_room_for_focus()
+                    .rounded(px(theme::SMALL_RADIUS))
+                    .text_size(px(theme::LABEL_SIZE))
+                    .text_color(pull_view::ink(link.tone))
+                    .hover(|label| label.bg(theme::hover()))
+                    .on_mouse_down(MouseButton::Left, ui::keep_double_click)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ThreadViewEvent::ShowPull)))
+                    .child(link.label())
             }))
             .child(
                 div()
@@ -1549,6 +2020,30 @@ impl ThreadView {
             )
     }
 
+    #[cfg(test)]
+    pub(crate) fn menu_button_center(&self) -> Point<Pixels> {
+        self.menu_button.get().center()
+    }
+
+    fn render_menu_button(&self, cx: &Context<Self>) -> Control {
+        let seen = self.menu_button.clone();
+        let place = canvas(move |bounds, _, _| seen.set(bounds), |_, _, _, _| {})
+            .absolute()
+            .inset_0();
+        icon_button("chat-menu", Icon::More, CHAT_MENU)
+            .aria_expanded(self.menu_open)
+            .when(self.menu_open, |button| {
+                button.without_hint().bg(theme::button())
+            })
+            .on_mouse_down(MouseButton::Left, ui::keep_double_click)
+            .on_click(cx.listener(|this, _, _, cx| {
+                let button = this.menu_button.get();
+                let under = point(button.left(), button.bottom() + px(MENU_GAP));
+                cx.emit(ThreadViewEvent::MenuRequested(under));
+            }))
+            .child(place)
+    }
+
     fn machine_label(&self, cx: &App) -> Option<SharedString> {
         let thread = self.thread.read(cx);
         let name = &thread.place()?.name;
@@ -1560,31 +2055,42 @@ impl ThreadView {
 
     fn render_header_beside(&self, cx: &Context<Self>) -> Div {
         let runtime = self.thread.read(cx).state();
+        let is_side_chat = runtime.meta().beside.is_some();
+        let is_empty = runtime.transcript().items().is_empty();
         ui::toolbar()
             .gap_2()
-            .child(
-                icon_button("all-subagents", Icon::ArrowLeft, "All subagents")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ThreadViewEvent::ShowSubagents))),
-            )
+            .when(is_side_chat, |toolbar| toolbar.pl_3())
+            .when(!is_side_chat, |toolbar| {
+                toolbar.child(
+                    icon_button("all-subagents", Icon::ArrowLeft, "All subagents").on_click(
+                        cx.listener(|_, _, _, cx| cx.emit(ThreadViewEvent::ShowSubagents)),
+                    ),
+                )
+            })
             .children(harness_logo(runtime.meta().harness.as_str()))
             .child(
                 ui::title_text(self.title(cx))
                     .flex_1()
                     .font_weight(FontWeight::MEDIUM),
             )
-            .children(family::progress(
-                runtime.activity(),
-                Some(&runtime.outline()),
-            ))
-            .child(
-                icon_button("open-on-page", Icon::ArrowUpRight, "Open in main view")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ThreadViewEvent::OpenOnPage))),
-            )
+            .when(!is_empty, |toolbar| {
+                let outline = runtime.outline();
+                toolbar.children(family::progress(runtime.activity(), Some(&outline)))
+            })
+            .when(!is_empty, |toolbar| {
+                toolbar.child(
+                    icon_button("open-on-page", Icon::ArrowUpRight, "Open in main view")
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ThreadViewEvent::OpenOnPage))),
+                )
+            })
     }
 }
 
 impl Render for ThreadView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_what_is_still_asked(cx);
+        self.rows.expect(self.expected_heights(cx));
+        let standing = self.standing(cx);
         let thread = self.thread.read(cx);
         let runtime = thread.state();
         let can_interrupt = runtime.can_interrupt();
@@ -1601,28 +2107,38 @@ impl Render for ThreadView {
         };
 
         let transcript = if is_empty {
+            let words = match (thread.is_unread(), thread.is_offline()) {
+                (false, _) if runtime.meta().beside.is_some() => SIDE_CHAT_IS_EMPTY,
+                (true, true) => "This chat can be read once its machine is connected.",
+                (true, false) => "Loading\u{2026}",
+                (false, _) => "No messages yet.",
+            };
             div()
                 .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(theme::muted())
-                .child(match (thread.is_unread(), thread.is_offline()) {
-                    (true, true) => "This chat can be read once its machine is connected.",
-                    (true, false) => "Loading\u{2026}",
-                    (false, _) => "No messages yet.",
-                })
+                .min_h_0()
+                .child(ui::centered_words(words))
                 .into_any_element()
         } else {
-            list(
-                self.list_state.clone(),
+            let rows = list(
+                self.rows.state().clone(),
                 cx.processor(|this, index: usize, _window, cx| {
                     ui::set_reply_width(composer::column_room(this.page_width));
                     this.render_item(index, cx)
                 }),
             )
-            .flex_1()
-            .into_any_element()
+            .size_full();
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(rows)
+                .child(self.watch_standing(standing, cx))
+                .child(ui::list_scrollbar(&self.rows))
+                .children(self.render_message_arrows(standing, cx))
+                .when(standing.far_from_end, |transcript| {
+                    transcript.child(self.render_jump_to_end(cx))
+                })
+                .into_any_element()
         };
 
         composer::drop_zone(div(), &self.input)
@@ -1798,6 +2314,10 @@ fn step_name(action: &str, subject: &str, state: Option<ToolState>) -> String {
 
 const EDIT_MESSAGE: &str = "Edit message";
 
+const CHAT_MENU: &str = "More";
+
+const MENU_GAP: f32 = 4.;
+
 const USER_MESSAGE: &str = "user-message";
 
 const REPLY: &str = "reply";
@@ -1818,6 +2338,37 @@ fn actions_under(id: &str, message: &'static str) -> Stateful<Div> {
         .in_focus(|actions| actions.opacity(1.))
         .group_hover(message, |actions| actions.opacity(1.))
 }
+
+const SIDE_CHAT_IS_EMPTY: &str = "This chat knows what was said in the main one and works in the same folder. What you say here stays out of the main one.";
+
+fn prose_height(text: &str, width: f32) -> f32 {
+    let letters = (width / LETTER_WIDTH).max(1.);
+    let breaks = text.bytes().filter(|byte| *byte == b'\n').count();
+    let lines = (text.len() as f32 / letters).ceil() + breaks as f32;
+    lines * theme::PROSE_LINE_HEIGHT
+}
+
+const LETTER_WIDTH: f32 = 7.;
+
+const NOTE_LETTER_WIDTH: f32 = 6.;
+
+const NOTE_LINE_HEIGHT: f32 = 18.;
+
+const BUBBLE_SHARE: f32 = 0.8;
+
+const STEP_HEIGHT: f32 = 32.;
+
+const MESSAGE_FRAME_HEIGHT: f32 = 52.;
+
+const FAR_FROM_END: f32 = 240.;
+
+const MESSAGE_ARROW_SIZE: f32 = 22.;
+
+const MESSAGE_ARROWS_PADDING: f32 = 2.;
+
+const MESSAGE_ARROWS_WIDTH: f32 = MESSAGE_ARROW_SIZE + 2. * (MESSAGE_ARROWS_PADDING + 1.);
+
+const MESSAGE_ARROWS_INSET: f32 = 12.;
 
 const REPO_MAX_WIDTH: f32 = 200.;
 

@@ -1,0 +1,3 @@
+mutation LeaveQueue($input: DequeuePullRequestInput!) {
+  dequeuePullRequest(input: $input) { clientMutationId }
+}

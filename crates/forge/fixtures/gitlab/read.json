@@ -1,0 +1,269 @@
+{
+  "data": {
+    "project": {
+      "fullPath": "acme/web/shop",
+      "mergeRequestsFfOnlyEnabled": true,
+      "mergeRequest": {
+        "id": "gid://gitlab/MergeRequest/4200",
+        "iid": "42",
+        "title": "Add a cache",
+        "description": "Prices were read twice.",
+        "state": "opened",
+        "draft": false,
+        "autoMergeEnabled": false,
+        "autoMergeStrategy": null,
+        "availableAutoMergeStrategies": [
+          "merge_when_checks_pass"
+        ],
+        "squashOnMerge": true,
+        "squashReadOnly": false,
+        "author": {
+          "username": "sam",
+          "bot": false
+        },
+        "sourceBranch": "polar/cache",
+        "sourceProject": {
+          "fullPath": "kim/shop"
+        },
+        "targetBranch": "main",
+        "diffHeadSha": "2222222222222222222222222222222222222222",
+        "conflicts": false,
+        "detailedMergeStatus": "NOT_APPROVED",
+        "mergeOngoing": false,
+        "userPermissions": {
+          "canMerge": true,
+          "createNote": true,
+          "pushToSourceBranch": false,
+          "updateMergeRequest": true
+        },
+        "approvedBy": {
+          "nodes": []
+        },
+        "commits": {
+          "nodes": [
+            {
+              "sha": "2222222222222222222222222222222222222222",
+              "title": "Read a price once"
+            },
+            {
+              "sha": "1111111111111111111111111111111111111111",
+              "title": "Add a cache"
+            }
+          ]
+        },
+        "headPipeline": {
+          "jobs": {
+            "pageInfo": {
+              "hasNextPage": true,
+              "endCursor": "page-2"
+            },
+            "nodes": [
+              {
+                "id": "gid://gitlab/Ci::Build/901",
+                "name": "test",
+                "kind": "BUILD",
+                "status": "FAILED",
+                "allowFailure": false,
+                "finishedAt": "2026-12-24T12:03:00Z",
+                "webPath": "/acme/web/shop/-/jobs/901",
+                "stage": {
+                  "name": "test"
+                }
+              },
+              {
+                "id": "gid://gitlab/Ci::Build/902",
+                "name": "lint",
+                "kind": "BUILD",
+                "status": "FAILED",
+                "allowFailure": true,
+                "finishedAt": "2026-12-24T12:03:00Z",
+                "webPath": "/acme/web/shop/-/jobs/902",
+                "stage": {
+                  "name": "test"
+                }
+              },
+              {
+                "id": "gid://gitlab/Ci::Build/903",
+                "name": "deploy",
+                "kind": "BUILD",
+                "status": "MANUAL",
+                "allowFailure": true,
+                "finishedAt": null,
+                "webPath": "/acme/web/shop/-/jobs/903",
+                "stage": {
+                  "name": "deploy"
+                }
+              },
+              {
+                "id": "gid://gitlab/Ci::Bridge/904",
+                "name": "downstream",
+                "kind": "BRIDGE",
+                "status": "RUNNING",
+                "allowFailure": false,
+                "finishedAt": null,
+                "webPath": "/acme/web/shop/-/jobs/904",
+                "stage": {
+                  "name": "deploy"
+                }
+              }
+            ]
+          }
+        },
+        "notes": {
+          "nodes": [
+            {
+              "id": "gid://gitlab/Note/1",
+              "body": "Preview is ready.",
+              "system": false,
+              "createdAt": "2026-12-24T12:00:00Z",
+              "resolvable": false,
+              "resolved": false,
+              "author": {
+                "username": "project_7_bot",
+                "bot": true
+              },
+              "discussion": {
+                "id": "gid://gitlab/Discussion/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "position": null,
+              "userPermissions": {
+                "resolveNote": false
+              }
+            },
+            {
+              "id": "gid://gitlab/Note/2",
+              "body": "Why not a map?",
+              "system": false,
+              "createdAt": "2026-12-24T12:10:00Z",
+              "resolvable": true,
+              "resolved": false,
+              "author": {
+                "username": "kim",
+                "bot": false
+              },
+              "discussion": {
+                "id": "gid://gitlab/Discussion/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+              },
+              "position": {
+                "newPath": "src/main.rs",
+                "oldPath": "src/main.rs",
+                "newLine": 12,
+                "oldLine": null
+              },
+              "userPermissions": {
+                "resolveNote": true
+              }
+            },
+            {
+              "id": "gid://gitlab/Note/3",
+              "body": "added 1 commit",
+              "system": true,
+              "createdAt": "2026-12-24T12:11:00Z",
+              "resolvable": false,
+              "resolved": false,
+              "author": {
+                "username": "sam",
+                "bot": false
+              },
+              "discussion": {
+                "id": "gid://gitlab/Discussion/cccccccccccccccccccccccccccccccccccccccc"
+              },
+              "position": null,
+              "userPermissions": {
+                "resolveNote": false
+              }
+            },
+            {
+              "id": "gid://gitlab/Note/4",
+              "body": "It has to keep the order.",
+              "system": false,
+              "createdAt": "2026-12-24T12:12:00Z",
+              "resolvable": true,
+              "resolved": false,
+              "author": {
+                "username": "sam",
+                "bot": false
+              },
+              "discussion": {
+                "id": "gid://gitlab/Discussion/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+              },
+              "position": {
+                "newPath": "src/main.rs",
+                "oldPath": "src/main.rs",
+                "newLine": 12,
+                "oldLine": null
+              },
+              "userPermissions": {
+                "resolveNote": true
+              }
+            },
+            {
+              "id": "gid://gitlab/Note/5",
+              "body": "Fixed.",
+              "system": false,
+              "createdAt": "2026-12-24T12:13:00Z",
+              "resolvable": true,
+              "resolved": true,
+              "author": {
+                "username": "sam",
+                "bot": false
+              },
+              "discussion": {
+                "id": "gid://gitlab/Discussion/dddddddddddddddddddddddddddddddddddddddd"
+              },
+              "position": {
+                "newPath": "src/old.rs",
+                "oldPath": "src/old.rs",
+                "newLine": 3,
+                "oldLine": null
+              },
+              "userPermissions": {
+                "resolveNote": true
+              }
+            },
+            {
+              "id": "gid://gitlab/Note/6",
+              "body": "Please split this.",
+              "system": false,
+              "createdAt": "2026-12-24T12:14:00Z",
+              "resolvable": true,
+              "resolved": false,
+              "author": null,
+              "discussion": {
+                "id": "gid://gitlab/Discussion/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+              },
+              "position": null,
+              "userPermissions": {
+                "resolveNote": true
+              }
+            },
+            {
+              "id": "gid://gitlab/Note/7",
+              "body": "This one went away.",
+              "system": false,
+              "createdAt": "2026-12-24T12:15:00Z",
+              "resolvable": true,
+              "resolved": false,
+              "author": {
+                "username": "kim",
+                "bot": false
+              },
+              "discussion": {
+                "id": "gid://gitlab/Discussion/ffffffffffffffffffffffffffffffffffffffff"
+              },
+              "position": {
+                "newPath": null,
+                "oldPath": "src/gone.rs",
+                "newLine": null,
+                "oldLine": 9
+              },
+              "userPermissions": {
+                "resolveNote": true
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

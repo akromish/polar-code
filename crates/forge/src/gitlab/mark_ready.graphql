@@ -1,0 +1,5 @@
+mutation MarkReady($input: MergeRequestSetDraftInput!) {
+  changed: mergeRequestSetDraft(input: $input) {
+    errors
+  }
+}

@@ -5,6 +5,7 @@ use polar_core::{
     ThreadStore, TitleChoice,
 };
 use polar_engine::office::{self, Change};
+use polar_engine::pulls::Pulls;
 use polar_engine::{Chat, ModelLists, Office, Work};
 
 use super::Workspace;
@@ -30,6 +31,10 @@ impl Office for Desk<'_, '_> {
 
     fn models(&self) -> &ModelLists {
         &self.workspace.models
+    }
+
+    fn pulls(&mut self) -> &mut Pulls {
+        &mut self.workspace.pulls
     }
 
     fn learn_models(&mut self, harness: HarnessId, models: Vec<Model>) {

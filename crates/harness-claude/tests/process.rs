@@ -1,5 +1,4 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -9,7 +8,7 @@ use polar_core::{
     SessionRef, ToolServer, ToolStatus, TurnOutcome, Upload,
 };
 use polar_harness_claude::ClaudeHarness;
-use polar_harness_testkit::{PIXEL, assert_harness_contract};
+use polar_harness_testkit::{PIXEL, assert_harness_contract, write_program};
 
 struct Fake {
     dir: tempfile::TempDir,
@@ -37,8 +36,7 @@ fn fake(fixture: &str, settings: &[(&str, &str)]) -> Fake {
     ));
 
     let launcher = dir.path().join("claude");
-    fs::write(&launcher, script).unwrap();
-    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&launcher, &script);
     Fake {
         harness: ClaudeHarness::new(Some(launcher)),
         dir,
@@ -409,8 +407,7 @@ fn a_cli_that_dies_mid_turn_fails_the_turn_and_closes_the_session() {
 fn sending_a_large_image_does_not_wait_for_the_cli_to_read_it() {
     let dir = tempfile::tempdir().unwrap();
     let launcher = dir.path().join("claude");
-    fs::write(&launcher, "#!/bin/sh\nexec sleep 20\n").unwrap();
-    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&launcher, "#!/bin/sh\nexec sleep 20\n");
     let deaf = Fake {
         harness: ClaudeHarness::new(Some(launcher)),
         dir,

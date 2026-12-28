@@ -1,0 +1,3 @@
+mutation Merge($input: MergePullRequestInput!) {
+  mergePullRequest(input: $input) { clientMutationId }
+}

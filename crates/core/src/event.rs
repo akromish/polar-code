@@ -66,6 +66,12 @@ pub enum ItemKind {
         from: HarnessId,
         to: HarnessId,
     },
+    MachineChanged {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -177,6 +183,16 @@ impl PermissionMode {
             PermissionMode::Auto => "auto",
             PermissionMode::Plan => "plan",
             PermissionMode::FullAccess => "full access",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PermissionMode::Ask => "Ask for approval",
+            PermissionMode::AcceptEdits => "Accept edits",
+            PermissionMode::Auto => "Approve for me",
+            PermissionMode::Plan => "Plan only",
+            PermissionMode::FullAccess => "Full access",
         }
     }
 

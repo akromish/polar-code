@@ -156,6 +156,10 @@ impl ChatState {
         }
     }
 
+    pub fn full_access_still_asks(&self) -> Option<&str> {
+        self.harness.as_ref()?.full_access_still_asks()
+    }
+
     pub fn tool_kind(&self, tool_name: &str) -> ToolKind {
         self.harness
             .iter()
@@ -198,8 +202,15 @@ impl ChatState {
     }
 
     pub fn hands_over(&self) -> bool {
-        let is_new = |handoff: &Handoff| !handoff.announced && handoff.from != self.meta.harness;
+        let is_new = |handoff: &Handoff| {
+            !handoff.announced && (handoff.from != self.meta.harness || self.has_just_moved())
+        };
         self.next.is_some() || self.meta.handoff.as_ref().is_some_and(is_new)
+    }
+
+    fn has_just_moved(&self) -> bool {
+        let last = self.transcript.items().last();
+        last.is_some_and(|item| matches!(item.kind, ItemKind::MachineChanged { .. }))
     }
 
     pub fn queue(&self) -> &[Queued] {
@@ -262,7 +273,9 @@ impl ChatState {
         let session = sent_from.clone().filter(|session| {
             sent_here && self.capabilities().rewind && session.resume_cursor.is_some()
         });
-        let was_switched = !sent_here || items[..index].iter().any(is_switch);
+        let is_move = |item: &Item| matches!(item.kind, ItemKind::MachineChanged { .. });
+        let was_moved = items.iter().any(is_move);
+        let was_switched = !sent_here || was_moved || items[..index].iter().any(is_switch);
         let (session, handoff) = match session {
             _ if cut == 0 => (None, None),
             Some(session) => (Some(session), None),

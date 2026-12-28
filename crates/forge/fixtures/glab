@@ -1,0 +1,55 @@
+#!/bin/sh
+folder=$(dirname "$0")/gitlab
+if [ "$1 $2 $3" = "auth status --hostname" ]; then
+  [ "$4" = git.example.com ] || [ "$4" = gitlab.com ]
+  exit
+fi
+if [ "$1 $2" != "api --hostname" ]; then
+  echo "unexpected: $*" >&2
+  exit 64
+fi
+host=$3
+shift 3
+case "$*" in
+  "projects/acme%2Fweb%2Fshop") echo '{"id":7,"path_with_namespace":"acme/web/shop"}'; exit ;;
+  "projects/acme%2Fweb%2Fshop/merge_requests/7") echo '{"iid":7}'; exit ;;
+  "projects/acme%2Fweb%2Fshop/jobs/901/trace") cat "$folder/trace.txt"; exit ;;
+  "--method POST projects/acme%2Fweb%2Fshop/merge_requests/42/cancel_merge_when_pipeline_succeeds")
+    echo '{"status":"success"}'
+    exit ;;
+  "--method POST projects/acme%2Fweb%2Fshop/merge_requests/43/cancel_merge_when_pipeline_succeeds")
+    echo '{"message":"Can not cancel the automatic merge","status":"error","http_status":406}'
+    exit ;;
+esac
+asked=$(cat)
+case "$* $asked" in
+  *"--method POST projects/acme%2Fweb%2Fshop/merge_requests "*'"source_branch":"taken"'*)
+    echo '{"message":["Another open merge request already exists for this source branch: !42"]}'
+    echo "glab: 409 Conflict (HTTP 409)" >&2
+    exit 1 ;;
+  *"--method POST projects/acme%2Fweb%2Fshop/merge_requests "*) echo '{"iid":43}' ;;
+  *"--method POST projects/kim%2Fshop/merge_requests "*'"target_project_id":7'*) echo '{"iid":44}' ;;
+  *'"path":"acme/web/expired"'*)
+    echo '{"message":"401 Unauthorized"}'
+    echo "glab: 401 Unauthorized (HTTP 401)" >&2
+    exit 1 ;;
+  *'"path":"acme/web/offline"'*)
+    echo 'Post "https://gitlab.com/api/graphql": no route to host' >&2
+    exit 1 ;;
+  *'"path":"acme/web/hidden"'*) echo '{"data":{"project":null}}' ;;
+  *'"sha":"moved"'*)
+    echo '{"data":{"changed":{"errors":["The merge-head is not at the anticipated SHA"]}}}' ;;
+  *'"sha":"stuck"'* | *'"iid":"42"'*) echo '{"data":{"changed":{"errors":[]}}}' ;;
+  *'mutation Reply'* | *'mutation Resolve'*) echo '{"data":{"changed":{"errors":[]}}}' ;;
+  *'mutation '*)
+    echo '{"data":{"changed":null},"errors":[{"message":"The resource that you are attempting to access does not exist"}]}'
+    echo "glab: The resource that you are attempting to access does not exist" >&2
+    exit 1 ;;
+  *'query Merged'*'"number":"43"'*) cat "$folder/not_merged.json" ;;
+  *'query Merged'*) cat "$folder/merged.json" ;;
+  *'"after":"page-2"'*) cat "$folder/jobs.json" ;;
+  *'query Find'*) cat "$folder/find.json" ;;
+  *'query Members'*) cat "$folder/members.json" ;;
+  *'"number":"9"'*) echo '{"data":{"project":{"fullPath":"acme/web/shop","mergeRequestsFfOnlyEnabled":false,"mergeRequest":null}}}' ;;
+  *) cat "$folder/read.json" ;;
+esac

@@ -1,0 +1,12 @@
+query Jobs($path: ID!, $number: String!, $after: String) {
+  project(fullPath: $path) {
+    mergeRequest(iid: $number) {
+      headPipeline {
+        jobs(retried: false, first: 100, after: $after) {
+          pageInfo { hasNextPage endCursor }
+          nodes { ...OneJob }
+        }
+      }
+    }
+  }
+}
