@@ -74,12 +74,23 @@ scripts/one-at-a-time.sh cargo clippy --workspace --all-targets   # no warnings
 scripts/one-at-a-time.sh cargo test --workspace
 ```
 
-Several chats work in worktrees of this repository at once, and one test run
+Nothing else runs the tests, so run both of these over the whole workspace once,
+when the work is done. Until then check only what you changed:
+`scripts/one-at-a-time.sh cargo test -p <crate> <name>`, and `clippy` with
+`-p <crate>`. If only documents or scripts changed, neither is needed.
+
+Several chats work in worktrees of this repository at once, and compiling
 can keep every core busy. Start every `cargo build`, `check`, `clippy` and
 `test` through `scripts/one-at-a-time.sh`, also the ones named elsewhere in this
-file. It waits until no other worktree is running one, then runs the command.
+file. It waits for a turn, then runs the command. There is one turn for every 8
+cores and 7 GB of memory, and at least one; `POLAR_CODE_TURNS` sets another number.
+`cargo test` gives its turn back once the tests are compiled, so tests of several
+worktrees run at the same time: a test must not use a fixed port or a fixed path
+outside its worktree. That only works if `cargo test` is the command itself, so do not
+wrap it in `bash -c` or `timeout`.
 Run one after the other, not side by side. The wait can take minutes, so give
-the command a long time limit or run it in the background; do not go around the
+the command a long time limit or run it in the background, and never put `timeout`
+in front of the script, because it would count the wait. Do not go around the
 script because it waits. Do not start the app or a server through it: that
 would hold everyone else up until it quits.
 
