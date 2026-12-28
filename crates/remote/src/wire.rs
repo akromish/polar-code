@@ -18,7 +18,7 @@ use serde_json::Value;
 
 use crate::harnesses::HarnessInfo;
 
-pub const PROTOCOL: u32 = 8;
+pub const PROTOCOL: u32 = 9;
 
 pub const BUILD: &str = env!("POLAR_HOST_BUILD");
 

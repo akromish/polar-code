@@ -6,8 +6,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    App, Context, Div, Entity, EventEmitter, SharedString, Subscription, Task, Window, div,
-    prelude::*, px, relative, size,
+    App, Context, Div, Entity, EventEmitter, PathPromptOptions, SharedString, Subscription, Task,
+    Window, div, prelude::*, px, relative, size,
 };
 use polar_core::{
     Cancel, Choices, CodingScores, Draft, Drafts, HarnessId, Lacks, Load, Message, Model,
@@ -32,8 +32,10 @@ use crate::ui::{
 };
 
 const NO_REPO: &str = "No repo";
-const NO_REPO_MEANS: &str = "The folder that holds them all";
+const NO_REPO_MEANS: &str = "A folder of its own";
+const BASE_MEANS: &str = "The folder that holds them all";
 const ONLY_HERE_MEANS: &str = "Copied from this Mac";
+const CHOOSE_FOLDER: &str = "Choose folder\u{2026}";
 const THIS_MAC: &str = "This Mac";
 const FROM_THIS_MAC: &str = "From this Mac";
 const ANY_MACHINE: &str = "Any machine";
@@ -49,6 +51,8 @@ const REPO_MENU_WIDTH: f32 = 320.;
 
 const FEWEST_REPO_ROWS: usize = 3;
 
+const LONGEST_PARENT: usize = 24;
+
 pub(crate) const KEEP_AFTER: Duration = Duration::from_millis(500);
 pub(crate) const ROOM_IS_KNOWN_WITHIN: Duration = Duration::from_secs(3);
 
@@ -57,33 +61,43 @@ enum RepoChoice {
     None,
     There(String),
     OnlyHere(String),
+    Base(PathBuf),
+    Elsewhere {
+        folder: PathBuf,
+        lies_in: Option<SharedString>,
+    },
+    Other,
 }
 
 impl RepoChoice {
-    fn of(repo: Option<&str>) -> Self {
-        repo.map_or(Self::None, |repo| Self::There(repo.to_owned()))
-    }
-
-    fn label(&self) -> &str {
+    fn label(&self) -> String {
         match self {
-            Self::None => NO_REPO,
-            Self::There(repo) | Self::OnlyHere(repo) => repo,
+            Self::None => NO_REPO.to_owned(),
+            Self::There(repo) | Self::OnlyHere(repo) => repo.clone(),
+            Self::Base(folder) | Self::Elsewhere { folder, .. } => paths::file_name(folder),
+            Self::Other => CHOOSE_FOLDER.to_owned(),
         }
     }
 
-    fn means(&self) -> Option<&'static str> {
+    fn means(&self) -> Option<SharedString> {
         match self {
-            Self::None => Some(NO_REPO_MEANS),
-            Self::There(_) => None,
-            Self::OnlyHere(_) => Some(ONLY_HERE_MEANS),
+            Self::None => Some(NO_REPO_MEANS.into()),
+            Self::There(_) | Self::Other => None,
+            Self::OnlyHere(_) => Some(ONLY_HERE_MEANS.into()),
+            Self::Base(_) => Some(BASE_MEANS.into()),
+            Self::Elsewhere { lies_in, .. } => lies_in.clone(),
         }
     }
 }
 
 impl Searchable for RepoChoice {
     fn matches(&self, query: &Query) -> bool {
-        query.matches(self.label())
+        query.matches(&self.label())
     }
+}
+
+fn in_base(base: &Option<PathBuf>, repo: Option<String>) -> Option<PathBuf> {
+    Some(base.as_ref()?.join(repo?))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,7 +110,8 @@ pub(crate) enum HomeMenu {
 
 pub struct ThisMac {
     pub draft: Draft,
-    pub base: PathBuf,
+    pub base: Option<PathBuf>,
+    pub own_folders: PathBuf,
     pub read_load: ReadLoad,
 }
 
@@ -147,7 +162,8 @@ struct Site {
     waiting: Option<SharedString>,
     draft: Draft,
     held: Option<Choices>,
-    base: PathBuf,
+    base: Option<PathBuf>,
+    own_folders: Option<PathBuf>,
     repos: Vec<String>,
     bringing: Option<Bringing>,
     load: Option<Load>,
@@ -181,7 +197,7 @@ impl Site {
 
     fn restore(&mut self, choices: Choices) {
         self.held = self.draft.harness().is_none().then(|| choices.clone());
-        self.draft.restore(choices);
+        self.draft.restore(choices, self.base.as_deref());
     }
 
     fn start_over(&mut self, mode: PermissionMode) {
@@ -197,9 +213,51 @@ impl Site {
         }
     }
 
+    fn place(&self) -> String {
+        match (self.draft.folder(), &self.own_folders) {
+            (Some(folder), _) => self.shown(folder),
+            (None, Some(own_folders)) => format!("New folder in {}", self.shown(own_folders)),
+            (None, None) => NO_REPO_MEANS.to_owned(),
+        }
+    }
+
+    fn repo(&self) -> Option<&str> {
+        self.draft.repo_in(self.base.as_deref())
+    }
+
+    fn select_repo(&mut self, repo: Option<String>) {
+        self.draft.select_folder(in_base(&self.base, repo));
+    }
+
+    fn choice_at(&self, folder: &Path) -> RepoChoice {
+        let base = self.base.as_deref();
+        let name = folder.file_name().and_then(|name| name.to_str());
+        match name {
+            _ if Some(folder) == base => RepoChoice::Base(folder.to_owned()),
+            Some(name) if base.is_some() && folder.parent() == base => {
+                RepoChoice::There(name.to_owned())
+            }
+            _ => RepoChoice::Elsewhere {
+                folder: folder.to_owned(),
+                lies_in: folder
+                    .parent()
+                    .map(|parent| paths::brief(&self.shown(parent), LONGEST_PARENT).into()),
+            },
+        }
+    }
+
+    fn choice(&self) -> RepoChoice {
+        let folder = self.draft.folder();
+        folder.map_or(RepoChoice::None, |folder| self.choice_at(folder))
+    }
+
     fn carried(&self) -> Option<Choices> {
         let is_known = self.held.is_some() || self.draft.harness().is_some();
-        is_known.then(|| self.choices())
+        is_known.then(|| Choices {
+            folder: None,
+            repo: self.repo().map(str::to_owned),
+            ..self.choices()
+        })
     }
 
     fn has_repo(&self, repo: &str) -> bool {
@@ -232,13 +290,14 @@ impl Site {
         match &self.link {
             Some(link) => {
                 let repos = repo.map(|repo| {
-                    let listed = link.ask::<Vec<String>>(Ask::Folders(self.base.clone()));
+                    let base = self.base.clone();
+                    let listed = base.map(|base| link.ask::<Vec<String>>(Ask::Folders(base)));
                     (repo, listed)
                 });
                 let source = folder.map(|folder| link.ask::<Option<Source>>(Ask::Source(folder)));
                 cx.background_spawn(async move {
                     if let Some((repo, listed)) = repos {
-                        listed.get().await.ok()?.contains(&repo).then_some(())?;
+                        listed?.get().await.ok()?.contains(&repo).then_some(())?;
                     }
                     if let Some(source) = source {
                         source.get().await.ok()??;
@@ -250,7 +309,7 @@ impl Site {
                 let base = self.base.clone();
                 cx.background_spawn(async move {
                     if let Some(repo) = repo {
-                        paths::visible_folders(&base)
+                        paths::visible_folders(&base?)
                             .contains(&repo)
                             .then_some(())?;
                     }
@@ -307,6 +366,7 @@ impl HomeView {
         let ThisMac {
             draft,
             base,
+            own_folders,
             read_load,
         } = here;
         let input = cx.new(|cx| MessageInput::new("Ask anything", 2, dictation, known, window, cx));
@@ -349,6 +409,7 @@ impl HomeView {
                 draft,
                 held: None,
                 base,
+                own_folders: Some(own_folders),
                 repos: Vec::new(),
                 bringing: None,
                 load: None,
@@ -407,21 +468,25 @@ impl HomeView {
             return;
         };
         let Some(link) = site.link.clone() else {
-            site.repos = paths::visible_folders(&site.base);
-            site.draft.drop_repo_unless_in(&site.repos);
+            let base = site.base.as_deref();
+            site.repos = base.map(paths::visible_folders).unwrap_or_default();
+            site.draft.drop_folders_unless(Path::is_dir);
             return;
         };
         if site.waiting.is_some() {
             return;
         }
-        let reply = link.ask::<Vec<String>>(Ask::Folders(site.base.clone()));
+        let Some(base) = site.base.clone() else {
+            return;
+        };
+        let reply = link.ask::<Vec<String>>(Ask::Folders(base.clone()));
         self.listing.push(cx.spawn(async move |this, cx| {
             let Ok(repos) = reply.get().await else {
                 return;
             };
             this.update(cx, |this, cx| {
                 if let Some(site) = this.site_of(asked.as_deref()) {
-                    site.draft.drop_repo_unless_in(&repos);
+                    site.draft.drop_folders_not_in(&base, &repos);
                     site.repos = repos;
                     cx.notify();
                 }
@@ -431,13 +496,14 @@ impl HomeView {
     }
 
     fn look_for_a_repository(&mut self, cx: &mut Context<Self>) {
-        let folder = self.site.draft.working_dir(&self.site.base);
+        let folder = self.site.draft.folder().map(Path::to_owned);
         let link = self.site.link.clone();
         if link.is_some() && self.site.waiting.is_some() {
             self.looking = None;
             return;
         }
         let looked = cx.background_spawn(async move {
+            let folder = folder?;
             match link {
                 None => Source::of(&folder).ok(),
                 Some(link) => {
@@ -458,14 +524,6 @@ impl HomeView {
             })
             .ok();
         }));
-    }
-
-    pub fn still_asks(&self) -> Option<String> {
-        let draft = &self.site.draft;
-        let is_full = draft.offers_permission_modes()
-            && draft.permission_mode() == PermissionMode::FullAccess;
-        let harness = draft.harness().filter(|_| is_full)?;
-        harness.full_access_still_asks().map(str::to_owned)
     }
 
     pub fn focus_input(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -634,7 +692,15 @@ impl HomeView {
             self.waiting = Some(message);
             return;
         }
-        let Some(mut meta) = self.site.draft.start(&self.site.base) else {
+        let Some(own_folders) = self.site.own_folders.clone() else {
+            let problem = format!(
+                "{} has not said where its home folder is.",
+                self.site.label()
+            );
+            self.failed(problem.into(), cx);
+            return;
+        };
+        let Some(mut meta) = self.site.draft.start(&own_folders) else {
             self.failed("No harness is available to chat with.".into(), cx);
             return;
         };
@@ -652,12 +718,16 @@ impl HomeView {
     fn find_room(&mut self, chosen: &ThreadMeta, message: Message, cx: &mut Context<Self>) {
         let mut asking = Vec::new();
         let mentions_a_chat = message.chats().next().is_some();
+        let from = self.site.base.as_deref();
         for site in std::iter::once(&self.site).chain(&self.others) {
             let is_chosen = site.machine == chosen.machine;
             let meta = match is_chosen {
                 true => Some(chosen.clone()),
                 false if mentions_a_chat => None,
-                false => site.draft.start_as(chosen, &site.base).ok(),
+                false => site.own_folders.as_deref().and_then(|own_folders| {
+                    let base = site.base.as_deref();
+                    site.draft.start_as(chosen, from, base, own_folders).ok()
+                }),
             };
             let Some(mut meta) = meta.filter(|_| site.waiting.is_none()) else {
                 continue;
@@ -750,10 +820,7 @@ impl HomeView {
                 };
                 format!("{NEW_WORKTREE} from {}{left_behind}", source.starts_from()).into()
             }
-            _ => self
-                .site
-                .shown(&self.site.draft.working_dir(&self.site.base))
-                .into(),
+            _ => self.site.place().into(),
         }
     }
 
@@ -817,7 +884,8 @@ impl HomeView {
             waiting,
             draft,
             held: None,
-            base,
+            base: Some(base),
+            own_folders: None,
             repos: Vec::new(),
             bringing: None,
             load: None,
@@ -854,6 +922,9 @@ impl HomeView {
                 .map(|known| known.id())
                 .collect::<Vec<_>>()
         };
+        site.base = Some(base);
+        site.own_folders = Some(paths::chat_folders_in(&home));
+        site.home = Some(home);
         if names(&site.draft) != names(&draft) {
             let chosen = site.held.take().or_else(|| {
                 let has_harness = site.draft.harness().is_some();
@@ -864,8 +935,6 @@ impl HomeView {
                 site.restore(chosen);
             }
         }
-        site.base = base;
-        site.home = Some(home);
         cx.notify();
     }
 
@@ -962,12 +1031,16 @@ impl HomeView {
         if !self.any || site.machine == self.site.machine {
             return None;
         }
-        let chosen = self.site.draft.start(&self.site.base)?;
-        let lacks = site.draft.start_as(&chosen, &site.base).err();
-        let missing = match lacks {
+        let chosen = self.site.draft.start(self.site.own_folders.as_deref()?)?;
+        let (from, base) = (self.site.base.as_deref(), site.base.as_deref());
+        let started = site
+            .draft
+            .start_as(&chosen, from, base, site.own_folders.as_deref()?);
+        let missing = match started.err() {
             Some(Lacks::Harness) => self.site.draft.harness()?.name().to_owned(),
             Some(Lacks::Model) => self.site.draft.model()?.name.clone(),
             Some(Lacks::PermissionMode) => "This permission mode".to_owned(),
+            Some(Lacks::Repo) => chosen.repo?,
             None => chosen.repo.filter(|repo| !site.has_repo(repo))?,
         };
         Some(format!("{missing} is not there.").into())
@@ -1116,23 +1189,67 @@ impl HomeView {
     fn select_repo(&mut self, choice: RepoChoice, cx: &mut Context<Self>) {
         match choice {
             RepoChoice::OnlyHere(repo) => {
-                self.site.draft.select_repo(None);
+                self.site.draft.select_folder(None);
                 self.bring(repo, true, cx);
             }
             RepoChoice::There(repo) => {
                 self.go_where_it_is(&repo, cx);
-                self.site.draft.select_repo(Some(repo));
+                self.site.select_repo(Some(repo));
                 self.offer_from_here(cx);
             }
-            RepoChoice::None => {
-                self.site.draft.select_repo(None);
+            RepoChoice::Base(folder) | RepoChoice::Elsewhere { folder, .. } => {
+                self.site.draft.select_folder(Some(folder));
                 self.site.bringing = None;
             }
+            RepoChoice::None => {
+                self.site.draft.select_folder(None);
+                self.site.bringing = None;
+            }
+            RepoChoice::Other => return,
         }
         self.keep_soon(cx);
         self.problem = None;
         self.look_for_a_repository(cx);
         self.close_menu(cx);
+    }
+
+    fn choose_repo(&mut self, choice: RepoChoice, window: &mut Window, cx: &mut Context<Self>) {
+        if choice == RepoChoice::Other {
+            return self.choose_folder(window, cx);
+        }
+        self.select_repo(choice, cx);
+        self.focus_input(window, cx);
+    }
+
+    fn choose_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_repos(window, cx);
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(chosen) = chosen.await else {
+                return;
+            };
+            this.update_in(cx, |this, window, cx| match chosen {
+                Ok(Some(folders)) if this.site.machine.is_none() => {
+                    if let Some(folder) = folders.into_iter().next() {
+                        let choice = this.site.choice_at(&folder);
+                        this.select_repo(choice, cx);
+                        this.focus_input(window, cx);
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    this.problem = Some(format!("{error:#}").into());
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn go_where_it_is(&mut self, repo: &str, cx: &mut Context<Self>) {
@@ -1159,18 +1276,33 @@ impl HomeView {
     }
 
     fn repo_choices(&self) -> Vec<RepoChoice> {
-        let there = self.offered_repos().into_iter().map(RepoChoice::There);
+        let site = &self.site;
+        let there: Vec<RepoChoice> = match self.any {
+            true => {
+                let repos = self.offered_repos().into_iter();
+                repos.map(RepoChoice::There).collect()
+            }
+            false => {
+                let folders = site.draft.folders(site.base.as_deref(), &site.repos);
+                let folders = folders.iter();
+                folders
+                    .map(|folder| site.choice_at(folder.path()))
+                    .collect()
+            }
+        };
         let only_here = self.only_here().into_iter().map(RepoChoice::OnlyHere);
+        let other = (!self.any && site.machine.is_none()).then_some(RepoChoice::Other);
         std::iter::once(RepoChoice::None)
             .chain(there)
             .chain(only_here)
+            .chain(other)
             .collect()
     }
 
     fn current_repo(&self) -> RepoChoice {
         match self.site.copied_repo() {
             Some(repo) => RepoChoice::OnlyHere(repo.to_owned()),
-            None => RepoChoice::of(self.site.draft.repo()),
+            None => self.site.choice(),
         }
     }
 
@@ -1196,10 +1328,7 @@ impl HomeView {
         cx: &mut Context<Self>,
     ) {
         match self.repo_search.handle(event, &self.repo_choices()) {
-            Some(Searched::Chose(repo)) => {
-                self.select_repo(repo, cx);
-                self.focus_input(window, cx);
-            }
+            Some(Searched::Chose(choice)) => self.choose_repo(choice, window, cx),
             Some(Searched::Cancelled) => self.close_repos(window, cx),
             None => {}
         }
@@ -1216,13 +1345,11 @@ impl HomeView {
             None => (NO_REPO.to_owned(), theme::muted()),
         };
         let open = self.open_menu == Some(HomeMenu::Repo);
-        let folder = self
-            .site
-            .shown(&self.site.draft.working_dir(&self.site.base));
+        let place = self.site.place();
         let trigger = composer::picker("repo", "Repo", None::<Div>, label, None, color)
             .flex_shrink(1.)
             .min_w_0()
-            .when(!open, |trigger| trigger.hint(folder))
+            .when(!open, |trigger| trigger.hint(place))
             .on_click(cx.listener(|this, _, window, cx| this.open_repos(window, cx)));
         let wrapper = div().relative().flex().min_w_0().child(trigger);
         Some(wrapper.when(open, |wrapper| {
@@ -1234,7 +1361,7 @@ impl HomeView {
                     .rows("repos", &choices, "No repos found", move |index, choice| {
                         let this = this.clone();
                         let picked = choice.clone();
-                        let name = SharedString::from(choice.label().to_owned());
+                        let name = SharedString::from(choice.label());
                         let (spoken, detail) = match choice.means() {
                             Some(means) => (
                                 format!("{name}, {means}").into(),
@@ -1246,8 +1373,7 @@ impl HomeView {
                         search_menu::row(("repo", index), name, spoken, detail, None, is_current)
                             .on_click(move |_, window, cx| {
                                 this.update(cx, |this, cx| {
-                                    this.select_repo(picked.clone(), cx);
-                                    this.focus_input(window, cx);
+                                    this.choose_repo(picked.clone(), window, cx);
                                 });
                             })
                     });
@@ -1324,7 +1450,8 @@ impl HomeView {
             Change::Model(harness, model) => {
                 self.site.draft.select_model(&harness, model.as_deref())
             }
-            Change::Effort(effort) => self.site.draft.select_effort(effort),
+            Change::Effort(Some(effort)) => self.site.draft.select_effort(effort),
+            Change::Effort(None) => self.site.draft.leave_effort_to_model(),
             Change::Toggle(toggle, on) => self.site.draft.set_toggle(&toggle, on),
         }
     }
@@ -1410,12 +1537,32 @@ impl HomeView {
     }
 
     #[cfg(test)]
+    pub(crate) fn folder(&self) -> Option<&Path> {
+        self.site.draft.folder()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn offered_rows(&self) -> Vec<(String, Option<String>)> {
+        let choices = self.repo_choices().into_iter();
+        choices
+            .map(|choice| (choice.label(), choice.means().map(Into::into)))
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pick_folder(&mut self, folder: Option<&Path>, cx: &mut Context<Self>) {
+        let choice = folder.map_or(RepoChoice::None, |folder| self.site.choice_at(folder));
+        self.select_repo(choice, cx);
+    }
+
+    #[cfg(test)]
     pub(crate) fn pick_repo(&mut self, repo: Option<&str>, cx: &mut Context<Self>) {
         let choice = match repo {
             Some(repo) if self.only_here().iter().any(|here| here == repo) => {
                 RepoChoice::OnlyHere(repo.to_owned())
             }
-            repo => RepoChoice::of(repo),
+            Some(repo) => RepoChoice::There(repo.to_owned()),
+            None => RepoChoice::None,
         };
         self.select_repo(choice, cx);
     }
@@ -1620,14 +1767,6 @@ impl Render for HomeView {
             .children(new_worktree)
             .children(model)
             .children(permission_mode);
-        let still_asks = self.still_asks().map(|still_asks| {
-            div()
-                .px_2()
-                .text_size(px(theme::SMALL_SIZE))
-                .text_color(theme::muted())
-                .text_right()
-                .child(still_asks)
-        });
         let problem = self.problem.clone().map(|problem| {
             div()
                 .px_2()
@@ -1687,7 +1826,6 @@ impl Render for HomeView {
                                 cx,
                             ))
                             .child(choices)
-                            .children(still_asks)
                             .children(starting)
                             .children(problem),
                     ),

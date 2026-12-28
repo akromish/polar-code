@@ -534,6 +534,9 @@ fn a_file_there_is_shown_here_and_the_browser_stays_shut() {
     std::fs::write(pc.dir.path().join("git/plan.md"), "# The plan\n\nWalk.").unwrap();
     let mut app = open_beside(&pc);
     go_there(&mut app);
+    let (home, base) = (app.home(), pc.dir.path().join("git"));
+    app.cx
+        .update(|cx| home.update(cx, |home, cx| home.pick_folder(Some(&base), cx)));
     let (thread, _) = start_there(&mut app, "Make a plan");
     sent_first(&mut app, &crew);
     let chat = id_of(&mut app, &thread);
@@ -856,12 +859,13 @@ fn open_draft(app: &mut Harnessed, title: &str) {
     app.cx.run_until_parked();
 }
 
-fn draft_for(machine: &str) -> Choices {
+fn draft_for(machine: &str, folder: &Path) -> Choices {
     Choices {
         harness: Some(HarnessId::new("claude")),
         pick: ModelPick::default(),
         permission_mode: PermissionMode::Plan,
-        repo: Some("radio".into()),
+        folder: Some(folder.to_owned()),
+        repo: None,
         new_worktree: false,
         machine: Some(machine.into()),
         brings: None,
@@ -908,6 +912,8 @@ fn a_draft_keeps_its_choices_until_its_machine_can_be_reached() {
     let pc = Pc::new(&crew);
     pc.unplug();
     let waits = ThreadId::generate();
+    let radio = pc.dir.path().join("git/radio");
+    let (there, gone) = (radio.clone(), Path::new("/attic/git/radio"));
     let demo = Arc::new(ReplayHarness::demo(Duration::ZERO));
     let known = pc.known();
     let mut app = open_workspace_changed(
@@ -916,11 +922,11 @@ fn a_draft_keeps_its_choices_until_its_machine_can_be_reached() {
         |_| {},
         |options| {
             known(options);
-            for (id, text, machine) in [
-                (waits.clone(), "Tune the radio", "pc"),
-                (ThreadId::generate(), "Old plans", "attic"),
+            for (id, text, machine, folder) in [
+                (waits.clone(), "Tune the radio", "pc", there.as_path()),
+                (ThreadId::generate(), "Old plans", "attic", gone),
             ] {
-                let choices = draft_for(machine);
+                let choices = draft_for(machine, folder);
                 options.drafts.keep(&id, &text.into(), choices).unwrap();
             }
         },
@@ -940,7 +946,7 @@ fn a_draft_keeps_its_choices_until_its_machine_can_be_reached() {
     open_draft(&mut app, "Tune the radio");
     new_chat(&mut app);
     let kept = Drafts::open(app._data.path()).unwrap();
-    assert_eq!(kept.get(&waits).unwrap().choices, draft_for("pc"));
+    assert_eq!(kept.get(&waits).unwrap().choices, draft_for("pc", &radio));
 
     open_draft(&mut app, "Tune the radio");
     pc.plug_in();
@@ -965,11 +971,10 @@ fn take_jobradar_there(app: &mut Harnessed) {
     });
 }
 
-fn open_with_repo_here(pc: &Arc<Pc>) -> (Harnessed, PathBuf) {
-    let demo = Arc::new(ReplayHarness::demo(Duration::ZERO));
+fn open_with_repo_here(pc: &Arc<Pc>, here: Arc<dyn Harness>) -> (Harnessed, PathBuf) {
     let known = pc.known();
     let mut app = open_workspace_changed(
-        vec![demo],
+        vec![here],
         SIZE,
         |_| {},
         |options| {
@@ -1000,7 +1005,8 @@ fn wait_for_place(app: &mut Harnessed, wanted: &str) {
 fn a_repo_only_this_mac_has_is_copied_with_the_first_message() {
     let crew = Crew::default();
     let pc = Pc::new(&crew);
-    let (mut app, repo) = open_with_repo_here(&pc);
+    let demo = Arc::new(ReplayHarness::demo(Duration::ZERO));
+    let (mut app, repo) = open_with_repo_here(&pc, demo);
     std::fs::write(repo.join("notes.txt"), "not committed").unwrap();
     std::fs::write(repo.join(".gitignore"), ".env\n").unwrap();
     std::fs::write(repo.join(".worktreeinclude"), ".env\n").unwrap();
@@ -1052,7 +1058,8 @@ fn a_repo_only_this_mac_has_is_copied_with_the_first_message() {
 fn a_repo_both_have_gets_the_commits_from_here_and_gives_the_work_back() {
     let crew = Crew::default();
     let pc = Pc::new(&crew);
-    let (mut app, repo) = open_with_repo_here(&pc);
+    let demo = Arc::new(ReplayHarness::demo(Duration::ZERO));
+    let (mut app, repo) = open_with_repo_here(&pc, demo);
     let there = pc.dir.path().join("git/jobradar");
     let (from, to) = (repo.display().to_string(), there.display().to_string());
     git(pc.dir.path(), &["clone", "-q", &from, &to]);
@@ -1096,10 +1103,14 @@ fn a_repo_both_have_gets_the_commits_from_here_and_gives_the_work_back() {
 fn any_machine_takes_back_a_repo_that_was_to_be_copied() {
     let crew = Crew::default();
     let pc = Pc::new(&crew);
-    let (mut app, _) = open_with_repo_here(&pc);
+    let (mut app, _) = open_with_repo_here(&pc, Arc::new(crew.clone()));
+    let home = app.home();
+    app.wait_until("both machines list their models", |cx| {
+        let home = home.read(cx);
+        home.knows_models_of(None) && home.knows_models_of(Some("pc"))
+    });
     take_jobradar_there(&mut app);
     wait_for_place(&mut app, "Will be copied to pc");
-    let home = app.home();
     app.cx.update(|cx| {
         home.update(cx, |home, cx| home.select_any_machine(cx));
         let home = home.read(cx);

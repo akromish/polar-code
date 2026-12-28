@@ -521,14 +521,15 @@ greeting then says so too, in the interface font and not in mono, since it is no
 path. "Add a machine…" ends the menu. Without other machines there is no such picker.
 
 With "Any machine" the picker says only that, never the machine it will be, because
-that is settled when the message is sent. The repo picker then offers the repos of
-every connected machine, and the other pickers and the line under the greeting show
-one machine that has the repo. In the menu, a machine that cannot take the chat as
+that is settled when the message is sent. The repo picker then offers "No repo" and the
+repos in the base folder of every connected machine, and nothing that only one machine
+has: not a base folder itself, no folder elsewhere and no "Choose folder…". The other
+pickers and the line under the greeting show one machine that has the repo. In the menu, a machine that cannot take the chat as
 it is chosen says what is missing instead of how busy it is: "radio is not there."
 While the machines are asked, "Looking for the machine with the most room…" stands
 under the pickers in 13 px `muted`, as "Starting on pc…" does after it.
 
-The picked repo stays when another machine is picked by name. If the other machine lacks it, the
+A repo picked in the base folder stays when another machine is picked by name. If the other machine lacks it, the
 line under the greeting says "Will be copied to pc". If it has it, a switch, "From
 this Mac", stands where "New worktree" does, and the line says "New worktree from main
 on this Mac". The repo menu lists this Mac's repos that the machine lacks after its
@@ -542,10 +543,16 @@ changes are off and ignored files on. Nothing is destroyed, so "Send" is an ordi
 button and not a `danger` one.
 
 On the home screen the repo picker comes first after it: "No repo" in `muted`, or the
-repo's name in `text`. It starts on the last chat's choice. "No repo" tops its
-menu, with "The folder that holds them all" beside it in 12 px `muted`. A long repo name is cut short so that the row stays as wide as the
+folder's name in `text`. It starts on the last chat's choice. "No repo" tops its
+menu, with "A folder of its own" beside it in 12 px `muted`. The base folder is next,
+with "The folder that holds them all", and then every other folder by name. One that
+is not in the base folder has the folder it lies in beside it, of which only the end
+is shown if it is long. "Choose folder…" is last and opens macOS's own dialog; a
+menu for another machine has no such row. A long repo name is cut short so that the row stays as wide as the
 composer. The path under the greeting
-follows the choice. With no folders to offer, the picker is not drawn.
+follows the choice, and with no repo it says where the chat's folder will be made:
+"New folder in ~/polar-code". With nothing but "No repo" to offer, which only
+another machine can have, the picker is not drawn.
 A repo that uses git has the switch "New worktree" after its picker, off for
 every new chat. On, the line under the greeting says where the worktree starts
 instead of the path: "New worktree from main", and ", without the uncommitted
@@ -558,6 +565,9 @@ up to a 16 px knob, with a 4 px dot at each stop. The model's default level
 is an 8 px `aurora` dot. When the knob rests on it, the knob itself is
 filled with `aurora` inside a 2 px `background` ring; anywhere else the
 knob is `background` with a 2 px `text` ring. The arrow keys move it a stop.
+A model whose own level the harness has no name for, as with OpenCode, has a first
+stop that leaves the level to the model: "Auto". It carries the `aurora` dot, being
+what the harness does when nothing is chosen, and the picker then names no level.
 
 **Switch** (`ui::switch`). A 12 px label, then a 26 by 16 track with a 1 px
 outline and no fill, holding a 10 px knob, for an option that is on or off:
@@ -586,10 +596,13 @@ under the heading.
 
 **Permission mode.** Each mode has an icon, in its menu and on the picker: a question
 mark for "Ask for approval", a pencil for "Accept edits", a shield for "Approve for
-me", a list of steps for "Plan only" and an open lock for "Full access", which is
-`danger` like its word. The others are `muted`. Where a harness still asks in full
-access, the row's description says when. The home screen says it too, in 12 px
-`muted` under the pickers, once full access is chosen there.
+me", a list of steps for "Plan only" and an open lock for "Full access". In the menu
+the lock is `danger` like its word. On the picker it is `muted` like the others, here
+and in Settings, because there it shows a choice already made. Where a harness still
+asks in full access, the row's description says when. A chat in full access says it
+too, above its first message: the lock at 14, then "Full access." and the harness's
+sentence, in 12 px `muted` on 18 px lines. It scrolls away with the transcript and
+goes when the chat leaves full access. The home screen does not say it.
 
 **Confirmation.** Asked before a choice that cannot be undone. A modal: the
 scrim, then a 380 wide panel in `background` with a border, radius 14, a
@@ -603,7 +616,8 @@ presses that button. The keyboard stays in it, as in a modal. Deleting a
 chat with a worktree adds a paragraph on what happens to the worktree and why, and "Keep worktree" between the two buttons
 unless it stays anyway. If the worktree was put away already, the
 paragraph is there only when its branch stays, and there is no "Keep worktree". Deleting a chat with subagents says that they stay, as
-chats of their own.
+chats of their own. Deleting a chat with a folder of its own names the folder and
+says that it goes too only if it is empty.
 
 Before a merge the confirmation asks "Merge #42 into main?" and names the commit. What
 would be left behind follows, a line each: "1 comment is still open." Then the methods the
@@ -650,8 +664,8 @@ text under it. While files are dragged over the page, anywhere on it, the
 frame's border is `accent` and "Drop to attach" in `accent` stands beside
 the paperclip, in place of the text while the composer is one line. Nothing else on the page changes.
 
-**Mark of a pasted image.** An image that is pasted into a text that has already
-begun leaves "Image 1" where the cursor was: one piece in the text, in a hairline
+**Mark of an image.** An image that is pasted, dropped or picked with the
+paperclip once a text has begun leaves "Image 1" where the cursor was: one piece in the text, in a hairline
 border, that the cursor steps over and Delete takes out whole. The number is the
 image's place among those attached, and follows when one is taken away. Taking out
 the image takes out its mark; taking out the mark leaves the image. With nothing
@@ -671,7 +685,9 @@ sound level. What went wrong is a line of `danger` text in the same place.
 read stands between any request and the composer: one `surface` box with a
 border and radius 10, a 32 px row for each message, cut to one line. Past 178
 high it scrolls. A small `Icon::Paperclip` in `muted` leads a message with
-attachments. A message on its way into the turn says "steering" in `muted`.
+attachments. A message on its way into the turn says "steering" in `muted`. A harness
+reads it between two steps; where a shell command is in the way, Claude Code is asked
+to let it run on as background work, so the message is not kept waiting for it.
 Any other has a small button, "Steer" while the harness works and "Send" when
 it does not, then edit and remove as 24 px icon buttons. Edit puts the
 message back in the composer. When the queue is paused, a first line in
@@ -836,11 +852,10 @@ under the pointer and while dragging, and a double click puts the width
 back to 260. Wherever it holds nothing to press, it is a title bar: a drag
 there moves the window, and a double click does what one on a title bar does.
 
-**Back and forward** (`workspace/visits.rs`). Two 28 px icon buttons at the right of
-the "New chat" row, `Icon::ArrowLeft` and `Icon::ArrowRight`, "Go back" and "Go
-forward", also Cmd+[ and Cmd+]. They go through the chats, drafts and blank pages that were on the
-page, as in a web browser. One that leads nowhere keeps its place, with its icon in
-`border` and no hover, like the browser's own two.
+**Back and forward** (`workspace/visits.rs`). Cmd+[ and Cmd+], "Go Back" and "Go
+Forward" in the View menu, and a mouse's side buttons go through the chats, drafts
+and blank pages that were on the page, as in a web browser. The window has no
+buttons for it: the sidebar's top is "New chat" and the search alone.
 
 **Search.** Under "New chat", a 32 px field with its icon and text in line
 with that button's, reading "Search chats". At rest it is as quiet as the
@@ -957,7 +972,17 @@ status was, and the header says "pc, not connected". That is a state and not
 an error, so it is `muted`. A message that is being sent stands with the queued ones
 above the composer, with "sending" in `muted` at its right.
 
-**Machines in Settings.** A `surface` card with radius 10 for each: its name in
+**Settings.** A modal with four sections, one under the other and 24 apart:
+"General", "Chats", "Machines" and "Dictation". A section has its name in 13 px
+`muted` Medium and, 8 under it, a `surface` card with radius 10 that holds a row for
+each setting, with hairlines between the rows. A row has the setting's name in 14 px,
+what it does in 13 px `muted` under it, and its control at the right: a segmented
+control for two or three choices, a picker with a border for more. "Dictation" has
+its field under the words instead, on `background`, as wide as the card. There are
+too few settings for tabs, which would show a nearly empty panel each.
+
+**Machines in Settings.** The section has one sentence in 13 px `muted` and then, in
+place of one card of rows, a `surface` card with radius 10 for each machine: its name in
 Medium with its ssh name and folder in `muted`, then "Install" or "Update" if Polar
 Code there is missing or another version, "Try again" if it cannot be reached, and
 "Remove". Under it is how it stands, in `danger` with the reason when
@@ -973,7 +998,9 @@ says what it does, with "Cancel". Last the folder with the repos: its path in mo
 folders in it as rows with a folder icon, the agents found there in `muted`, and "Use
 this folder". A problem is told in `danger` and leads back to the first step.
 
-**Chat header.** The title in Medium, then the chat's machine if it is another
+**Chat header.** The title in Medium, then a 28 px icon button, `Icon::More`, "More",
+which opens the menu of the chat's row in the sidebar right under itself and has the
+`button` fill while it is open; then the chat's machine if it is another
 one, the chat's repo if it has one, the
 branch of its worktree if it has one, how its pull request stands if it has one, and
 the harness's logo and what the chat runs on, all in 13 px `muted`, over a
@@ -989,13 +1016,16 @@ hairline (16 above the row's own 8), and the last row ends 16 above the
 row's own bottom space, so scrolled to the end it clears the composer by
 32. Both gaps belong to the end rows and scroll away with them.
 
-**Moving through a chat.** Once a chat is longer than the page, its header ends
-with two 28 px icon buttons, `Icon::ChevronUp` and `Icon::ChevronDown`, "Your
-previous message" and "Your next message". Each puts one of your own messages at the
-top of the page, counted from what is at the top now. What another chat sent and
-reports are passed over. One with nowhere to go has its icon in `border`. They are
-in the header because there they never cover the transcript. In a chat in the panel
-they stand in its toolbar.
+**Moving through a chat.** Once a chat is longer than the page, a capsule stands at
+the transcript's left edge, halfway up: `surface` with a border and round ends, 28
+wide, holding two round 22 px buttons one above the other, `Icon::ChevronUp` and
+`Icon::ChevronDown` at 14, "Your previous message" and "Your next message". Each
+puts one of your own messages at the top of the page, counted from what is at the
+top now. What another chat sent and reports are passed over. A button takes the
+`button` fill under the pointer, and one with nowhere to go has its icon in
+`border`. The capsule is 12 from the edge where the page is wide, and centered in
+the gutter beside the column where it is not, so it never covers what is read. A
+chat in the panel has the same.
 
 A scrollbar is always shown along the right edge of the transcript. It can be dragged, and
 reaches both ends of a chat however little of it has been drawn. More than 240 above
@@ -1437,7 +1467,7 @@ message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
 
 ## Where the app does not match yet
 
-Known differences between this guide and the app as of 2026-12-22. Remove
+Known differences between this guide and the app as of 2026-12-25. Remove
 an entry when it is fixed.
 
 1. **The app is not bundled.** The Dock icon is set by the app when it
@@ -1447,8 +1477,8 @@ an entry when it is fixed.
    setting while the app runs takes effect the next time it is opened.
 3. **Menus are only half usable from the keyboard.** Tab reaches their rows,
    but the keyboard does not move into a menu when it opens, and Up, Down and
-   Escape do nothing in it, apart from the menus with a search. "Delete",
-   "Reopen", "Rename…" and "Mark as unread" are only in the menu that a right click
-   opens.
+   Escape do nothing in it, apart from the menus with a search. For a chat that is
+   not open, "Delete", "Reopen", "Rename…" and "Mark as unread" are only in the menu
+   that a right click opens; the open chat has them behind "More" in its header.
 4. **A long screen does not follow the keyboard.** Tab can reach a control that
    is scrolled out of view, in Settings for example.

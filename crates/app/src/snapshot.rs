@@ -214,7 +214,8 @@ fn stand_in_options(
         drafts: Drafts::open(data).unwrap(),
         harnesses: registry,
         default_harness: None,
-        working_dir,
+        working_dir: Some(working_dir),
+        chat_folders: data.join("own"),
         permission_mode: PermissionChoice::default(),
         theme: ThemeChoice::Dark,
         follow_up: FollowUp::default(),
@@ -295,6 +296,13 @@ impl Harnessed {
                 Some((workspace.active_thread()?, workspace.active_view()?))
             })
             .unwrap()
+    }
+
+    fn work_in_the_base_folder(&mut self) {
+        let base = self._data.path().join("workspace");
+        let home = self.home();
+        self.cx
+            .update(|cx| home.update(cx, |home, cx| home.pick_folder(Some(&base), cx)));
     }
 
     fn start_chat(&mut self, text: &str) -> (Entity<Thread>, Entity<ThreadView>) {
@@ -641,6 +649,37 @@ fn files_dropped_on_the_home_screen_start_a_chat_with_it() {
         assert_eq!(std::fs::read(copy).unwrap(), PICTURE);
     });
     app.save_snapshot("sent-attachments.png", SIZE);
+}
+
+#[test]
+fn an_image_dropped_into_a_sentence_leaves_a_mark_and_replaces_nothing() {
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), (900., 600.), |_| {});
+    let first = app.write_file("first.png", &solid_png(8, 8, [200, 80, 60, 255]));
+    let second = app.write_file("second.png", &solid_png(8, 8, [60, 80, 200, 255]));
+    let third = app.write_file("third.png", &solid_png(8, 8, [60, 200, 80, 255]));
+    let notes = app.write_file("notes.txt", b"walk north");
+    let home = app.home();
+    let input = app.cx.update(|cx| home.read(cx).input());
+    let text = |app: &mut Harnessed| app.cx.update(|cx| input.read(cx).text(cx));
+    app.save_snapshot("home.png", (900., 600.));
+
+    app.drag_files_over(&[first], 580., 120.);
+    app.drop_files(580., 120.);
+    assert_eq!(text(&mut app), "", "nothing is written yet");
+
+    app.press("l i k e");
+    app.drag_files_over(&[second, notes], 580., 120.);
+    app.drop_files(580., 120.);
+    assert_eq!(text(&mut app), "like [Image 2] ");
+
+    app.press("cmd-a");
+    app.drag_files_over(&[third], 580., 120.);
+    app.drop_files(580., 120.);
+    assert_eq!(text(&mut app), "like [Image 2] [Image 3] ");
+    assert_eq!(
+        app.attached(&input),
+        ["first.png", "second.png", "notes.txt", "third.png"]
+    );
 }
 
 #[test]
@@ -1669,6 +1708,7 @@ fn a_chat_starts_in_the_picked_repo_and_so_does_the_next_one() {
     const SIZE: (f32, f32) = (1100., 720.);
     let mut app = open_workspace_with(two_harnesses(), SIZE, |_| {});
     let base = app._data.path().join("workspace");
+    let own = app._data.path().join("own");
     let home = app.home();
     app.wait_until("the models are listed", |cx| {
         home.read(cx).model_id().is_some()
@@ -1677,14 +1717,36 @@ fn a_chat_starts_in_the_picked_repo_and_so_does_the_next_one() {
         home.update(cx, |home, cx| {
             assert_eq!(home.repo(), None);
             assert_eq!(home.repos(), ["jobradar"]);
+            let offered = home.offered_rows();
+            let offered: Vec<(&str, Option<&str>)> = offered
+                .iter()
+                .map(|(name, means)| (name.as_str(), means.as_deref()))
+                .collect();
+            assert_eq!(
+                offered,
+                [
+                    ("No repo", Some("A folder of its own")),
+                    ("workspace", Some("The folder that holds them all")),
+                    ("jobradar", None),
+                    ("Choose folder\u{2026}", None),
+                ]
+            );
+            assert!(
+                home.place_shown().starts_with("New folder in "),
+                "{}",
+                home.place_shown()
+            );
             home.choose(&HarnessId::new(ReplayHarness::ID), None, None, cx);
         });
     });
+    assert!(!own.exists(), "nothing is made before a chat needs it");
 
     let (without, _) = app.start_chat("Look around");
+    let alone = own.join("look-around");
     app.cx.update(|cx| {
         let meta = without.read(cx).state().meta().clone();
-        assert_eq!((meta.working_dir, meta.repo), (base.clone(), None));
+        assert_eq!((&meta.working_dir, &meta.repo), (&alone, &None));
+        assert!(meta.own_folder && alone.is_dir());
     });
 
     for index in 0..24 {
@@ -1706,8 +1768,8 @@ fn a_chat_starts_in_the_picked_repo_and_so_does_the_next_one() {
         });
     });
     const PICKER: (f32, f32) = (690., 433.);
-    const FIRST_REPO: (f32, f32) = (506., 290.);
-    const LAST_REPO: (f32, f32) = (506., 380.);
+    const FIRST_REPO: (f32, f32) = (506., 318.);
+    const LAST_REPO: (f32, f32) = (506., 352.);
     app.click(PICKER.0, PICKER.1);
     app.save_snapshot("home-repos.png", SIZE);
     let scroll = |app: &mut Harnessed, by: f32| {
@@ -1767,6 +1829,39 @@ fn a_chat_starts_in_the_picked_repo_and_so_does_the_next_one() {
         assert_eq!(home.read(cx).repo(), None, "a repo that is gone is dropped");
         assert_eq!(home.read(cx).problem(), None);
     });
+
+    let elsewhere = app._data.path().join("clients").join("blog");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    app.cx.update(|cx| {
+        home.update(cx, |home, cx| home.pick_folder(Some(&elsewhere), cx));
+    });
+    let (outside, _) = app.start_chat("Write the post");
+    app.cx.update(|cx| {
+        let meta = outside.read(cx).state().meta().clone();
+        assert_eq!(meta.working_dir, elsewhere);
+        assert_eq!(meta.repo.as_deref(), Some("blog"));
+        assert!(!meta.own_folder);
+    });
+    new_chat(&mut app);
+    app.cx.update(|cx| {
+        let home = home.read(cx);
+        assert_eq!(home.folder(), Some(elsewhere.as_path()));
+        let offered = home.offered_rows();
+        assert!(
+            offered.iter().any(|(name, _)| name == "blog"),
+            "{offered:?}"
+        );
+    });
+
+    app.window
+        .update(&mut app.cx, |workspace, window, cx| {
+            let id = without.read(cx).state().meta().id.clone();
+            workspace.ask_to_delete(id, window, cx);
+            workspace.confirm_question(window, cx);
+        })
+        .unwrap();
+    app.cx.run_until_parked();
+    assert!(!alone.exists(), "an empty folder goes with its chat");
 }
 
 #[test]
@@ -2386,6 +2481,95 @@ fn the_reasoning_slider_follows_the_pointer_and_lands_on_the_nearest_level() {
         .update(|cx| assert_eq!(home.read(cx).effort(), Some(Effort::Max), "past the end"));
 }
 
+struct OwnLevels;
+
+impl Harness for OwnLevels {
+    fn id(&self) -> HarnessId {
+        HarnessId::new("own-levels")
+    }
+
+    fn name(&self) -> &str {
+        "OpenCode"
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::default()
+    }
+
+    fn models(&self) -> anyhow::Result<Vec<Model>> {
+        let model = |id: &str, name: &str, efforts: &[Effort]| Model {
+            id: id.into(),
+            name: name.into(),
+            description: String::new(),
+            is_default: id == "router/thinker",
+            efforts: efforts.to_vec(),
+            default_effort: None,
+            toggles: Vec::new(),
+        };
+        Ok(vec![
+            model(
+                "router/thinker",
+                "OpenRouter / Thinker",
+                &[Effort::Low, Effort::High, Effort::Max],
+            ),
+            model("router/plain", "OpenRouter / Plain", &[]),
+        ])
+    }
+
+    fn start(&self, _: SessionOptions) -> anyhow::Result<SessionHandle> {
+        anyhow::bail!("This stand-in starts nothing.")
+    }
+}
+
+#[test]
+fn a_level_the_harness_has_no_name_for_is_left_to_the_model_until_one_is_picked() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    let harnesses: Vec<Arc<dyn Harness>> = vec![Arc::new(OwnLevels)];
+    let mut app = open_workspace_with(harnesses, SIZE, |_| {});
+    let home = app.home();
+    app.wait_until("the models are listed", |cx| {
+        home.read(cx).model_id().as_deref() == Some("router/thinker")
+    });
+    app.cx
+        .update(|cx| home.update(cx, |home, cx| home.open(Some(HomeMenu::Harness), cx)));
+    app.cx.run_until_parked();
+    app.cx.capture_screenshot(app.window.into()).unwrap();
+    app.cx.update(|cx| assert_eq!(home.read(cx).effort(), None));
+    app.save_snapshot("home-slider-auto.png", SIZE);
+
+    let track = crate::ui::last_painted_slider().expect("the levels are offered all the same");
+    let end = track.size.height / 2.;
+    let click = |app: &mut Harnessed, stop: usize| {
+        let along = (track.size.width - end * 2.) * crate::ui::stop_position(stop, 4);
+        let position = gpui::point(track.left() + end + along, track.center().y);
+        app.mouse(MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        app.mouse(MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        });
+    };
+    click(&mut app, 2);
+    app.cx
+        .update(|cx| assert_eq!(home.read(cx).effort(), Some(Effort::High)));
+    app.save_snapshot("home-slider-auto-picked.png", SIZE);
+    click(&mut app, 0);
+    app.cx.update(|cx| {
+        assert_eq!(
+            home.read(cx).effort(),
+            None,
+            "the first stop leaves the level to the model again"
+        )
+    });
+}
+
 #[test]
 fn settings_apply_at_once_and_are_saved() {
     const SIZE: (f32, f32) = (1100., 720.);
@@ -2573,7 +2757,7 @@ fn a_failed_reading_of_usage_says_why() {
 }
 
 #[test]
-fn the_home_screen_says_what_full_access_still_asks() {
+fn a_chat_in_full_access_says_at_its_start_what_is_still_asked() {
     const SIZE: (f32, f32) = (1100., 720.);
     let mut app = open_workspace(chats::Crew::default(), SIZE, |_| {});
     let home = app.home();
@@ -2594,14 +2778,22 @@ fn the_home_screen_says_what_full_access_still_asks() {
         })
     });
     app.save_snapshot("home-full-access.png", SIZE);
+
+    let (thread, view) = app.start_chat("Tidy the notes");
+    let said = |app: &mut Harnessed| app.cx.update(|cx| view.read(cx).still_asked(cx));
+    assert_eq!(
+        said(&mut app).as_deref(),
+        Some("Full access. Claude Code still asks where its own settings say so.")
+    );
+    app.save_snapshot("chat-full-access.png", SIZE);
+
     app.cx.update(|cx| {
-        let said = home.read(cx).still_asks();
-        assert!(said.is_some_and(|said| said.contains("still asks")));
-        home.update(cx, |home, cx| {
-            home.reset_permission_mode(PermissionMode::Ask, cx)
-        });
-        assert_eq!(home.read(cx).still_asks(), None);
+        thread.update(cx, |thread, cx| {
+            thread.select_permission_mode(PermissionMode::Ask, cx)
+        })
     });
+    app.cx.run_until_parked();
+    assert_eq!(said(&mut app), None, "it is about full access alone");
 }
 
 #[test]
@@ -3973,6 +4165,46 @@ fn a_chat_is_marked_unread_and_renamed_from_its_menu() {
 }
 
 #[test]
+fn the_title_of_the_open_chat_has_the_menu_of_its_row() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, search_store);
+    let window = app.window;
+    window
+        .update(&mut app.cx, |workspace, window, cx| {
+            let id = workspace.threads()[0].id.clone();
+            workspace.select(id, window, cx);
+        })
+        .unwrap();
+    app.cx.run_until_parked();
+    app.save_snapshot("chat-title.png", SIZE);
+    let (_, view) = app.active().unwrap();
+    let more = app.cx.update(|cx| view.read(cx).menu_button_center());
+    let offers = |app: &mut Harnessed| app.cx.update(|cx| window.read(cx).row_menu_offers());
+    assert_eq!(offers(&mut app), None);
+
+    app.click(f32::from(more.x), f32::from(more.y));
+    assert_eq!(
+        offers(&mut app).unwrap(),
+        [
+            "Complete",
+            "Snooze\u{2026}",
+            "Mark as unread",
+            "Rename\u{2026}",
+            "Copy link",
+            "Delete"
+        ]
+    );
+    app.save_snapshot("chat-title-menu.png", SIZE);
+
+    app.click(f32::from(more.x), f32::from(more.y));
+    assert_eq!(
+        offers(&mut app),
+        None,
+        "a press on the button closes the menu and does not open it again"
+    );
+}
+
+#[test]
 fn a_chat_is_snoozed_from_its_row_and_comes_back_on_top_when_it_wakes() {
     const SIZE: (f32, f32) = (1100., 720.);
     const ROW: f32 = 175.;
@@ -4847,6 +5079,7 @@ fn open_chat_with_tools(window_size: (f32, f32)) -> (Harnessed, Toolbox) {
         |_| {},
         |options| options.app_tools = Some(tools),
     );
+    app.work_in_the_base_folder();
     let (thread, _) = app.start_chat("Show me the demo");
     let chat = app
         .cx
@@ -5183,6 +5416,7 @@ fn files_a_chat_names_or_changed_open_in_the_panel() {
         .map(|line| format!("fn step_{line}() {{}}\n"))
         .collect();
     app.write_file("workspace/src/steps.rs", code.as_bytes());
+    app.work_in_the_base_folder();
     let (thread, view) = app.start_chat("write the report");
     app.wait_until("the turn ends", |cx| {
         !thread.read(cx).state().transcript().is_turn_active()

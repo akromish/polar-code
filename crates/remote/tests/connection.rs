@@ -808,6 +808,7 @@ fn a_chat_works_on_what_was_sent_from_here_and_leaves_the_repo_there_alone() {
     std::fs::write(repo.join("draft"), "not committed").unwrap();
 
     let mut meta = pc.new_chat();
+    meta.wants_folder = true;
     let bring = Bring {
         luggage: Luggage::of(&repo).unwrap(),
         with_changes: true,
@@ -827,6 +828,7 @@ fn a_chat_works_on_what_was_sent_from_here_and_leaves_the_repo_there_alone() {
         }
     };
     arrived.settle(&mut meta, &base);
+    assert!(!meta.wants_folder, "it works in the repo that arrived");
     mac.start(meta, "Go on");
     mac.until(is_done);
     let worktree = mac.state().meta().worktree.clone().unwrap();

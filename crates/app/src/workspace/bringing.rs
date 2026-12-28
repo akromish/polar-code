@@ -11,6 +11,7 @@ use crate::thread::NOT_CONNECTED;
 use crate::ui::{self, switch};
 
 const MOST_NAMED: usize = 12;
+const NOWHERE_TO_BRING_IT: &str = "There is no folder to bring it back to. Name the folder that holds your repos as working_dir in settings.json.";
 
 pub(super) struct Packing {
     pub(super) meta: ThreadMeta,
@@ -254,7 +255,11 @@ impl Workspace {
         let machine = known.machine.name.clone();
         let link = known.place.link.clone();
         let route = self.set_up.route(&known.place.ssh);
-        let base = self.base.clone();
+        let Some(base) = self.base.clone() else {
+            self.problem = Some(NOWHERE_TO_BRING_IT.into());
+            cx.notify();
+            return;
+        };
         let chat = id.clone();
         self.notice = Some(format!("Bringing the work back from {machine}\u{2026}").into());
         let returned = cx.background_spawn({

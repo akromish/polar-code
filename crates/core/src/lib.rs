@@ -19,6 +19,7 @@ pub mod message;
 pub mod mirror;
 pub mod model;
 pub mod moment;
+pub mod own_folder;
 pub mod paths;
 pub mod plan;
 pub mod program;
@@ -45,7 +46,7 @@ pub use background::{
 };
 pub use carry::{Carried, GitRoute, Identity, Luggage, Outgoing, PackedFile};
 pub use chats::{Activity, CHAT_LINK, ChatRef, Origin, linked_chat, mention_at};
-pub use draft::{Choices, Draft, Lacks};
+pub use draft::{Choices, Draft, Folder, Lacks};
 pub use event::{
     Attachment, Choice, Decision, FileChange, HarnessEvent, Image, Item, ItemKind, PermissionMode,
     Request, RequestKind, Response, SessionRef, ToolKind, ToolStatus, TurnOutcome,

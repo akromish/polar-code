@@ -167,8 +167,9 @@ turns and validates what it emits.
   dropped without a word, which is why images go inline; the CLI shrinks
   those itself. It does not read a mention whose name holds `#` or `"`, or
   a very long file; the path is still in the text for the model to open.
-- An image pasted into a text that has begun leaves `[Image N]` where it was
-  pasted. N is its place among the message's images. `core`'s `image_marks` finds the
+- An image pasted, dropped or picked with the paperclip once a text has begun leaves
+  `[Image N]` at the cursor. Pasting replaces what is selected; the other two put the
+  mark after it. N is its place among the message's images. `core`'s `image_marks` finds the
   marks, and renumbers or removes them when an image is taken away; words that look
   like one but name no attached image are only words. Every adapter names each image
   by the same number, and `MARKS_EXPLAINED` tells the model what the marks mean, only
@@ -204,7 +205,9 @@ turns and validates what it emits.
   levels it supports in this app's own terms (`Effort`), which level it
   uses by default, whether it is the default model, and its on/off
   switches (`Toggle`). Ask the harness for all of it; do not hard-code a
-  list or a default. `models` may start a process, so the app calls it off
+  list or a default. A model with levels and no default level starts on a level
+  of its own that has no name here: `ModelPick::effort_stops` then has a first
+  stop that leaves the level to the model, which the slider calls "Auto". `models` may start a process, so the app calls it off
   the main thread and the home screen works before it answers.
 - The UI never shows the word "default" as a choice. It shows the model and
   level that will be used and badges the harness's defaults. The chat is
@@ -221,8 +224,13 @@ turns and validates what it emits.
   fake CLI replays recorded answers in order. Ultracode and fast mode are
   switched on with `--settings`.
 - `Harness::full_access_still_asks` is one sentence about what a harness asks for
-  even in full access, or nothing if it asks for nothing. The permission menu and the
-  home screen show it; the app knows no such cases itself. Claude Code can also
+  even in full access, or nothing if it asks for nothing. The permission menu shows it,
+  and a chat in full access says it above its first message (`ThreadView::still_asked`);
+  the app knows no such cases itself. Claude Code's sentence was checked against the CLI:
+  ask rules in its settings, plan mode and its `rm` check on the chat's folder, the home
+  folder and top-level folders all still reach the app in `bypassPermissions`. No flag
+  takes them away without the app answering for the user or dropping the user's deny
+  rules too, so do not look for one again. Claude Code can also
   refuse the mode, when its settings forbid it: it answers `set_permission_mode` with
   an error or starts in another mode. The adapter then reports the mode the session is
   really in, and the runtime says that the harness did not take the one that was asked
@@ -278,14 +286,45 @@ turns and validates what it emits.
   - The level goes along if the new model has it. Switches never do.
   - A message sent to an earlier harness can be edited too. The chat then stays
     on the harness it is on now, which gets what is left as history.
-- A chat works in the base folder (`working_dir` in the settings) or in one of
-  its visible subfolders, its `repo`. A new chat starts on the choice of the
-  chat created last. `None` is a full choice and is remembered like any other:
-  never require a repo or warn about its absence. A remembered repo whose
-  folder is gone is dropped when the home screen opens. Only the base folder is
-  created when it is missing; starting in a repo that is gone is an error,
-  because an empty folder in its place would look like lost work. A chat cannot
-  change its repo.
+- A chat works in a folder that was picked for it, or in a folder of its own.
+  Any folder can be picked. `repo` in `meta.json` is only its name, for the
+  chat's header; `working_dir` says where it is. The picker offers the base
+  folder (`working_dir` in the settings), its visible subfolders, the folders
+  that earlier chats were started in, and macOS's own dialog, which can also
+  make a new folder. `Draft::folders` puts them in order. Without a base folder
+  only the last two are offered. A new chat starts on the choice of the chat
+  created last. `None` is a full choice and is remembered like any other: never
+  require a repo or warn about its absence. A remembered folder that is gone is
+  dropped when the home screen opens. Starting in a picked folder that is gone
+  is an error, because an empty folder in its place would look like lost work.
+  A chat cannot change its folder.
+- A chat with no repo works in a folder of its own, which `core`'s `own_folder`
+  module makes and gives up. `core/tests/runtime.rs` tests it.
+  - It lives in `chat_folders` from the settings, or in `polar-code` in the
+    home folder: visible, because what an agent writes there is the user's, and
+    without spaces in the path. Nothing is made before a chat needs it.
+  - The chat makes it with its first message, not the home screen, so it is
+    also made on another machine, in `polar-code` in the home folder there.
+    `wants_folder` in `meta.json` says it is still to be made, inside
+    `working_dir`. It is named after the chat's title, as a worktree is. A
+    message that cannot be sent leaves no folder behind.
+  - Never give it a path that a chat names as its `working_dir`, also when
+    that folder is gone, or the old chat would come back into the new one's
+    files.
+  - `own_folder` says that `working_dir` was made for this chat, and only that
+    chat gives it up. A subagent works in its parent's and a side chat in the folder
+    of the chat it stands beside; neither has an `own_folder`.
+  - Deleting the chat removes the folder only if it holds nothing
+    (`ThreadStore::delete`). Finder's `.DS_Store` counts as nothing. Never
+    remove one that holds something: it is the user's work.
+  - A chat's own folder and a worktree are never offered as a place to start
+    (`started_in` in `draft.rs`). A chat in a worktree counts for the folder
+    its worktree was made from.
+  - A chat from before all this with no `repo` worked in the base folder of its
+    time. It counts for the base folder if that is still the base, so the next
+    chat starts there too. `workspace` in the data folder, which chats shared
+    when no base folder was set, is not offered: those chats stay there, and
+    new ones get a folder of their own.
 - A chat can start in a git worktree of its own, which `core`'s `worktree`
   module makes and removes. The harness is only started in that folder and is
   told nothing. The home screen offers it when `Source::of` finds a git
@@ -322,7 +361,8 @@ turns and validates what it emits.
     While the worktree is only put away, its tip stays under `refs/polar-code/merged/<branch>`,
     so that the next message can bring it back. Deleting the chat drops that ref.
   - The folder is renamed aside before it is deleted, so it goes whole or not
-    at all. `finish_removals` deletes what a quit left half done. Never run
+    at all. `finish_removals` deletes what a quit left half done, beside the
+    base folder and beside every repository a chat has a worktree from. Never run
     `git worktree prune`: it forgets worktrees on a disk that is not mounted.
   - A completed chat gives its worktree up after a day (`worktree::due`), if
     `Fate` says that nothing would be lost. `workspace/worktrees.rs` looks at start
@@ -411,11 +451,32 @@ turns and validates what it emits.
   Protocol. OpenCode is built in; others come from `acp_agents` in the
   settings. Prefer a harness's own protocol where it has one, because ACP
   has no permission modes (so none are declared, and no menu is shown), no
-  way to run a prompt outside a chat (so no titles), and reports reasoning
-  levels only for the model in use.
-- An ACP agent lists its models only in answer to a session, and OpenCode
-  cannot delete one. `ask::models` therefore keeps a single session in a
-  folder of its own under the temporary folder and resumes it each time.
+  way to run a prompt outside a chat (so no titles, but for OpenCode), and
+  reports reasoning levels only for the model in use.
+- An ACP agent lists its models only in answer to a session. `ask::models`
+  therefore keeps a single session in a folder of its own under the temporary
+  folder and resumes it each time. For the levels it sets each model in turn in
+  that session and reads what the agent then offers, about 10 ms a model with
+  OpenCode, and puts the session back on the model it was on, because that one
+  is what the list marks as the default. A model it could not ask in
+  `LEVELS_WITHIN` has no levels.
+- OpenCode starts every model on the level `default`, which is none of this app's
+  levels, so its models have no default level. A level that is no longer wanted
+  is set back to `default`.
+- OpenCode names chats with `opencode run --agent title`: its own hidden agent
+  with a short prompt, so a title costs one small request. The app's
+  instructions go in the message, before the text. Its title model is
+  the default model of the last listing, so it has none before the models are
+  listed. `opencode::without_tools` denies that agent every tool through
+  `OPENCODE_CONFIG_CONTENT`, which OpenCode merges over the user's own config:
+  with a `permission` setting of the user's the agent would otherwise get tools.
+  `--title` keeps OpenCode from asking a second model for a title of its own,
+  `--standalone` from leaving its background service running, and the session is
+  deleted afterwards. A message that starts with `-` would be read as a flag, so
+  the instructions come first. `record.py` records `complete` with the same
+  arguments; change both together.
+- `json-rpc`'s fake agent answers a method that was recorded several times in
+  the order it was recorded, then with the last answer.
 - OpenCode's own diff of an edit is cropped and starts at line 1. The
   adapter keeps whichever diff of the edit compared the most lines.
   OpenCode also asks for `fs/write_text_file` after an allowed edit though
@@ -441,7 +502,15 @@ turns and validates what it emits.
 - Claude Code takes a steer as a `user` line with a `uuid` and `priority:
   "next"`, and reports it in `command_lifecycle` lines: `queued` at once,
   `started` when read. During a tool it is read after the tool, in the same
-  turn. During the last reply it is read after the `result`, in a second turn
+  turn. A long command would hold it up for as long as it runs, so the adapter
+  asks the CLI to go on without it, as T3 Code does: `background_tasks` with the
+  call's id, which is what Ctrl+B does. The CLI answers `backgrounded: false`
+  until the command has run for about three seconds, so `process.rs` asks once a
+  second while a steer is unread (`Translator::move_aside`), at most 15 times a
+  call. The call then ends with "manually backgrounded by user" and the command
+  is background work like any other. Only the chat's own `Bash` calls are asked
+  about: a subagent already starts in the background, and no other tool can
+  move. Nothing is interrupted. `record.py --move-aside` records this. During the last reply it is read after the `result`, in a second turn
   of the CLI's own, so the adapter holds the first `result` back and the app
   sees one turn. An unread steer would run by itself after an interrupt, so
   the adapter sends `cancel_async_message` first. A CLI that sends no
@@ -645,6 +714,10 @@ turns and validates what it emits.
   how much room there is. An image in a reply therefore takes its greatest width
   from `ui::set_reply_width`, which a `ThreadView` sets before each row it draws,
   because two chats of different widths can be on screen.
+- The menu of a chat's row in the sidebar also opens from the "More" button beside
+  the open chat's title. The view only says where its button is
+  (`ThreadViewEvent::MenuRequested`); the workspace owns the menu and what it does
+  (`open_title_menu`), so the two can never offer different things.
 - Menus are this app's own (`ui/menu.rs`), not the library's. `ui::popup`
   must be a child of a `.relative()` element wrapping the control it opens
   from, added only while open. It catches every press outside the menu, so
@@ -811,9 +884,11 @@ choices on the home screen, which a draft keeps as its `Choices`.
 ## Back and forward
 
 The rules come from how Orca does it, and the shortcuts from T3 Code. `core`'s `visits`
-module keeps the list, and `workspace/visits.rs` carries a step out and draws the two
-buttons. `snapshot/visits.rs` tests them in the window.
+module keeps the list, and `workspace/visits.rs` carries a step out.
+`snapshot/visits.rs` tests them in the window.
 
+- There are no buttons for it: Cmd+[ and Cmd+], "Go Back" and "Go Forward" in the View
+  menu, and a mouse's side buttons.
 - A `Visit` is what was on the page: a chat, a draft or a blank page. The panel, a
   dialog and the Quran are none. The list is not saved.
 - Whatever puts something else on the page calls `note_page_left` first and adds a visit
@@ -1235,6 +1310,13 @@ start elsewhere, `home_view.rs` asks the machines and `workspace/machines.rs` pi
   model, the permission mode and, by its name, the repo; with "New worktree" the
   repo must also be one git can make a worktree of. Never fall back to another model
   or mode there (`Lacks`). Its row in the menu says what is missing.
+- A repo has a name another machine can know only if it lies in the base folder
+  (`Draft::repo_in`). The base folder itself and a folder elsewhere are on one machine
+  only (`Lacks::Repo`), and with "Any machine" the repo menu does not offer them. A
+  chat with no repo can start anywhere and gets a folder of its own on the machine
+  that is picked.
+- A path never goes from one machine's choices to another's. What moves along is the
+  repo's name (`Site::carried`), which the other machine looks up in its own base.
 - The home screen still shows one machine's choices (`site`). With "Any machine"
   that machine is always connected (`keep_to_a_connected_machine`) and has the repo
   that is chosen: the repo menu lists every connected machine's repos, and picking
@@ -1297,6 +1379,10 @@ question and the copying. `carry/tests.rs` tests it on real git.
   branch that is checked out or that has commits of its own, but takes another name.
 - A shallow clone's refs are pushed one at a time, or git refuses them.
 - `Choices::brings` keeps in a draft that its repo comes from this Mac.
+- Only a repo in this Mac's base folder is offered to go along, and work comes back
+  into the base folder. Without one, bringing back says so.
+- A chat whose repo is copied starts with no repo. `Arrived::settle` gives it the repo
+  that arrived, and it then no longer wants a folder of its own.
 
 ## Pull requests
 
@@ -1524,6 +1610,15 @@ wrong. `publish/tests.rs`, `engine/tests/pulls/opening.rs` and `snapshot/opening
   too, beside the `machine` whose choices it shows.
 - A draft is a folder in the data folder's `drafts`: `draft.json`, with a `version`,
   and its images in `images`, like a chat's. An attached file or folder is only a path.
+- `folder` in a `draft.json` is the folder picked for the draft. Older drafts have
+  `repo` instead, the name of a subfolder of the base folder, which is still read
+  and no longer written. A draft with neither gets a folder of its own, also an
+  older one, which meant the base folder.
+- `wants_folder` and `own_folder` in `meta.json` are about a chat's own folder, and
+  are left out when false. `repo` is the name of the folder that was picked. In
+  files from before any folder could be picked, it is a subfolder of the base.
+- `chat_folders` in `settings.json` is where the chats' own folders are made on this
+  Mac. Changing it moves nothing: a chat keeps the folder it has.
 - `carried` in `meta.json` is the commit from another machine that the chat's worktree is
   still to be made from. It is left out once the worktree is there.
 - `queue` in `meta.json` holds the messages that wait to be sent, with their

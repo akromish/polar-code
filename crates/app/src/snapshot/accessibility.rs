@@ -4,7 +4,7 @@ use gpui::{
     Bounds, KeyUpEvent, TestAppContext, TestDispatcher, VisualTestContext, WindowBounds,
     WindowOptions,
 };
-use polar_core::{Direction, FileLink, How};
+use polar_core::{FileLink, How};
 use serde_json::Value;
 
 use super::scores::score_models;
@@ -275,20 +275,6 @@ impl Reader {
         panic!("{screen}: Tab never comes back to where it started");
     }
 
-    fn steps_that_lead_nowhere(&self) -> Vec<&'static str> {
-        let steps = [
-            (Direction::Back, "Go back"),
-            (Direction::Forward, "Go forward"),
-        ];
-        self.workspace.read_with(&self.cx, |workspace, cx| {
-            let (_, is_hidden) = workspace.sidebar();
-            let idle = steps
-                .into_iter()
-                .filter(|(direction, _)| !is_hidden && !workspace.can_go(*direction, cx));
-            idle.map(|(_, name)| name).collect()
-        })
-    }
-
     fn check(&mut self, screen: &str, beyond_tab: &[&str]) {
         let round = self.tab_round(screen);
         let tree = self.tree();
@@ -312,10 +298,6 @@ impl Reader {
             }
         }
         let mut beyond_tab = beyond_tab.to_vec();
-        let steps = self.steps_that_lead_nowhere();
-        if dialog.is_none() {
-            beyond_tab.extend(steps.iter().copied());
-        }
         skipped.sort_unstable();
         beyond_tab.sort_unstable();
         assert_eq!(skipped, beyond_tab, "{screen}: what Tab does not reach");
@@ -349,7 +331,12 @@ fn user_message(text: &str) -> ItemKind {
     }
 }
 
-const REPOS: [&str; 2] = ["No repo, The folder that holds them all", "jobradar"];
+const REPOS: [&str; 4] = [
+    "No repo, A folder of its own",
+    "workspace, The folder that holds them all",
+    "jobradar",
+    "Choose folder\u{2026}",
+];
 const MODELS: [&str; 4] = ["Fable 5.2", "Haiku 5.5", "Opus 5.5, Default", "Sonnet 5.5"];
 
 #[test]
@@ -1158,6 +1145,36 @@ fn a_chat_is_completed_with_the_keyboard_alone() {
     app.press("enter");
     app.chat();
     assert_eq!(app.focused(), "Message");
+}
+
+#[test]
+fn the_title_of_a_chat_opens_the_menu_of_its_row_with_the_keyboard_alone() {
+    let mut app = open(
+        vec![Arc::new(ReplayHarness::demo(Duration::ZERO))],
+        |store| {
+            saved_chat(store, "First", 1, vec![user_message("Hello")]);
+        },
+    );
+    app.open_first_chat();
+    app.tab_to("More");
+    app.press("space");
+    let offers = app
+        .workspace
+        .read_with(&app.cx, |workspace, _| workspace.row_menu_offers());
+    assert_eq!(
+        offers.unwrap(),
+        [
+            "Complete",
+            "Snooze\u{2026}",
+            "Mark as unread",
+            "Rename\u{2026}",
+            "Copy link",
+            "Delete"
+        ]
+    );
+    app.tab_to("Rename\u{2026}");
+    app.press("enter");
+    assert_eq!(app.names("Dialog"), ["Rename this chat"]);
 }
 
 #[test]

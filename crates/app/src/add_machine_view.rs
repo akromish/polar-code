@@ -53,7 +53,7 @@ pub struct AddMachineView {
     set_up: Arc<dyn SetUp>,
     connect: Connect,
     known: Vec<Machine>,
-    base: PathBuf,
+    base: Option<PathBuf>,
     hosts: Vec<KnownHost>,
     name: Entity<LineInput>,
     ssh: Option<Ssh>,
@@ -81,7 +81,7 @@ impl AddMachineView {
         set_up: Arc<dyn SetUp>,
         connect: Connect,
         known: Vec<Machine>,
-        base: PathBuf,
+        base: Option<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -325,8 +325,10 @@ impl AddMachineView {
     }
 
     fn usual_folder(&self, inside: &[String]) -> Option<String> {
-        let same_as_here = paths::file_name(&self.base);
-        std::iter::once(same_as_here.as_str())
+        let same_as_here = self.base.as_deref().map(paths::file_name);
+        same_as_here
+            .as_deref()
+            .into_iter()
             .chain(USUAL_FOLDERS)
             .find(|name| inside.iter().any(|folder| folder == name))
             .map(str::to_owned)

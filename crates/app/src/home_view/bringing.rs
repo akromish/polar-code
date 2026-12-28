@@ -4,7 +4,7 @@ use gpui::{AppContext as _, Context, SharedString, Task};
 use polar_core::{Cancel, Luggage, carry, paths};
 use polar_remote::Ask;
 
-use super::{HomeView, Site};
+use super::{HomeView, Site, in_base};
 
 #[derive(Clone)]
 pub struct FromHere {
@@ -57,7 +57,8 @@ impl Site {
     }
 
     pub(super) fn chosen_repo(&self) -> Option<&str> {
-        self.copied_repo().or_else(|| self.draft.repo())
+        self.copied_repo()
+            .or_else(|| self.draft.folder()?.file_name()?.to_str())
     }
 
     pub(super) fn copy_choice(&self) -> Option<bool> {
@@ -102,8 +103,11 @@ impl HomeView {
     }
 
     pub(super) fn list_repositories_here(&mut self) {
-        let base = self.here().map(|here| here.base.clone());
-        let base = base.unwrap_or_default();
+        let base = self.here().and_then(|here| here.base.clone());
+        let Some(base) = base else {
+            self.repositories_here.clear();
+            return;
+        };
         self.repositories_here = paths::visible_folders(&base);
         self.repositories_here
             .retain(|repo| carry::is_repository(&base.join(repo)));
@@ -112,7 +116,7 @@ impl HomeView {
     pub(super) fn repo_to_take_along(&self) -> Option<String> {
         match self.site.machine {
             None => {
-                let repo = self.site.draft.repo()?;
+                let repo = self.site.repo()?;
                 Some(repo.to_owned())
             }
             Some(_) => Some(self.site.wanted_from_here()?.name.clone()),
@@ -131,7 +135,7 @@ impl HomeView {
     pub(super) fn take_repo_along(&mut self, repo: String, cx: &mut Context<Self>) {
         match self.site.machine {
             Some(_) => self.bring(repo, true, cx),
-            None if self.site.repos.contains(&repo) => self.site.draft.select_repo(Some(repo)),
+            None if self.site.repos.contains(&repo) => self.site.select_repo(Some(repo)),
             None => {}
         }
     }
@@ -142,16 +146,18 @@ impl HomeView {
         }
         if let Some(repo) = along {
             self.move_with_choices(None, cx);
-            self.site.draft.select_repo(Some(repo));
+            self.site.select_repo(Some(repo));
         }
     }
 
     pub(super) fn look_for_the_copy(&mut self, cx: &mut Context<Self>) {
-        let Some(folders) = self.here().map(|here| here.base.clone()) else {
+        let Some(folders) = self.here().and_then(|here| here.base.clone()) else {
             return;
         };
         let machine = self.site.machine.clone();
-        let base = self.site.base.clone();
+        let Some(base) = self.site.base.clone() else {
+            return;
+        };
         let is_waiting = self.site.waiting.is_some();
         let Some(link) = self.site.link.clone() else {
             return;
@@ -209,7 +215,7 @@ impl HomeView {
         let Some(site) = self.site_of(machine) else {
             return;
         };
-        let selected = site.draft.repo().map(str::to_owned);
+        let selected = site.repo().map(str::to_owned);
         let Some(repo) = site.bringing.as_mut().filter(|repo| repo.name == name) else {
             return;
         };
@@ -223,14 +229,14 @@ impl HomeView {
                     there: there.clone(),
                 };
                 if is_wanted {
-                    site.draft.select_repo(there);
+                    site.draft.select_folder(in_base(&site.base, there));
                     site.draft.set_new_worktree(false);
                 }
             }
             Err((error, is_there)) => {
                 site.bringing = None;
                 if is_wanted && is_there {
-                    site.draft.select_repo(Some(name.to_owned()));
+                    site.select_repo(Some(name.to_owned()));
                 } else if is_wanted {
                     problem = Some(SharedString::from(format!("{error:#}")));
                 }
@@ -251,14 +257,12 @@ impl HomeView {
     }
 
     pub(super) fn offer_from_here(&mut self, cx: &mut Context<Self>) {
-        let Some(repo) = self.site.draft.repo().map(str::to_owned) else {
+        let Some(repo) = self.site.repo().map(str::to_owned) else {
             self.site.bringing = None;
             return;
         };
-        let is_here = !self.any
-            && self
-                .here()
-                .is_some_and(|here| carry::is_repository(&here.base.join(&repo)));
+        let base = self.here().and_then(|here| here.base.as_ref());
+        let is_here = !self.any && base.is_some_and(|base| carry::is_repository(&base.join(&repo)));
         match is_here {
             true => self.bring(repo, false, cx),
             false => self.site.bringing = None,
@@ -277,8 +281,8 @@ impl HomeView {
     pub(super) fn what_to_bring(&self) -> Option<FromHere> {
         let repo = self.site.wanted_from_here()?;
         Some(FromHere {
-            folder: self.here()?.base.join(&repo.name),
-            base: self.site.base.clone(),
+            folder: self.here()?.base.as_ref()?.join(&repo.name),
+            base: self.site.base.clone()?,
             is_there: repo.there().is_some(),
         })
     }
@@ -294,7 +298,7 @@ impl HomeView {
             && site.copied_repo().is_some()
         {
             site.bringing = None;
-            site.draft.select_repo(Some(repo.to_owned()));
+            site.select_repo(Some(repo.to_owned()));
             if !site.repos.iter().any(|known| known == repo) {
                 site.repos.push(repo.to_owned());
                 site.repos.sort();

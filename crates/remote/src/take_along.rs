@@ -24,6 +24,7 @@ impl Arrived {
     pub fn settle(&self, meta: &mut ThreadMeta, base: &Path) {
         meta.repo = Some(self.repo.clone());
         meta.working_dir = base.join(&self.repo);
+        meta.wants_folder = false;
         meta.wants_worktree = self.carried.is_some();
         meta.carried = self.carried.clone();
     }

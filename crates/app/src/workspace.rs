@@ -246,7 +246,8 @@ pub struct WorkspaceOptions {
     pub drafts: Drafts,
     pub harnesses: HarnessRegistry,
     pub default_harness: Option<HarnessId>,
-    pub working_dir: PathBuf,
+    pub working_dir: Option<PathBuf>,
+    pub chat_folders: PathBuf,
     pub permission_mode: PermissionChoice,
     pub theme: ThemeChoice,
     pub follow_up: FollowUp,
@@ -314,7 +315,7 @@ pub struct Workspace {
     connect: Connect,
     pulls: Pulls,
     set_up: Arc<dyn SetUp>,
-    base: PathBuf,
+    base: Option<PathBuf>,
     theme: ThemeChoice,
     default_harness: Option<HarnessId>,
     permission_choice: PermissionChoice,
@@ -376,6 +377,7 @@ struct RowMenu {
     id: ThreadId,
     position: Point<Pixels>,
     offers: Offers,
+    under_title: bool,
 }
 
 #[derive(Clone)]
@@ -567,6 +569,7 @@ impl Workspace {
             harnesses,
             default_harness,
             working_dir,
+            chat_folders,
             permission_mode,
             theme,
             follow_up,
@@ -609,12 +612,21 @@ impl Workspace {
         let draft = Draft::new(
             harnesses.clone(),
             &threads,
+            working_dir.as_deref(),
             default_harness.clone(),
             permission_mode.resolve(&threads),
         );
         let dictation =
-            cx.new(|_| Dictation::new(dictation, dictation_words.clone(), &working_dir));
+            cx.new(|_| Dictation::new(dictation, dictation_words.clone(), working_dir.as_deref()));
         let base = working_dir.clone();
+        let repositories = threads.iter().filter_map(|meta| meta.worktree.as_ref());
+        let mut tidied: Vec<PathBuf> = working_dir
+            .iter()
+            .cloned()
+            .chain(repositories.map(|worktree| worktree.source.clone()))
+            .collect();
+        tidied.sort();
+        tidied.dedup();
         let known_chats = cx.new(|_| KnownChats::default());
         let known_scores = cx.new(|cx| KnownScores::new(find_scores, model_scores, cx));
         let home = cx.new(|cx| {
@@ -623,6 +635,7 @@ impl Workspace {
             let here = ThisMac {
                 draft,
                 base: working_dir,
+                own_folders: chat_folders,
                 read_load,
             };
             HomeView::new(here, drafts, dictation, known_chats, scores, window, cx)
@@ -773,7 +786,7 @@ impl Workspace {
             connect,
             pulls,
             set_up,
-            base: base.clone(),
+            base,
             theme,
             default_harness,
             permission_choice: permission_mode,
@@ -848,7 +861,7 @@ impl Workspace {
             }
         });
         workspace.keep_quran_current(cx);
-        workspace.keep_worktrees_tidy(base, cx);
+        workspace.keep_worktrees_tidy(tidied, cx);
         workspace.keep_updates_known(cx);
         workspace.keep_pulls_known(window, cx);
         workspace.apply_theme(window, cx);
@@ -1797,6 +1810,9 @@ impl Workspace {
                 ThreadViewEvent::StopRequested(subagent) => {
                     this.stop_chat(subagent, window, cx);
                 }
+                ThreadViewEvent::MenuRequested(position) => {
+                    this.open_title_menu(id.clone(), *position, cx);
+                }
                 ThreadViewEvent::BringBack => this.bring_back(&id, cx),
                 ThreadViewEvent::ShowBackground => this.show_background(&id, window, cx),
                 ThreadViewEvent::ShowSubagents => this.show_subagents(window, cx),
@@ -2176,12 +2192,20 @@ impl Workspace {
         self.change(id, &Change::Snoozed(snoozed), cx);
     }
 
+    fn open_title_menu(&mut self, id: ThreadId, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.open_row_menu(id, position, cx);
+        if let Some(menu) = &mut self.row_menu {
+            menu.under_title = true;
+        }
+    }
+
     fn open_row_menu(&mut self, id: ThreadId, position: Point<Pixels>, cx: &mut Context<Self>) {
         if self.is_draft(&id, cx) {
             self.row_menu = Some(RowMenu {
                 id,
                 position,
                 offers: Offers::Actions(vec![RowAction::Discard]),
+                under_title: false,
             });
             cx.notify();
             return;
@@ -2201,6 +2225,7 @@ impl Workspace {
             id,
             position,
             offers: Offers::Actions(offered),
+            under_title: false,
         });
         cx.notify();
     }
@@ -2210,6 +2235,7 @@ impl Workspace {
             id,
             position,
             offers: Offers::Snoozes(snooze_choices(&jiff::ZonedDateTime::now())),
+            under_title: false,
         });
         cx.notify();
     }
@@ -2219,6 +2245,7 @@ impl Workspace {
             id,
             position,
             offers,
+            under_title,
         }) = self.row_menu.take()
         else {
             return;
@@ -2232,7 +2259,12 @@ impl Workspace {
             Offers::Actions(actions) => match actions.get(index) {
                 Some(RowAction::Complete) => self.set_completed(&id, true, cx),
                 Some(RowAction::Reopen) => self.set_completed(&id, false, cx),
-                Some(RowAction::Snooze) => self.open_snooze_menu(id, position, cx),
+                Some(RowAction::Snooze) => {
+                    self.open_snooze_menu(id, position, cx);
+                    if let Some(menu) = &mut self.row_menu {
+                        menu.under_title = under_title;
+                    }
+                }
                 Some(RowAction::Wake) => self.set_snoozed(&id, None, cx),
                 Some(RowAction::MarkUnread) => self.change(&id, &Change::Unread, cx),
                 Some(RowAction::Rename) => self.ask_to_rename(id, window, cx),
@@ -2871,9 +2903,7 @@ impl Workspace {
                 .on_sidebar()
                 .group(NEW_CHAT)
                 .children(shortcut_on_hover(NEW_CHAT, &crate::NewChat, window))
-                .on_click(cx.listener(|this, _, window, cx| this.new_chat(window, cx)))
-                .flex_1()
-                .min_w_0();
+                .on_click(cx.listener(|this, _, window, cx| this.new_chat(window, cx)));
         let settings = icon_button_in(
             theme::sidebar_muted(),
             "settings",
@@ -2956,7 +2986,7 @@ impl Workspace {
                     .gap_0p5()
                     .px_2()
                     .pb_2()
-                    .child(self.render_top_row(new_chat, cx))
+                    .child(new_chat)
                     .child(self.render_search_field(window, cx)),
             )
             .child(div().flex_none().mx_2().h_px().bg(theme::border()))
@@ -3261,6 +3291,7 @@ impl Workspace {
         };
         let mut leaves_subagents = false;
         let mut has_attachments = false;
+        let mut own_folder = None;
         let (question, consequence, action) = match self.asking.as_ref()? {
             Question::Delete { chat, .. } => {
                 leaves_subagents = delegation::subagents_of(chat, &self.threads)
@@ -3268,6 +3299,13 @@ impl Workspace {
                     .is_some();
                 let meta = self.threads.iter().find(|meta| meta.id == *chat)?;
                 let place = meta.machine.as_deref().unwrap_or("this Mac");
+                own_folder = meta.own_folder.then(|| {
+                    let folder = match meta.machine {
+                        Some(_) => meta.working_dir.display().to_string(),
+                        None => paths::abbreviate_home(&meta.working_dir),
+                    };
+                    format!("Its folder, {folder}, goes too only if it is empty.")
+                });
                 (
                     format!("Delete \u{201c}{}\u{201d}?", meta.title),
                     format!(
@@ -3317,6 +3355,7 @@ impl Workspace {
             (!consequence.is_empty()).then_some(consequence),
             leaves_subagents.then(|| SUBAGENTS_STAY.to_owned()),
             has_attachments.then(|| ATTACHED_FILES_STAY.to_owned()),
+            own_folder,
             doomed.and_then(Doomed::consequence),
         ];
         let about_files = packing.map(|packing| packing.more()).unwrap_or_default();
@@ -3784,10 +3823,12 @@ impl Render for Workspace {
                     panel.set_family(family.clone());
                     panel.set_place(fills_window, starts_at_edge);
                 });
+                let menu_open = self.row_menu.as_ref().is_some_and(|menu| menu.under_title);
                 view.update(cx, |view, _| {
                     view.set_beside(false);
                     view.set_page_width(page_width);
                     view.set_family(family);
+                    view.set_menu_open(menu_open);
                 });
                 main.child(view)
             }
