@@ -59,6 +59,7 @@ pub struct ThreadView {
     picked: HashMap<String, BTreeSet<usize>>,
     now: Option<Now>,
     plan: Vec<PlanStep>,
+    plan_above: Option<usize>,
     clock: Option<Task<()>>,
     copied: Option<(String, Task<()>)>,
     wanted: Option<String>,
@@ -157,6 +158,7 @@ impl ThreadView {
             picked: HashMap::new(),
             now: None,
             plan: Vec::new(),
+            plan_above: None,
             clock: None,
             copied: None,
             wanted: None,
@@ -692,16 +694,24 @@ impl ThreadView {
         });
         let now = layout.now(transcript);
         let plan = transcript.plan().to_vec();
+        let plan_above = layout
+            .group_at_end(transcript.items())
+            .filter(|_| !plan.is_empty())
+            .map(|group| group.steps.start);
         let known = self.rows.state().item_count();
         let moved = (0..known).any(|index| !layout.arranges_like(&self.layout, index));
         self.layout = layout;
         if moved {
             self.rows.state().remeasure();
-        } else if (now != self.now || plan != self.plan) && known > 0 {
-            self.rows.state().remeasure_items(known - 1..known);
+        } else if now != self.now || plan != self.plan || plan_above != self.plan_above {
+            let rows = [self.plan_above, plan_above, known.checked_sub(1)];
+            for row in rows.into_iter().flatten().filter(|&row| row < known) {
+                self.rows.state().remeasure_items(row..row + 1);
+            }
         }
         self.now = now;
         self.plan = plan;
+        self.plan_above = plan_above;
         match now {
             None => self.clock = None,
             Some(_) if self.clock.is_none() => self.clock = Some(redraw_each_second(cx)),
@@ -782,6 +792,19 @@ impl ThreadView {
             true => div()
                 .pb(px(TRANSCRIPT_END))
                 .child(row)
+                .children(
+                    self.plan_above
+                        .is_none()
+                        .then(|| self.render_plan(cx))
+                        .flatten()
+                        .map(|plan| {
+                            div()
+                                .w_full()
+                                .flex()
+                                .justify_center()
+                                .child(composer::column().child(plan))
+                        }),
+                )
                 .children(self.now.and_then(|now| {
                     let words = match (runtime.preparing(), now) {
                         (Some(preparing), _) => Some(preparing_label(preparing)),
@@ -792,13 +815,14 @@ impl ThreadView {
                     let is_working = runtime.preparing().is_none();
                     Some(now_row(words, is_working.then(|| runtime.turn_for())))
                 }))
-                .children(plan_card(
-                    &self.plan,
-                    !runtime.transcript().requests().is_empty(),
-                ))
                 .into_any_element(),
             false => row,
         }
+    }
+
+    fn render_plan(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let transcript = self.thread.read(cx).state().transcript();
+        plan_card(&self.plan, !transcript.requests().is_empty())
     }
 
     fn render_row(&self, index: usize, cx: &Context<Self>) -> AnyElement {
@@ -822,6 +846,9 @@ impl ThreadView {
         if fold.is_none() && body.is_none() {
             return div().into_any_element();
         }
+        let plan = (self.plan_above == Some(index))
+            .then(|| self.render_plan(cx))
+            .flatten();
         let body = body.map(|body| match in_fold {
             true => ruled(body),
             false => body,
@@ -833,6 +860,7 @@ impl ThreadView {
             .child(
                 composer::column()
                     .when(index == 0, |first| first.pt(px(TRANSCRIPT_START)))
+                    .children(plan)
                     .children(fold)
                     .children(body),
             )

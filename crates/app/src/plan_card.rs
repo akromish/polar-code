@@ -1,7 +1,6 @@
 use gpui::{AnyElement, Role, SharedString, div, prelude::*, px};
 use polar_core::{PlanStatus, PlanStep};
 
-use crate::composer;
 use crate::theme;
 use crate::ui::{Icon, icon, working};
 
@@ -17,7 +16,7 @@ pub fn plan_card(steps: &[PlanStep], is_waiting: bool) -> Option<AnyElement> {
         .id("plan")
         .role(Role::List)
         .aria_label(progress(steps))
-        .mt_2()
+        .my_2()
         .px_3()
         .py_2()
         .flex()
@@ -35,9 +34,7 @@ pub fn plan_card(steps: &[PlanStep], is_waiting: bool) -> Option<AnyElement> {
                 .enumerate()
                 .map(|(index, step)| row(index, step, is_waiting)),
         );
-    let column = composer::column().child(card);
-    let centered = div().w_full().flex().justify_center().child(column);
-    Some(centered.into_any_element())
+    Some(card.into_any_element())
 }
 
 fn row(index: usize, step: &PlanStep, is_waiting: bool) -> impl IntoElement {
