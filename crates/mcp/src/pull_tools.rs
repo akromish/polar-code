@@ -4,16 +4,26 @@ use serde_json::{Value, json};
 use crate::protocol::ToolSpec;
 
 const READ: &str = "pull_request_read";
+const CREATE: &str = "pull_request_create";
 const MERGE: &str = "pull_request_merge";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PullTool {
     Read,
+    Create(NewPullRequest),
     Merge {
         commit: String,
         method: Option<Method>,
         when_ready: bool,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewPullRequest {
+    pub title: String,
+    pub text: String,
+    pub base: Option<String>,
+    pub is_draft: bool,
 }
 
 pub fn pull_tools() -> Vec<ToolSpec> {
@@ -24,6 +34,22 @@ pub fn pull_tools() -> Vec<ToolSpec> {
             description: "Read this chat's pull request on GitHub: how it stands, its latest commit, its checks with the end of each failed log, and the comments that are still open.",
             input_schema: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
             read_only: true,
+        },
+        ToolSpec {
+            name: CREATE,
+            description: "Push this chat's branch and open a pull request for it on GitHub, or get the one it has already. Only when the user asked for a pull request. Commit what belongs into it first: this commits nothing. Never pushes by force.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string", "description": "One line that says what the change does." },
+                    "text": { "type": "string", "description": "The description, in Markdown. Follow the repository's template if it has one." },
+                    "base": { "type": "string", "description": "The branch it goes into. The one this branch started from, or else the default branch, unless given." },
+                    "draft": { "type": "boolean", "description": "true opens it as a draft." }
+                },
+                "required": ["title", "text"],
+                "additionalProperties": false
+            }),
+            read_only: false,
         },
         ToolSpec {
             name: MERGE,
@@ -47,9 +73,30 @@ impl PullTool {
     pub(crate) fn parse(name: &str, arguments: &Value) -> Option<Result<Self, String>> {
         match name {
             READ => Some(Ok(Self::Read)),
+            CREATE => Some(Self::create(arguments)),
             MERGE => Some(Self::merge(arguments)),
             _ => None,
         }
+    }
+
+    fn create(arguments: &Value) -> Result<Self, String> {
+        let text = |name: &str| match &arguments[name] {
+            Value::Null => Ok(None),
+            value => match value.as_str() {
+                Some(text) => Ok(Some(text.trim().to_owned()).filter(|text| !text.is_empty())),
+                None => Err(format!("{name} must be a string")),
+            },
+        };
+        let is_draft = match &arguments["draft"] {
+            Value::Null => false,
+            draft => draft.as_bool().ok_or("draft must be true or false")?,
+        };
+        Ok(Self::Create(NewPullRequest {
+            title: text("title")?.ok_or("title must say what the change does")?,
+            text: text("text")?.unwrap_or_default(),
+            base: text("base")?,
+            is_draft,
+        }))
     }
 
     fn merge(arguments: &Value) -> Result<Self, String> {

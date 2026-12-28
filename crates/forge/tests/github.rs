@@ -2,7 +2,7 @@ use std::path::Path;
 
 use polar_core::Repository;
 use polar_core::pulls::{
-    Gate, Merging, Method, Next, Outcome, PullChange, Review, State, Step, Trouble,
+    Gate, Merging, Method, NewRequest, Next, Outcome, PullChange, Review, State, Step, Trouble,
 };
 use polar_forge::{Budget, Forge, Found, GitHub};
 
@@ -141,6 +141,26 @@ fn a_host_is_served_if_it_is_github_or_gh_is_signed_in_there() {
 fn a_log_is_asked_for_by_its_job() {
     let log = github().log(&repository("app"), 101).unwrap();
     assert_eq!(log, "repos/acme/app/actions/jobs/101/logs\n");
+}
+
+#[test]
+fn a_request_is_opened_once_and_a_refusal_says_why() {
+    let open = |branch: &str| {
+        let into = repository("app");
+        let new = NewRequest {
+            repository: into.clone(),
+            branch: branch.into(),
+            base: "main".into(),
+            title: "Add a cache".into(),
+            text: String::new(),
+            is_draft: false,
+            commit: None,
+        };
+        github().create(&new, &into)
+    };
+    assert_eq!(open("polar/cache"), Ok(43));
+    let refused = open("taken").unwrap_err().to_string();
+    assert_eq!(refused, "A pull request already exists for acme:taken.");
 }
 
 #[test]

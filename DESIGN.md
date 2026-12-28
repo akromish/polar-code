@@ -1072,6 +1072,41 @@ Down move the choice and Escape ends it. Then the header offers "Add to chat" (C
 puts them in the composer as a fenced block with their path and numbers. They stay chosen
 until their own file changes.
 
+Where the branch could become a pull request, a line over a hairline at the bottom says in 13 px
+`muted` what there is to open, "2 commits on polar/cache, 3 files not committed", with "Create
+pull request" at its right. Where the app cannot do it, it says why, "main is checked out here,
+and a pull request needs its own branch.", and the button is "Ask for a pull request", which
+gives way to "The agent was asked" until the chat is at rest. There is no line while the branch
+has an open request, or without a repository on GitHub.
+
+**New pull request** (`pull_form.rs`). The form that "Create pull request" opens in place of the
+list. Its 40 px toolbar has "New pull request" in Medium and "Back to changes" in `muted`, which
+keeps what was written. Under it, 16 in from the edges and in 13 px, with the name of each part
+in `muted` over it:
+
+- "Into", with the base at the right as a picker, or as plain text if there is only one. The
+  repository stands before it in 12 px `muted` if it is not the one the branch is pushed to.
+  Below, in 12 px `muted`, "2 commits on polar/cache" and whatever else would surprise.
+- "Title" and "Commit message" are fields 34 high, "Description" one of 8 to 16 rows, in which
+  Return begins a new line. All have the border of a field.
+- "Not committed yet", with "2 of 3 files" at the right, is a `surface` card with a 32 px row for
+  each file: a check in `accent`, its path in 12 px mono, "new" or "deleted", and its lines. The
+  whole row chooses it. One that is left out is `muted`. From four files on "All" or "None"
+  stands beside the count. Without a file there is no commit message.
+- "Draft", a switch, and at the right the one button, which says all it does: "Commit, push and
+  create", or "Push and create". While it does, "Committing…", "Pushing…" or "Creating…" and
+  "Stop" stand in its place. While the agent works on the folder a line says so instead.
+- In 12 px `muted` who wrote the words, and that nothing goes to GitHub before the button is
+  pressed.
+
+The form opens at once. A model's words fill the fields that are still empty when they come.
+Afterwards the Pull request tab opens in its place.
+
+What went wrong stands over the button: in `danger` how far it came, "The commit failed. Nothing
+was pushed.", then what was printed in a mono card at most 240 high, then "Fix with the agent",
+which sends it to the chat. What was stopped is said in `muted`. "Push" in the Pull request tab
+shows its progress and what went wrong in the same way (`pull_attempt.rs`).
+
 **Files** (`files_view.rs`). The chat's folder as a tree, folders first. A row is 28
 high and 16 further in for each folder it is in: a chevron and `Icon::Folder`, or
 `Icon::File`, and the name. A click opens a folder in place and a file in a tab of
@@ -1140,7 +1175,7 @@ Under it, 16 in from the edges and all in 13 px but for the first line:
   `muted`. If the agent can do something about it, one button at the right says what: "Fix
   checks", "Resolve conflicts" or "Address comments". Once pressed it gives way to "The agent
   was asked" in `muted` until the chat is at rest. What GitHub can do is a button in the same
-  place: "Mark as ready", "Update branch" or "Merge". While it does, the button gives way to
+  place: "Push", "Mark as ready", "Update branch" or "Merge". While it does, the button gives way to
   "Merging…", "Updating…" or "Asking GitHub…". If only comments are open, "Merge" stands
   before "Address comments". Below, in 12 px `muted`, the branches and when it was read.
 - "Merge when ready", a switch, only where GitHub offers it and something is still in the

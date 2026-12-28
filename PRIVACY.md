@@ -1,6 +1,6 @@
 # Privacy policy for Polar Code
 
-Effective and last updated: 2026-12-24
+Effective and last updated: 2026-12-25
 
 Polar Code is a free, open-source Mac app by
 [akromish](https://github.com/akromish). It has no account and no server of its
@@ -52,7 +52,10 @@ receives under its own policy.
   and start other agents, for example when you refer to a chat or ask for
   several agents. What one of your chats holds can this way reach another agent
   and its model provider. Unless you turn titles off, the first message of a chat is also sent to
-  your default agent, or the one you chose in Settings, to name it.
+  your default agent, or the one you chose in Settings, to name it. When you press "Create
+  pull request", the same agent gets what the branch changes, the chat's first message and
+  last answer, the latest commits' titles and the repository's template, to write the
+  title and the description. With titles off nothing is sent for that.
   See the policies of [Anthropic](https://www.anthropic.com/legal/privacy) and
   [OpenAI](https://openai.com/policies/privacy-policy/), or of the provider you
   set up.
@@ -93,7 +96,9 @@ receives under its own policy.
   runs on: which request belongs to a chat's branch, and how it stands. It does so when a
   turn ends, about every ten minutes while a request is open, and more often while you look
   at it. It changes something there only when you press "Merge", "Merge when ready", "Mark as
-  ready" or "Update branch", or when your agent merges with the app's tool. Which request a
+  ready", "Update branch", "Push" or the button of the form for a new pull request, or when your
+  agent opens or merges one with the app's tools. Opening one sends the branch's commits with
+  git, and the title and the description you see in the form. Which request a
   chat has, how it stands and the commit that was merged are saved with the chat; its comments
   and logs are not, unless they go to the agent. "Fix checks" and "Address comments" send
   them, and the agent can read them with a tool of the app, so they reach the agent's model

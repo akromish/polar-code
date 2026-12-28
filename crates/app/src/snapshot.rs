@@ -33,6 +33,7 @@ mod chats;
 mod drafts;
 mod machines;
 mod moving;
+mod opening;
 mod panel;
 mod pulls;
 mod scores;
@@ -241,6 +242,7 @@ fn stand_in_options(
         set_up: Arc::new(machines::NoSsh),
         find_offer: Arc::new(|_| Ok(None)),
         forge: Arc::new(polar_forge::FakeForge::default()),
+        surroundings: Arc::new(polar_core::Environment::default),
         find_scores: Arc::new(|| anyhow::bail!("not in this test")),
         settings_file: data.join("settings.json"),
         startup_problem: None,

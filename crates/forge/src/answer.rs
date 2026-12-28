@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use polar_core::pulls::{
-    Check, Comment, Commit, Gate, Merging, Method, Outcome, PullChange, Remark, Review,
+    Check, Comment, Commit, Gate, Merging, Method, NewRequest, Outcome, PullChange, Remark, Review,
     ReviewThread, State, Trouble,
 };
 use polar_core::{PullRequest, Repository};
@@ -588,6 +588,43 @@ pub fn asking(request: &PullRequest, change: &PullChange) -> (&'static str, Valu
     }
 }
 
+pub fn wanted(new: &NewRequest, from: &Repository) -> Value {
+    let mut wanted = json!({
+        "title": new.title.trim(),
+        "body": new.text.trim(),
+        "head": new.branch,
+        "base": new.base,
+        "draft": new.is_draft,
+    });
+    if !from.is_same(&new.repository) {
+        wanted["head"] = json!(format!("{}:{}", from.owner(), new.branch));
+        wanted["head_repo"] = json!(from.name());
+    }
+    wanted
+}
+
+pub fn created(text: &[u8]) -> Result<u64, Trouble> {
+    let answer: Value = serde_json::from_slice(text)
+        .map_err(|error| Trouble::Failed(format!("{NOT_UNDERSTOOD} {error}")))?;
+    if let Some(number) = answer["number"].as_u64() {
+        return Ok(number);
+    }
+    let reasons = answer["errors"].as_array().into_iter().flatten();
+    let reasons = reasons.filter_map(|reason| {
+        let words = reason.as_str().or(reason["message"].as_str());
+        words.map(str::to_owned).or_else(|| {
+            let field = reason["field"].as_str()?;
+            Some(format!("{field} is {}", reason["code"].as_str()?))
+        })
+    });
+    let reasons: Vec<String> = reasons.collect();
+    let said = match reasons.is_empty() {
+        true => answer["message"].as_str().unwrap_or(NOT_UNDERSTOOD).into(),
+        false => reasons.join(" "),
+    };
+    Err(Trouble::Failed(said))
+}
+
 pub fn changed(text: &[u8]) -> Result<(), Trouble> {
     let answer: Answer<Value> = serde_json::from_slice(text)
         .map_err(|error| Trouble::Failed(format!("{NOT_UNDERSTOOD} {error}")))?;
@@ -603,6 +640,54 @@ pub fn changed(text: &[u8]) -> Result<(), Trouble> {
 mod tests {
     use super::*;
     use crate::FakeForge;
+
+    #[test]
+    fn a_new_request_names_its_branch_and_the_fork_it_comes_from() {
+        let into = Repository::new("github.com", "acme", "app").unwrap();
+        let fork = Repository::new("github.com", "sam", "app").unwrap();
+        let new = NewRequest {
+            repository: into.clone(),
+            branch: "polar/cache".into(),
+            base: "main".into(),
+            title: " Add a cache ".into(),
+            text: "It was slow.\n".into(),
+            is_draft: true,
+            commit: None,
+        };
+        let mut expected = json!({
+            "title": "Add a cache",
+            "body": "It was slow.",
+            "head": "polar/cache",
+            "base": "main",
+            "draft": true,
+        });
+        assert_eq!(wanted(&new, &into), expected);
+        expected["head"] = json!("sam:polar/cache");
+        expected["head_repo"] = json!("app");
+        assert_eq!(wanted(&new, &fork), expected);
+    }
+
+    #[test]
+    fn a_refusal_to_open_one_says_why() {
+        let refused = |answer: Value| created(answer.to_string().as_bytes()).unwrap_err();
+        let failed = |text: &str| Trouble::Failed(text.to_owned());
+        let exists = "A pull request already exists for acme:polar/cache.";
+        let answer = json!({
+            "message": "Validation Failed",
+            "errors": [{ "resource": "PullRequest", "code": "custom", "message": exists }],
+        });
+        assert_eq!(refused(answer), failed(exists));
+        let answer = json!({
+            "message": "Validation Failed",
+            "errors": [{ "resource": "PullRequest", "field": "base", "code": "invalid" }],
+        });
+        assert_eq!(refused(answer), failed("base is invalid"));
+        assert_eq!(
+            refused(json!({ "message": "Not Found" })),
+            failed("Not Found")
+        );
+        assert_eq!(created(b"{\"number\": 43}"), Ok(43));
+    }
 
     #[test]
     fn a_change_names_the_request_and_the_commit_it_is_meant_for() {

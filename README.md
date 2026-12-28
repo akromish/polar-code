@@ -527,6 +527,15 @@ sidebar say how it stands, such as "#42 2 checks failed". Click that, or pick "P
 request" (P) in the empty panel, to see its checks, open review comments and commits.
 A failed check opens to the end of its log, and a comment's file opens beside the chat.
 
+To open one, press "Create pull request" at the bottom of the Changes tab (Cmd+Shift+G). A form shows
+the files that are not committed yet, to choose from, and the model that names your chats
+writes the title, the description and the commit message. You can change all of it, and nothing
+goes to GitHub until you press the button. The app then commits, pushes and opens the request,
+with your hooks, and "Stop" ends that. If a hook refuses, "Fix with the agent" hands over what
+it printed. This needs a chat with a worktree of its own: in a shared folder with changed
+files, or on the default branch, the button asks the agent to open one instead. Commits you
+make later are sent with "Push" in the Pull request tab.
+
 If something is in the way, one button hands it to the agent: "Fix checks", "Resolve
 conflicts" or "Address comments". It sends the agent the logs or the comments, and asks
 it to commit and push. The chat's permission mode applies as always.
@@ -546,9 +555,9 @@ Once it is merged, the chat is completed when it is at rest, its reply is read a
 its work is committed and pushed. Its worktree then goes after a day, and so does the
 branch, also after a squash merge.
 
-The agent can read its chat's request and merge it when you ask for that. Such a merge
-goes through the chat's permission mode, and is refused where the button would be, or if
-the chat has work that is not in the request. The app never comments on GitHub.
+The agent can open a request for what it has committed, read it, and merge it when you ask
+for that. Such a merge goes through the chat's permission mode, and is refused where the
+button would be, or if the chat has work that is not in the request. The app never comments on GitHub.
 
 ## Permissions
 

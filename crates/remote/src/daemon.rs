@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, BufReader, Read, Write};
 use std::net::Shutdown;
@@ -6,31 +5,27 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail};
-use polar_core::{Load, Settings, ThreadStore, paths};
+use polar_core::{Environment, Load, Settings, ThreadStore, paths};
 use polar_engine::AppTools;
 use polar_forge::GitHub;
 use rustix::fs::{FlockOperation, flock};
 
 use crate::harnesses::installed_harnesses;
 use crate::host::{Host, HostOptions};
-use crate::ssh::quoted;
 use crate::wire::{BUILD, HostStatus, MARKER, ToApp, ToHost, read_frame, write_frame};
 
 pub const DAEMON: &str = "daemon";
-pub const ENVIRONMENT: &str = "environment";
 
 const STARTS_WITHIN: Duration = Duration::from_secs(20);
 const STOPS_WITHIN: Duration = Duration::from_secs(10);
-const SHELL_ANSWERS_WITHIN: Duration = Duration::from_secs(8);
 const LOOK_AGAIN: Duration = Duration::from_millis(40);
 const OF_THIS_CONNECTION_ONLY: [&str; 4] =
     ["SSH_AUTH_SOCK", "SSH_CLIENT", "SSH_CONNECTION", "SSH_TTY"];
-const OF_THE_SHELL_ONLY: [&str; 4] = ["PWD", "OLDPWD", "SHLVL", "_"];
 
 pub struct Place {
     folder: PathBuf,
@@ -100,14 +95,11 @@ impl Place {
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log);
-        if let Some(variables) = login_environment(program) {
-            command.env_clear().envs(variables);
+        if let Some(environment) = Environment::of_login_shell(program, &OF_THIS_CONNECTION_ONLY) {
+            environment.give_to(&mut command);
         }
         if let Some(folder) = std::env::var_os(paths::DATA_DIR_ENV) {
             command.env(paths::DATA_DIR_ENV, folder);
-        }
-        for name in OF_THE_SHELL_ONLY {
-            command.env_remove(name);
         }
         let mut daemon = command.spawn().context("starting the host")?;
         let until = Instant::now() + STARTS_WITHIN;
@@ -202,62 +194,5 @@ fn pass_on(mut from: impl Read, mut to: impl Write) -> Result<()> {
                 to.flush()?;
             }
         }
-    }
-}
-
-pub fn print_environment() -> Result<()> {
-    let variables: BTreeMap<String, String> = std::env::vars_os()
-        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
-        .collect();
-    let mut stdout = io::stdout().lock();
-    writeln!(stdout, "\n{MARKER}")?;
-    writeln!(stdout, "{}", serde_json::to_string(&variables)?)?;
-    Ok(())
-}
-
-fn login_environment(program: &Path) -> Option<BTreeMap<String, String>> {
-    let shell = std::env::var_os("SHELL")?;
-    let mut command = Command::new(shell);
-    command
-        .arg("-ilc")
-        .arg(format!(
-            "{} {ENVIRONMENT}",
-            quoted(&program.display().to_string())
-        ))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    for name in OF_THIS_CONNECTION_ONLY {
-        command.env_remove(name);
-    }
-    let mut child = command.spawn().ok()?;
-    let mut output = child.stdout.take()?;
-    let (sender, printed) = mpsc::channel();
-    thread::spawn(move || {
-        let mut text = Vec::new();
-        output.read_to_end(&mut text).ok();
-        sender.send(text).ok();
-    });
-    let printed = printed.recv_timeout(SHELL_ANSWERS_WITHIN);
-    child.kill().ok();
-    child.wait().ok();
-    variables_in(&String::from_utf8_lossy(&printed.ok()?))
-}
-
-fn variables_in(printed: &str) -> Option<BTreeMap<String, String>> {
-    let mut lines = printed.lines();
-    lines.find(|line| *line == MARKER)?;
-    serde_json::from_str(lines.next()?).ok()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_environment_is_found_after_what_a_startup_file_prints() {
-        let printed = format!("Welcome!\n\n{MARKER}\n{{\"PATH\":\"/a:/b\"}}\nbye\n");
-        assert_eq!(variables_in(&printed).unwrap()["PATH"], "/a:/b");
-        assert_eq!(variables_in("Welcome!\n"), None);
     }
 }

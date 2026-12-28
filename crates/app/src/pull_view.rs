@@ -1,6 +1,5 @@
 use std::collections::{HashMap, HashSet};
 
-use async_channel::Sender;
 use gpui::{
     AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, Rgba, Role,
     ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px,
@@ -11,6 +10,7 @@ use polar_core::pulls::{
 };
 use polar_core::{FileLink, PullLink, PullReport, PullRequest, age_label, now_millis};
 
+use crate::pull_attempt::{Answer, AttemptEvent, PullAsk, PullAttempt, answered};
 use crate::theme;
 use crate::thread::Thread;
 use crate::ui::{
@@ -19,34 +19,11 @@ use crate::ui::{
 };
 
 pub const PULL_REQUEST: &str = "Pull request";
-const NOBODY_ANSWERED: &str = "There was no answer. Try again.";
 const LOOK_AGAIN_WHILE_CHECKING: u64 = 30 * 1_000;
 const LOOK_AGAIN: u64 = 60 * 1_000;
 const ROW_HEIGHT: f32 = 28.;
 const LOG_HEIGHT: f32 = 240.;
 const COMMIT_LENGTH: usize = 7;
-
-pub type Answer<T> = Sender<Result<T, String>>;
-
-#[derive(Clone)]
-pub enum PullAsk {
-    Look {
-        refresh: bool,
-        answer: Answer<PullReport>,
-    },
-    Step {
-        step: Step,
-        answer: Answer<()>,
-    },
-    Log {
-        job: u64,
-        answer: Answer<String>,
-    },
-    Change {
-        change: PullChange,
-        answer: Answer<PullReport>,
-    },
-}
 
 pub enum PullEvent {
     Ask(PullAsk),
@@ -86,7 +63,8 @@ pub struct PullView {
     folded_over: HashSet<Fold>,
     logs: HashMap<u64, Log>,
     focus_handle: FocusHandle,
-    _thread: Subscription,
+    attempt: Entity<PullAttempt>,
+    _events: [Subscription; 3],
 }
 
 impl EventEmitter<PullEvent> for PullView {}
@@ -153,7 +131,17 @@ fn from_github(id: String, text: &str) -> AnyElement {
 
 impl PullView {
     pub fn new(thread: Entity<Thread>, cx: &mut Context<Self>) -> Self {
-        let _thread = cx.observe(&thread, |this, _, cx| this.follow(cx));
+        let attempt = cx.new(|_| PullAttempt::default());
+        let _events = [
+            cx.observe(&thread, |this, _, cx| this.follow(cx)),
+            cx.observe(&attempt, |_, _, cx| cx.notify()),
+            cx.subscribe(&attempt, |this, _, event, cx| match event {
+                AttemptEvent::Ask(ask) => cx.emit(PullEvent::Ask(ask.clone())),
+                AttemptEvent::Done(report) => this.show((**report).clone()),
+                AttemptEvent::Failed => this.look(false, cx),
+                AttemptEvent::Told => {}
+            }),
+        ];
         let links = thread.read(cx).state().meta().pull_requests.clone();
         Self {
             thread,
@@ -169,7 +157,8 @@ impl PullView {
             folded_over: HashSet::new(),
             logs: HashMap::new(),
             focus_handle: cx.focus_handle(),
-            _thread,
+            attempt,
+            _events,
         }
     }
 
@@ -191,6 +180,11 @@ impl PullView {
     #[cfg(test)]
     pub(crate) fn report(&self) -> Option<&PullReport> {
         self.report.as_ref()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn attempt(&self) -> &Entity<PullAttempt> {
+        &self.attempt
     }
 
     #[cfg(test)]
@@ -256,20 +250,8 @@ impl PullView {
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, Result<T, String>, &mut Context<Self>) + 'static,
     ) {
-        let (answer, answered) = async_channel::bounded(1);
+        let answer = answered(cx, then);
         cx.emit(PullEvent::Ask(ask(answer)));
-        cx.spawn(async move |this, cx| {
-            let answer = match answered.recv().await {
-                Ok(answer) => answer,
-                Err(_) => Err(NOBODY_ANSWERED.to_owned()),
-            };
-            this.update(cx, |this, cx| {
-                then(this, answer, cx);
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
     }
 
     pub fn look(&mut self, refresh: bool, cx: &mut Context<Self>) {
@@ -356,6 +338,10 @@ impl PullView {
         let commit = self.request().map(|request| request.commit.clone());
         match (next, commit) {
             (Next::Ask(step), _) => self.take_step(step, cx),
+            (Next::Push, _) => {
+                self.refused = None;
+                self.attempt.update(cx, PullAttempt::push);
+            }
             (Next::MarkAsReady, _) => self.change(PullChange::MarkAsReady, cx),
             (Next::UpdateBranch, Some(commit)) => {
                 self.change(PullChange::UpdateBranch { commit }, cx);
@@ -463,10 +449,14 @@ impl PullView {
             Some(change) => Some(under_way(change)),
             None => (was_asked && asks).then_some("The agent was asked"),
         };
+        let pushing = self
+            .attempt
+            .update(cx, |attempt, cx| attempt.render_progress(cx));
+        let is_free = waits_for.is_none() && pushing.is_none();
         let is_other = next != Some(Next::Merge);
         let merge = (is_other && request.can_be_merged()).then_some(Next::Merge);
         let steps = merge.into_iter().chain(next);
-        let steps = steps.filter(|_| waits_for.is_none()).map(|next| {
+        let steps = steps.filter(|_| is_free).map(|next| {
             button(next.label(), next.label())
                 .on_click(cx.listener(move |this, _, _, cx| this.go_on(next, cx)))
         });
@@ -495,6 +485,7 @@ impl PullView {
                             .child(says),
                     )
                     .children(waits_for.map(|word| note(word).flex_none()))
+                    .children(pushing)
                     .children(steps),
             )
             .child(note(place).text_size(px(theme::SMALL_SIZE)))
@@ -872,6 +863,10 @@ impl PullView {
             let problem = div().text_color(theme::danger()).child(problem.clone());
             parts.push(problem.pb_2().into_any_element());
         }
+        let wrong = self
+            .attempt
+            .update(cx, |attempt, cx| attempt.render_what_went_wrong(cx));
+        parts.extend(wrong.map(|wrong| div().pb_4().child(wrong).into_any_element()));
         if let Some(trouble) = &trouble {
             let trouble = self.render_trouble(trouble, cx);
             parts.push(trouble.pb_4().into_any_element());
@@ -891,8 +886,8 @@ impl PullView {
                         .gap_1()
                         .child("No pull request yet")
                         .child(note(
-                            "It shows up here once the agent opens one, or one is opened for \
-                             this chat's branch.",
+                            "Create one under Changes, or ask the agent to open one. It shows up \
+                             here once there is one for this chat's branch.",
                         ))
                         .into_any_element(),
                 );

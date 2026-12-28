@@ -6,7 +6,7 @@ use polar_core::carry::{Delivery, Identity};
 use polar_core::changes::Wanted;
 use polar_core::delegation::Outline;
 use polar_core::message::as_base64;
-use polar_core::pulls::{PullChange, Step};
+use polar_core::pulls::{NewRequest, PullChange, Step};
 use polar_core::{
     Excerpt, HarnessId, MergedChats, Message, Model, ThreadId, ThreadMeta, TitleChoice, Version,
 };
@@ -18,7 +18,7 @@ use serde_json::Value;
 
 use crate::harnesses::HarnessInfo;
 
-pub const PROTOCOL: u32 = 7;
+pub const PROTOCOL: u32 = 8;
 
 pub const BUILD: &str = env!("POLAR_HOST_BUILD");
 
@@ -103,6 +103,26 @@ pub enum Ask {
         chat: ThreadId,
         job: u64,
     },
+    PullOpening {
+        chat: ThreadId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<String>,
+    },
+    PullDraft {
+        chat: ThreadId,
+        base: String,
+    },
+    PullOpen {
+        chat: ThreadId,
+        new: NewRequest,
+    },
+    PullPush(ThreadId),
+    PullStage(ThreadId),
+    PullStop(ThreadId),
+    PullTell {
+        chat: ThreadId,
+        message: Message,
+    },
     Models(HarnessId),
     Search(String),
     Image {
@@ -154,6 +174,10 @@ impl Ask {
                 | Self::Update { .. }
                 | Self::PullStep { .. }
                 | Self::PullChange { .. }
+                | Self::PullOpen { .. }
+                | Self::PullPush(_)
+                | Self::PullStop(_)
+                | Self::PullTell { .. }
                 | Self::MakeRoom { .. }
                 | Self::Unpack { .. }
         )

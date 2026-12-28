@@ -11,10 +11,13 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, bail};
 use async_channel::Receiver;
 use polar_core::changes::{Look, Side, Wanted};
-use polar_core::pulls::{Check, Method, Outcome, PullChange, State, Step};
+use polar_core::pulls::{
+    Attempt, Check, Method, NewCommit, NewRequest, Opening, Outcome, PullChange, Stage, State, Step,
+};
 use polar_core::{
     Cancel, ChatState, FollowUp, GitRoute, HarnessId, HarnessRegistry, Item, ItemKind, Load,
-    Luggage, Message, PullReport, PullRequest, Snapshot, ThreadId, ThreadMeta, ThreadStore, files,
+    Luggage, Message, PullReport, PullRequest, Snapshot, ThreadId, ThreadMeta, ThreadStore,
+    Worktree, files,
 };
 use polar_engine::{Action, Taken};
 use polar_forge::FakeForge;
@@ -502,6 +505,77 @@ fn a_request_is_merged_once_though_the_answer_got_lost() {
     let refused = mac.link.ask::<PullReport>(again).wait().unwrap_err();
     assert!(refused.to_string().contains("Merged"), "{refused}");
     assert_eq!(pc.forge.changes().len(), 1);
+}
+
+#[test]
+fn a_request_is_opened_once_though_the_answer_got_lost() {
+    let pc = Pc::new(OPENS_A_REQUEST, Duration::ZERO);
+    let mut meta = pc.new_chat();
+    let folder = meta.working_dir.clone();
+    checkout(&folder);
+    let hub = pc.dir.path().join("hub.git");
+    let hub = hub.to_str().unwrap();
+    let git = |args: &[&str]| {
+        let mut git = std::process::Command::new("git");
+        let done = git.args(args).current_dir(&folder).output().unwrap();
+        assert!(done.status.success(), "{done:?}");
+    };
+    git(&["init", "--quiet", "--bare", hub]);
+    git(&["config", "remote.origin.pushurl", hub]);
+    git(&["config", "user.name", "Test"]);
+    git(&["config", "user.email", "test@example.com"]);
+    git(&["commit", "--quiet", "--allow-empty", "-m", "First"]);
+    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    std::fs::write(folder.join("cache.txt"), "one\n").unwrap();
+    meta.worktree = Some(Worktree {
+        path: folder.clone(),
+        source: pc.dir.path().join("source"),
+        branch: "polar/cache".into(),
+        base: "a".repeat(40),
+        left_at: None,
+        from: None,
+        merged: None,
+    });
+    let mut mac = Mac::connect(&pc);
+    let chat = mac.start(meta, "Add a cache");
+    mac.until(is_done);
+    let ask = Ask::PullOpening {
+        chat: chat.clone(),
+        base: None,
+    };
+    let opening = mac.link.ask::<Option<Opening>>(ask).wait().unwrap();
+    let opening = opening.expect("there is something to open");
+    let new = NewRequest {
+        repository: opening.repository,
+        branch: opening.branch,
+        base: opening.base,
+        title: "Add a cache".into(),
+        text: String::new(),
+        is_draft: false,
+        commit: Some(NewCommit {
+            files: vec!["cache.txt".into()],
+            message: "Add a cache".into(),
+        }),
+    };
+
+    mac.cable.is_deaf.store(true, Ordering::SeqCst);
+    let opened = mac.link.ask::<Attempt>(Ask::PullOpen {
+        chat: chat.clone(),
+        new,
+    });
+    let deadline = Instant::now() + PATIENCE;
+    while pc.forge.created().is_empty() {
+        assert!(Instant::now() < deadline, "nothing was opened");
+        thread::sleep(Duration::from_millis(1));
+    }
+    mac.cable.cut();
+    let Attempt::Done(report) = opened.wait().unwrap() else {
+        panic!("it was not opened");
+    };
+    assert_eq!(report.request.unwrap().number, 42);
+    assert_eq!(pc.forge.created().len(), 1);
+    let stage = mac.link.ask::<Option<Stage>>(Ask::PullStage(chat));
+    assert_eq!(stage.wait().unwrap(), None);
 }
 
 #[test]

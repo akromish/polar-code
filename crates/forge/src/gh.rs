@@ -6,7 +6,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use polar_core::program::{Finished, Program};
-use polar_core::pulls::{PullChange, Trouble};
+use polar_core::pulls::{NewRequest, PullChange, Trouble};
 use polar_core::{PullRequest, Repository};
 use serde_json::{Value, json};
 
@@ -170,6 +170,14 @@ impl Forge for GitHub {
         let path = format!("repos/{owner}/{name}/actions/jobs/{job}/logs");
         let log = self.ask(repository.host(), &[&path], None)?;
         Ok(String::from_utf8_lossy(&log).into_owned())
+    }
+
+    fn create(&self, new: &NewRequest, from: &Repository) -> Result<u64, Trouble> {
+        let into = &new.repository;
+        let path = format!("repos/{}/{}/pulls", into.owner(), into.name());
+        let args = ["--method", "POST", &path, "--input", "-"];
+        let text = self.ask(into.host(), &args, Some(&answer::wanted(new, from)))?;
+        answer::created(&text)
     }
 
     fn change(&self, request: &PullRequest, change: &PullChange) -> Result<(), Trouble> {

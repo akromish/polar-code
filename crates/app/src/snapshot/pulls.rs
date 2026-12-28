@@ -12,7 +12,7 @@ use super::*;
 use crate::pull_view::PullView;
 use crate::workspace::PULL_TICK;
 
-const SIZE: (f32, f32) = (1280., 1100.);
+pub(super) const SIZE: (f32, f32) = (1280., 1100.);
 pub(super) const TITLE: &str = "Cache the tiles";
 
 pub(super) fn checkout(folder: &Path) {
@@ -130,7 +130,7 @@ pub(super) fn chat_with_a_request(store: &ThreadStore, folder: &Path, request: &
     }
 }
 
-fn pull_of(app: &mut Harnessed) -> Entity<PullView> {
+pub(super) fn pull_of(app: &mut Harnessed) -> Entity<PullView> {
     let (panel, open) = panel_of(app);
     assert!(open, "the panel is open");
     let shown = app.cx.update(|cx| panel.read(cx).pull_shown().cloned());
@@ -318,13 +318,13 @@ fn open_request(forge: &Arc<FakeForge>, folder: &Path, request: &PullRequest) ->
     app
 }
 
-fn go_on(app: &mut Harnessed, view: &Entity<PullView>, next: Next) {
+pub(super) fn go_on(app: &mut Harnessed, view: &Entity<PullView>, next: Next) {
     app.cx
         .update(|cx| view.update(cx, |view, cx| view.go_on(next, cx)));
     app.cx.run_until_parked();
 }
 
-fn save_both(app: &mut Harnessed, name: &str) {
+pub(super) fn save_both(app: &mut Harnessed, name: &str) {
     use crate::theme::Scheme;
     for (scheme, ending) in [(Scheme::Light, "-light"), (Scheme::Dark, "")] {
         app.cx.update(|cx| crate::ui::apply_theme(scheme, cx));

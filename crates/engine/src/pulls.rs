@@ -7,11 +7,18 @@ use polar_core::pulls::{
     self, Checkout, FailedCheck, Next, PullChange, PullLink, PullReport, PullRequest, Repository,
     State, Step, Tone, Trouble,
 };
-use polar_core::{Activity, ChatState, MergedChats, Message, ThreadId, ThreadMeta, now_millis};
+use polar_core::{
+    Activity, ChatState, Environment, MergedChats, Message, ThreadId, ThreadMeta, now_millis,
+};
 use polar_forge::{Budget, Forge};
 use polar_mcp::{Call, PullTool, ToolOutput};
 
+use self::opening::Job;
 use crate::office::{Change, Office};
+
+mod opening;
+
+pub use opening::{draft, open_request, prepare, push, stage, stop, tell};
 
 const LOOK_AGAIN_AFTER: u64 = 10 * 60 * 1_000;
 const AFTER_A_PUSH: u64 = 10 * 1_000;
@@ -31,7 +38,10 @@ pub struct Pulls {
     rests_until: u64,
     merged_chats: MergedChats,
     begun: u64,
+    environment: Surroundings,
 }
+
+pub type Surroundings = Arc<dyn Fn() -> Environment + Send + Sync>;
 
 #[derive(Default)]
 struct Known {
@@ -43,6 +53,7 @@ struct Known {
     waiting: Vec<Told<PullReport>>,
     settled: u64,
     finishing: Option<Finishing>,
+    job: Option<Job>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,7 +76,16 @@ impl Pulls {
             rests_until: 0,
             merged_chats: MergedChats::default(),
             begun: 0,
+            environment: Arc::new(Environment::default),
         }
+    }
+
+    pub fn work_in(&mut self, environment: Surroundings) {
+        self.environment = environment;
+    }
+
+    pub fn is_at_work(&self) -> bool {
+        self.known.values().any(|known| known.job.is_some())
     }
 
     pub fn after_a_merge(&mut self, choice: MergedChats) {
@@ -97,6 +117,7 @@ struct Errand {
     forge: Arc<dyn Forge>,
     folder: PathBuf,
     is_alone: bool,
+    started_from: Option<String>,
     links: Vec<PullLink>,
     opened: Vec<(Repository, u64)>,
     refresh: bool,
@@ -128,9 +149,7 @@ impl Errand {
             return None;
         }
         let mut checkout = Checkout::of(&self.folder).ok()?;
-        checkout
-            .repositories
-            .retain(|repository| self.forge.serves(repository.host()));
+        checkout.keep_hosts(|host| self.forge.serves(host));
         Some(checkout)
     }
 
@@ -284,6 +303,7 @@ fn errand(office: &mut dyn Office, id: &ThreadId, refresh: bool) -> Option<Erran
     let opened = not_linked_yet(office.meta_of(id).ok()?, office.state(id));
     let meta = office.meta_of(id).ok()?;
     let (folder, is_alone) = (meta.working_dir.clone(), meta.worktree.is_some());
+    let started_from = meta.worktree.as_ref().and_then(|own| own.from.clone());
     let links = meta.pull_requests.clone();
     let pulls = office.pulls();
     let number = pulls.begin();
@@ -293,6 +313,7 @@ fn errand(office: &mut dyn Office, id: &ThreadId, refresh: bool) -> Option<Erran
         forge: pulls.forge.clone(),
         folder,
         is_alone,
+        started_from,
         links,
         opened,
         refresh,
@@ -488,9 +509,13 @@ fn due(meta: &ThreadMeta, state: Option<&ChatState>, known: Option<&Known>, now:
 pub fn look_at_what_is_due(office: &mut dyn Office, now: u64) {
     let chats: Vec<ThreadMeta> = office.chats().to_vec();
     let pulls = office.pulls();
-    pulls
-        .known
-        .retain(|id, _| chats.iter().any(|meta| meta.id == *id));
+    pulls.known.retain(|id, known| {
+        let is_there = chats.iter().any(|meta| meta.id == *id);
+        if let Some(job) = known.job.as_ref().filter(|_| !is_there) {
+            job.cancel();
+        }
+        is_there
+    });
     let finishing = pulls
         .known
         .iter()
@@ -691,6 +716,7 @@ fn carry_out(
 pub fn answer_pull_tool(office: &mut dyn Office, call: Call, id: &ThreadId, tool: PullTool) {
     match tool {
         PullTool::Read => read_for_agent(office, call, id),
+        PullTool::Create(wish) => opening::open_for_agent(office, call, id, wish),
         PullTool::Merge {
             commit,
             method,

@@ -846,6 +846,65 @@ fn the_pull_request_of_a_chat() {
 }
 
 #[test]
+fn opening_a_pull_request_for_a_chat() {
+    let work = tempfile::tempdir().unwrap();
+    let folder = super::opening::checkout_to_open(work.path());
+    let writer = super::opening::Writer::default();
+    let mut app = open_after(
+        vec![Arc::new(writer.clone())],
+        |store| super::opening::chat_in(store, &folder, true),
+        |_| {},
+    );
+    app.open_first_chat();
+    app.act(|workspace, window, cx| workspace.show_in_panel(Kind::Changes, window, cx));
+    let panel = app
+        .workspace
+        .read_with(&app.cx, |workspace, _| workspace.active_panel().unwrap().0);
+    let changes = panel.read_with(&app.cx, |panel, _| panel.changes().unwrap());
+    app.wait_until("it is known what could be opened", |cx| {
+        changes.read(cx).opening().is_some()
+    });
+    app.check("panel, changes that could be opened", &[]);
+    app.tab_to("Create pull request");
+    app.press("enter");
+    assert_eq!(app.focused(), "Title");
+    let form = changes.read_with(&app.cx, |changes, _| changes.form().unwrap());
+    app.wait_until("the words are written", |cx| {
+        !form.read(cx).request(cx).title.is_empty()
+    });
+    app.check("panel, a new pull request", &[]);
+    app.tab_to("Into");
+    app.press("enter");
+    app.check("panel, the branch a pull request goes into", &[]);
+    app.tab_to("release");
+    app.press("enter");
+    app.wait_until("the other base is taken", |cx| {
+        form.read(cx).request(cx).base == "release"
+    });
+    app.tab_to("notes.txt");
+    app.press("enter");
+    app.tab_to("Draft");
+    app.press("enter");
+
+    super::opening::hook(&folder, "pre-commit", "echo 'not tidy' >&2; exit 1");
+    app.tab_to("Commit, push and create");
+    app.press("enter");
+    app.wait_until("the commit fails", |cx| {
+        form.read(cx).attempt().read(cx).failure().is_some()
+    });
+    app.check("panel, a pull request that could not be opened", &[]);
+    app.tab_to("Fix with the agent");
+    app.press("enter");
+    app.wait_until("the agent is asked", |_| {
+        let members = writer.0.0.lock().unwrap();
+        members.iter().any(|member| !member.sent.is_empty())
+    });
+    app.tab_to("Back to changes");
+    app.press("enter");
+    assert_eq!(app.focused(), "Changes");
+}
+
+#[test]
 fn merging_the_pull_request_of_a_chat() {
     let work = tempfile::tempdir().unwrap();
     let folder = work.path().join("app");

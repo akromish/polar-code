@@ -35,7 +35,7 @@ use polar_core::{
     snooze_choices, worktree,
 };
 use polar_engine::office::{self, Change};
-use polar_engine::pulls::{self as following, Pulls};
+use polar_engine::pulls::{self as following, Pulls, Surroundings};
 use polar_engine::{AppTools, ModelLists, Office};
 use polar_forge::Forge;
 use polar_mcp::{AppTool, BrowserTool, Call, ToolOutput};
@@ -274,6 +274,7 @@ pub struct WorkspaceOptions {
     pub set_up: Arc<dyn SetUp>,
     pub find_offer: FindOffer,
     pub forge: Arc<dyn Forge>,
+    pub surroundings: Surroundings,
     pub find_scores: FindScores,
     pub settings_file: PathBuf,
     pub startup_problem: Option<SharedString>,
@@ -593,6 +594,7 @@ impl Workspace {
             set_up,
             find_offer,
             forge,
+            surroundings,
             find_scores,
             settings_file,
             startup_problem,
@@ -746,6 +748,7 @@ impl Workspace {
         }
         let mut pulls = Pulls::new(forge);
         pulls.after_a_merge(merged_chats);
+        pulls.work_in(surroundings);
         let mut workspace = Self {
             store,
             harnesses,

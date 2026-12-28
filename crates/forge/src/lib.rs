@@ -1,4 +1,4 @@
-use polar_core::pulls::{PullChange, Trouble};
+use polar_core::pulls::{NewRequest, PullChange, Trouble};
 use polar_core::{PullRequest, Repository};
 
 mod answer;
@@ -44,6 +44,8 @@ pub trait Forge: Send + Sync {
     fn read(&self, repository: &Repository, number: u64) -> Result<Read, Trouble>;
 
     fn log(&self, repository: &Repository, job: u64) -> Result<String, Trouble>;
+
+    fn create(&self, new: &NewRequest, from: &Repository) -> Result<u64, Trouble>;
 
     fn change(&self, request: &PullRequest, change: &PullChange) -> Result<(), Trouble>;
 }

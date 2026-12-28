@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
+use crate::login::Environment;
 pub(crate) use crate::program::Cancel;
 use crate::program::{Finished, Program};
 
@@ -30,6 +31,7 @@ pub(crate) struct Git {
     patience: Option<Duration>,
     cancel: Cancel,
     variables: Vec<(&'static str, OsString)>,
+    environment: Environment,
 }
 
 impl Git {
@@ -39,6 +41,7 @@ impl Git {
             patience: Some(PATIENCE),
             cancel: Cancel::default(),
             variables: Vec::new(),
+            environment: Environment::default(),
         }
     }
 
@@ -48,11 +51,17 @@ impl Git {
             patience: None,
             cancel: cancel.clone(),
             variables: Vec::new(),
+            environment: Environment::default(),
         }
     }
 
     pub fn with(mut self, variable: &'static str, value: impl Into<OsString>) -> Self {
         self.variables.push((variable, value.into()));
+        self
+    }
+
+    pub fn in_environment(mut self, environment: &Environment) -> Self {
+        self.environment = environment.clone();
         self
     }
 
@@ -74,7 +83,16 @@ impl Git {
     }
 
     fn finish<S: AsRef<OsStr>>(&self, args: impl IntoIterator<Item = S>) -> Result<Finished> {
+        self.finish_reading(args, None)
+    }
+
+    pub fn finish_reading<S: AsRef<OsStr>>(
+        &self,
+        args: impl IntoIterator<Item = S>,
+        input: Option<Vec<u8>>,
+    ) -> Result<Finished> {
         let mut command = Command::new("git");
+        self.environment.give_to(&mut command);
         command
             .arg("-C")
             .arg(&self.folder)
@@ -87,7 +105,10 @@ impl Git {
         command.envs(self.variables.iter().map(|(name, value)| (name, value)));
         #[cfg(test)]
         command.env("GIT_CONFIG_GLOBAL", "/dev/null");
-        let git = Program::new("git", command).until_cancelled(&self.cancel);
+        let mut git = Program::new("git", command).until_cancelled(&self.cancel);
+        if let Some(input) = input {
+            git = git.reading(input);
+        }
         match self.patience {
             Some(patience) => git.within(patience).run(),
             None => git.run(),

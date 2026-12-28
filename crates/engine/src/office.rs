@@ -9,8 +9,8 @@ use polar_core::delegation::{
 };
 use polar_core::{
     Activity, ChatRef, ChatState, DEFAULT_TITLE, Harness, HarnessId, HarnessRegistry, Message,
-    MessageSearch, Model, Origin, PullLink, Query, RequestKind, RunSettings, Snooze, Source,
-    ThreadId, ThreadMeta, ThreadStore, TitleChoice, Transcript, now_millis, title,
+    MessageSearch, Model, ModelChoice, Origin, PullLink, Query, RequestKind, RunSettings, Snooze,
+    Source, ThreadId, ThreadMeta, ThreadStore, TitleChoice, Transcript, now_millis, title,
 };
 use polar_mcp::{Call, ChatState as WantedState, ChatTool, StartChat, ToolOutput};
 
@@ -489,18 +489,23 @@ fn deliver(office: &mut dyn Office, id: &ThreadId, message: Message) -> Result<(
     }
 }
 
+pub(crate) fn writer_for(
+    office: &dyn Office,
+    meta: &ThreadMeta,
+) -> Option<(Arc<dyn Harness>, ModelChoice)> {
+    let (preferred, choice) = office.title_choice();
+    let harness = title::harness_for(office.harnesses(), choice, preferred, &meta.harness)?;
+    let models = office.models().get(&harness.id());
+    let models = models.map_or(&[][..], Vec::as_slice);
+    let model = title::model_for(choice, harness.as_ref(), models)?;
+    Some((harness, model))
+}
+
 pub fn name_chat(office: &mut dyn Office, id: &ThreadId, first_message: &str) {
     let Ok(meta) = office.meta_of(id) else {
         return;
     };
-    let (preferred, choice) = office.title_choice();
-    let harness = title::harness_for(office.harnesses(), choice, preferred, &meta.harness);
-    let Some(harness) = harness else {
-        return;
-    };
-    let models = office.models().get(&harness.id());
-    let models = models.map_or(&[][..], Vec::as_slice);
-    let Some(model) = title::model_for(choice, harness.as_ref(), models) else {
+    let Some((harness, model)) = writer_for(office, meta) else {
         return;
     };
     let provisional = meta.title.clone();

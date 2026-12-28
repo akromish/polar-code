@@ -11,9 +11,16 @@ use crate::worktree::nul_paths;
 
 const PATIENCE_WITH_SSH: Duration = Duration::from_secs(5);
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Remote {
+    pub name: String,
+    pub repository: Repository,
+}
+
 #[derive(Debug, Clone)]
 pub struct Checkout {
-    folder: PathBuf,
+    pub(super) folder: PathBuf,
+    pub(super) remotes: Vec<Remote>,
     pub repositories: Vec<Repository>,
     pub branch: Option<String>,
 }
@@ -41,24 +48,39 @@ fn repository_of(url: &str) -> Option<Repository> {
 impl Checkout {
     pub fn of(folder: &Path) -> Result<Self> {
         let git = Git::at(folder);
+        let mut remotes = Vec::new();
         let mut repositories: Vec<Repository> = Vec::new();
         for line in git.line(["remote", "--verbose"])?.lines() {
             let url = line
                 .strip_suffix(" (fetch)")
                 .and_then(|line| line.split_once('\t'));
-            let Some(found) = url.and_then(|(_, url)| repository_of(url)) else {
+            let found = url.and_then(|(name, url)| Some((name, repository_of(url)?)));
+            let Some((name, found)) = found else {
                 continue;
             };
             if !repositories.iter().any(|known| known.is_same(&found)) {
-                repositories.push(found);
+                repositories.push(found.clone());
             }
+            remotes.push(Remote {
+                name: name.to_owned(),
+                repository: found,
+            });
         }
         let branch = git.line(["symbolic-ref", "--quiet", "--short", "HEAD"]);
         Ok(Self {
             folder: folder.to_owned(),
+            remotes,
             repositories,
             branch: branch.ok(),
         })
+    }
+
+    pub fn keep_hosts(&mut self, is_served: impl Fn(&str) -> bool) {
+        self.repositories
+            .retain(|repository| is_served(repository.host()));
+        let known = &self.repositories;
+        self.remotes
+            .retain(|remote| known.iter().any(|known| known.is_same(&remote.repository)));
     }
 
     pub fn has(&self, repository: &Repository) -> bool {

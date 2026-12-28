@@ -941,12 +941,18 @@ impl ThreadView {
 
             ItemKind::UserMessage {
                 text,
-                origin: Some(origin @ (Origin::Reports { .. } | Origin::PullRequest { .. })),
+                origin:
+                    Some(
+                        origin @ (Origin::Reports { .. }
+                        | Origin::PullRequest { .. }
+                        | Origin::NewPullRequest { .. }),
+                    ),
                 ..
             } => {
                 let label = SharedString::from(match origin {
                     Origin::Reports { chats } => family::reported_back(chats),
                     Origin::PullRequest { number, about } => format!("#{number}: {about}"),
+                    Origin::NewPullRequest { about } => about.clone(),
                     Origin::Chat { .. } => String::new(),
                 });
                 div()
@@ -985,7 +991,9 @@ impl ThreadView {
                         let title = self.known.read(cx).title_now(chat);
                         Some(family::sent_from(index, chat, title))
                     }
-                    Origin::Reports { .. } | Origin::PullRequest { .. } => None,
+                    Origin::Reports { .. }
+                    | Origin::PullRequest { .. }
+                    | Origin::NewPullRequest { .. } => None,
                 }))
                 .when(!attachments.is_empty(), |message| {
                     let known = self.known.read(cx);

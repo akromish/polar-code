@@ -11,11 +11,12 @@ use polar_terminal::{Command, Options, Terminal};
 
 use crate::background_view::BackgroundView;
 use crate::browser_view::{BrowserView, BrowserViewEvent};
-use crate::changes_view::ChangesView;
+use crate::changes_view::{ChangesEvent, ChangesView};
 use crate::family::{self, Family};
 use crate::file_view::FileView;
 use crate::files_view::{FilesView, FilesViewEvent};
-use crate::pull_view::{PULL_REQUEST, PullAsk, PullEvent, PullView};
+use crate::pull_attempt::PullAsk;
+use crate::pull_view::{PULL_REQUEST, PullEvent, PullView};
 use crate::terminal_view::{self, TerminalView, TerminalViewEvent};
 use crate::theme;
 use crate::thread::Thread;
@@ -683,17 +684,41 @@ impl Panel {
         self.show_surface(Surface::Subagents(cx.focus_handle()), cx);
     }
 
-    fn open_changes(&mut self, cx: &mut Context<Self>) {
+    fn open_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let thread = self.thread.clone();
         let found = self.find(|surface| matches!(surface, Surface::Changes(_)));
         let index = found.unwrap_or_else(|| {
             let view = cx.new(|cx| ChangesView::new(thread, cx));
-            let watching = cx.observe(&view, |_, _, cx| cx.notify());
-            self.push(Surface::Changes(view), vec![watching]);
+            let subscriptions = vec![
+                cx.observe(&view, |_, _, cx| cx.notify()),
+                cx.subscribe_in(&view, window, |this, view, event, window, cx| match event {
+                    ChangesEvent::Ask(ask) => cx.emit(PanelEvent::Pull(ask.clone())),
+                    ChangesEvent::Opened => this.show_what_was_opened(view, window, cx),
+                }),
+            ];
+            self.push(Surface::Changes(view), subscriptions);
             self.tabs.len() - 1
         });
         self.active = Some(index);
         cx.notify();
+    }
+
+    fn show_what_was_opened(
+        &mut self,
+        from: &Entity<ChangesView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_in_front =
+            matches!(self.active_surface(), Some(Surface::Changes(shown)) if shown == from);
+        if !is_in_front {
+            return;
+        }
+        let had_keyboard = from.read(cx).has_keyboard(window, cx);
+        self.open_pull(cx);
+        if had_keyboard {
+            self.focus(window, cx);
+        }
     }
 
     fn open_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -736,7 +761,7 @@ impl Panel {
             return;
         }
         match kind {
-            Kind::Changes => self.open_changes(cx),
+            Kind::Changes => self.open_changes(window, cx),
             Kind::Files => self.open_files(window, cx),
             Kind::Browser => return self.open_browser(window, cx),
             Kind::Terminal => return self.open_terminal(window, cx),

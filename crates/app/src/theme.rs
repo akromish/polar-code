@@ -170,6 +170,8 @@ pub const PROSE_SIZE: f32 = 15.;
 
 pub const PROSE_LINE_HEIGHT: f32 = 21.;
 
+pub const LABEL_LINE_HEIGHT: f32 = 18.;
+
 pub const TEXT_SIZE: f32 = 14.;
 
 pub const LABEL_SIZE: f32 = 13.;

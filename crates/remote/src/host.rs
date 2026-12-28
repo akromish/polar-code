@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
 use polar_core::delegation::Outline;
+use polar_core::pulls::{Attempt, Opening, Words};
 use polar_core::{
     Fate, FileLink, HarnessId, HarnessRegistry, Load, MessageSearch, PullReport, Query, Source,
     ThreadId, ThreadStore, Transcript, Version, carry, changes, files, paths, worktree,
@@ -705,6 +706,53 @@ impl Desk {
                 });
                 self.take(Box::new(move |engine| {
                     pulls::read_log(engine, &chat, job, told)
+                }));
+                None
+            }
+            Ask::PullOpening { chat, base } => {
+                let told = self.later(client, id, |found: Result<Option<Opening>, String>| {
+                    found.and_then(answer)
+                });
+                self.take(Box::new(move |engine| {
+                    pulls::prepare(engine, &chat, base, told);
+                }));
+                None
+            }
+            Ask::PullDraft { chat, base } => {
+                let told = self.later(client, id, |words: Result<Words, String>| {
+                    words.and_then(answer)
+                });
+                self.take(Box::new(move |engine| {
+                    pulls::draft(engine, &chat, base, told)
+                }));
+                None
+            }
+            Ask::PullOpen { chat, new } => {
+                let told = self.later(client, id, |done: Result<Attempt, String>| {
+                    done.and_then(answer)
+                });
+                self.take(Box::new(move |engine| {
+                    pulls::open_request(engine, &chat, new, told);
+                }));
+                None
+            }
+            Ask::PullPush(chat) => {
+                let told = self.later(client, id, |done: Result<Attempt, String>| {
+                    done.and_then(answer)
+                });
+                self.take(Box::new(move |engine| pulls::push(engine, &chat, told)));
+                None
+            }
+            Ask::PullStage(chat) => self
+                .apply(move |engine| pulls::stage(engine, &chat))
+                .map(answer),
+            Ask::PullStop(chat) => self
+                .apply(move |engine| pulls::stop(engine, &chat))
+                .map(answer),
+            Ask::PullTell { chat, message } => {
+                let told = self.later(client, id, |done: Result<(), String>| done.and_then(answer));
+                self.take(Box::new(move |engine| {
+                    pulls::tell(engine, &chat, message, told);
                 }));
                 None
             }

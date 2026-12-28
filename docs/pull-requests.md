@@ -1,8 +1,8 @@
 # Pull requests in Polar Code
 
-A plan, written 2026-12-24. The first three of its [steps](#steps) are built: seeing a request,
-handing what is wrong with it to the agent, merging it, and the Changes tab. Everything else here is still a plan. Where
-the two differ, `AGENTS.md` says how it is.
+A plan, written 2026-12-24. The first four of its [steps](#steps) are built: seeing a request,
+handing what is wrong with it to the agent, merging it, the Changes tab, and opening one.
+Following up is still a plan. Where the two differ, `AGENTS.md` says how it is.
 
 ## The idea
 
@@ -124,8 +124,9 @@ it is the whole of the chat's work, with the line numbers the files have now.
 
 ![The form for a new pull request](pull-requests/create-light.png)
 
-"Create pull request" stands at the right of the Changes tab's toolbar. It opens a form
-in the same tab:
+Along the bottom of the Changes tab stands what there is to open, "2 commits on polar/cache,
+3 files not committed", with "Create pull request" at the right. It opens a form in the same
+tab:
 
 - The base branch, the title, the description, and a "Draft" switch.
 - What is not committed yet, each file with a check, and the commit message. This is
@@ -143,8 +144,8 @@ Then the app commits, pushes and opens the request, and says which of these it i
 If one fails, the ones before it stay done, and the form says what git said. Hooks run
 as always. "Fix with the agent" puts a hook's complaint into the chat.
 
-In a shared checkout with uncommitted files, or on the default branch, the button says
-"Ask for a pull request" and sends the agent a message instead.
+In a shared checkout with uncommitted files, or on the default branch, the line says so, the
+button is "Ask for a pull request", and it sends the agent a message instead.
 
 ### Merging
 
@@ -213,7 +214,7 @@ instructions.
 
 ## Tools for the agent
 
-Four more tools on the `polar` server. The first two that are built, reading and merging, are
+Four more tools on the `polar` server. The three that are built, all but following, are
 always listed: a chat usually has no request yet when its session starts, and the list is
 settled then.
 
@@ -235,14 +236,15 @@ app finds the request.
 | Place | What |
 | --- | --- |
 | `core/src/program.rs` | Running a program with a time limit, `Cancel` and its group stopped together. Taken out of `git.rs`, which keeps git's own rules |
-| `core/src/changes.rs` | The base of a branch (`changes/base.rs`), its diff, what is not committed. From step 4 committing chosen files and pushing |
+| `core/src/changes.rs` | The base of a branch (`changes/base.rs`), its diff, what is not committed |
+| `core/src/pulls/publish.rs`, `opening.rs` | What there is to open, committing chosen files, pushing; the form's rules, the prompt for its words, the stages and what a failure says |
+| `core/src/login.rs` | The environment of a login shell, for hooks |
 | `core/src/pulls.rs` | `PullRequest` and `PullLink`; `verdict()`, the table above; `follow_up()`, which takes the last state, the new one and the time, and says what to tell the agent; the messages. No processes and no clock, so all of it is tested as plain functions |
 | `crates/forge` (new) | The `Forge` trait and `GitHub`: runs `gh`, reads its JSON. No GPUI. Knows nothing about chats |
 | `engine/src/pulls.rs` | When to look, what to do with the news, and carrying out a `PullAction`. Written against `Office`, so the app and the host share it |
-| `app` | `pull_view.rs`, `changes_view.rs`, and the words in the header and the sidebar. They only draw |
+| `app` | `pull_view.rs`, `changes_view.rs`, `pull_form.rs`, `pull_attempt.rs`, and the words in the header and the sidebar. They only draw |
 
-The `Forge` trait has `serves`, `find`, `read`, `log` and `change` today, and step 4 adds
-`create`. `change` takes one of merge, auto-merge on or off, mark as ready and update the
+The `Forge` trait has `serves`, `find`, `read`, `log`, `create` and `change`. `change` takes one of merge, auto-merge on or off, mark as ready and update the
 branch. GitLab, if it comes, needs its own words, "merge request" and "!". The UI is to ask
 the request what it allows, never which host it is on.
 
@@ -284,7 +286,10 @@ connected.
 `Ask::Pull` and `Ask::PullLog` read, and `Ask::PullStep` has the agent asked. The phrase is
 in the chat's `meta.json`, which the app is sent anyway, so the sidebar needs no further
 question. `Ask::PullChange` changes something on GitHub, and `Ask::AfterAMerge` tells the
-machine whether a merge completes the chat.
+machine whether a merge completes the chat. `Ask::PullOpening` says what there is to open,
+`Ask::PullDraft` has a model write the words, `Ask::PullOpen` and `Ask::PullPush` carry it out,
+`Ask::PullStage` says how far that is, `Ask::PullStop` ends it and `Ask::PullTell` gives the
+agent a message about it.
 
 An action that is repeated after a lost connection is done once, as all of them are. Two are
 safe even without that: creating looks for an open request first, and gives up if that look
@@ -309,8 +314,7 @@ logs are not saved, apart from what is sent to the agent, which is in the log li
 
 - **The app opened from Finder has a short `PATH`.** A commit hook that needs `node` would
   fail in the app and work in the terminal. Commits and pushes therefore run in the
-  environment of a login shell, which `remote/src/daemon.rs` already knows how to read; that
-  moves to `core`.
+  environment of a login shell, which `core/src/login.rs` reads.
 - **A comment on a public repository can hold instructions for the agent.** Hence the rule
   about who is heard, checked with GitHub's permission for that person and not by the label
   beside their name. The user still sees every comment.
@@ -339,8 +343,8 @@ Each is useful alone, works for chats on other machines, and comes with its test
    completing the chat, the branch that goes after a squash merge, and the tools
    `pull_request_read` and `pull_request_merge`.
 3. **Review it.** The Changes tab.
-4. **Open it.** The form, the draft by the model, commit and push, and `pull_request_create`.
-   Until then "2 commits not pushed" has no button.
+4. **Open it.** The form, the draft by the model, commit and push, "Push" beside "2 commits not
+   pushed", and `pull_request_create`.
 5. **Follow it.** The switch, its limits, and `pull_request_follow`.
 6. **Later, if wanted.** Reply and resolve, a chat started on somebody else's request, and
    GitLab.
@@ -372,5 +376,6 @@ because it closes the loop for those.
 - Whether a check can be told to be required in a repository with rulesets instead of branch
   protection.
 - How the tab looks. The two pictures here are drawings. The app's own are made by
-  `cargo test -p polar-code snapshot` on a Mac: `pull-request*.png` and
+  `cargo test -p polar-code snapshot` on a Mac: `pull-request*.png`, `changes-*.png` and
   `panel-pull-request.png`.
+- Opening a request on the real GitHub. It was only tried against a stand-in.

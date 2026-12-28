@@ -8,6 +8,16 @@ if [ "$1 $2 $3" != "api --hostname github.com" ]; then
   echo "unexpected: $*" >&2
   exit 64
 fi
+if [ "$4 $5 $6" = "--method POST repos/acme/app/pulls" ]; then
+  case "$(cat)" in
+    *'"head":"taken"'*)
+      echo '{"message":"Validation Failed","errors":[{"message":"A pull request already exists for acme:taken."}]}'
+      echo "gh: Validation Failed (HTTP 422)" >&2
+      exit 1 ;;
+  esac
+  echo '{"number":43,"state":"open"}'
+  exit
+fi
 if [ "$4" != graphql ]; then
   echo "$4"
   exit

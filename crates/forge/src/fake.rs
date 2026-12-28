@@ -1,7 +1,7 @@
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use polar_core::pulls::{Gate, Merging, Method, PullChange, Review, State, Trouble};
+use polar_core::pulls::{Gate, Merging, Method, NewRequest, PullChange, Review, State, Trouble};
 use polar_core::{PullRequest, Repository};
 
 use crate::{Budget, Forge, Found, Read};
@@ -19,6 +19,7 @@ struct Inner {
     looked_up: Vec<String>,
     reads: usize,
     changes: Vec<PullChange>,
+    created: Vec<NewRequest>,
     loses_answers: bool,
     held: Option<Receiver<()>>,
 }
@@ -83,6 +84,10 @@ impl FakeForge {
 
     pub fn changes(&self) -> Vec<PullChange> {
         self.inner().changes.clone()
+    }
+
+    pub fn created(&self) -> Vec<NewRequest> {
+        self.inner().created.clone()
     }
 
     pub fn hold_next_read(&self) -> Sender<()> {
@@ -154,6 +159,31 @@ impl Forge for FakeForge {
         Ok(format!(
             "job {job}\n##[error]Process completed with exit code 1.\n"
         ))
+    }
+
+    fn create(&self, new: &NewRequest, _: &Repository) -> Result<u64, Trouble> {
+        let mut inner = self.inner();
+        if let Some(trouble) = &inner.trouble {
+            return Err(trouble.clone());
+        }
+        inner.created.push(new.clone());
+        let numbers = inner.requests.iter().map(|request| request.number);
+        let number = numbers.max().unwrap_or(41) + 1;
+        inner.requests.push(PullRequest {
+            id: format!("PR_{number}"),
+            repository: new.repository.clone(),
+            number,
+            title: new.title.clone(),
+            text: new.text.clone(),
+            is_draft: new.is_draft,
+            branch: new.branch.clone(),
+            base: new.base.clone(),
+            ..Self::request()
+        });
+        match inner.loses_answers {
+            true => Err(Trouble::Failed("the connection was reset".into())),
+            false => Ok(number),
+        }
     }
 
     fn change(&self, request: &PullRequest, change: &PullChange) -> Result<(), Trouble> {

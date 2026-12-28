@@ -191,10 +191,12 @@ impl Engine {
     }
 
     pub fn is_idle(&self) -> bool {
-        self.open.values().all(|open| {
+        let mut open = self.open.values();
+        let is_at_rest = open.all(|open| {
             let state = open.chat.state();
             !state.is_busy() && state.background().is_idle()
-        })
+        });
+        is_at_rest && !self.pulls.is_at_work()
     }
 
     pub fn meta(&self, id: &ThreadId) -> Option<&ThreadMeta> {

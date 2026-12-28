@@ -17,6 +17,9 @@ use polar_forge::{Budget, FakeForge};
 use polar_harness_replay::ReplayHarness;
 use polar_mcp::{Call, Content, PullTool, Request, ToolOutput};
 
+#[path = "pulls/opening.rs"]
+mod opening;
+
 const PATIENCE: Duration = Duration::from_secs(10);
 const BRANCH: &str = "polar/cache";
 const MINUTE: u64 = 60_000;
@@ -51,6 +54,10 @@ fn git(folder: &Path, args: &[&str]) {
 }
 
 fn rig(script: &str) -> Rig {
+    rig_that_writes(script, None)
+}
+
+fn rig_that_writes(script: &str, reply: Option<&str>) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("app");
     std::fs::create_dir(&folder).unwrap();
@@ -64,7 +71,10 @@ fn rig(script: &str) -> Rig {
         &["update-ref", "refs/remotes/origin/polar/cache", "HEAD"],
     );
     let mut harnesses = HarnessRegistry::default();
-    let replay = ReplayHarness::from_jsonl(script, Duration::from_millis(2)).unwrap();
+    let mut replay = ReplayHarness::from_jsonl(script, Duration::from_millis(2)).unwrap();
+    if let Some(reply) = reply {
+        replay = replay.with_title(reply);
+    }
     harnesses.register(Arc::new(replay));
     let forge = Arc::new(FakeForge::default());
     let (sender, inputs) = mpsc::channel();

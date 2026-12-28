@@ -3,12 +3,12 @@ use std::time::Duration;
 
 use gpui::{Context, Window};
 use polar_core::pulls::{self, Tone};
-use polar_core::{MergedChats, PullReport, ThreadId, ThreadMeta, now_millis};
+use polar_core::{MergedChats, ThreadId, ThreadMeta, now_millis};
 use polar_engine::pulls as following;
 use polar_remote::Ask;
 
 use super::{RowStatus, Workspace};
-use crate::pull_view::{Answer, PullAsk};
+use crate::pull_attempt::{Answer, PullAsk};
 use crate::theme;
 use crate::thread::NOT_CONNECTED;
 
@@ -36,6 +36,13 @@ fn pass_on<T: 'static>(
         answer.send(told).await.ok();
     })
     .detach();
+}
+
+fn tell<T: Send + 'static>(answer: &Answer<T>) -> following::Told<Result<T, String>> {
+    let answer = answer.clone();
+    Box::new(move |told| {
+        answer.try_send(told).ok();
+    })
 }
 
 impl Workspace {
@@ -116,37 +123,64 @@ impl Workspace {
                     let change = change.clone();
                     pass_on(link.ask(Ask::PullChange { chat, change }).get(), answer, cx);
                 }
+                PullAsk::Prepare { base, answer } => {
+                    let base = base.clone();
+                    pass_on(link.ask(Ask::PullOpening { chat, base }).get(), answer, cx);
+                }
+                PullAsk::Draft { base, answer } => {
+                    let base = base.clone();
+                    pass_on(link.ask(Ask::PullDraft { chat, base }).get(), answer, cx);
+                }
+                PullAsk::Open { new, answer } => {
+                    let new = (**new).clone();
+                    pass_on(link.ask(Ask::PullOpen { chat, new }).get(), answer, cx);
+                }
+                PullAsk::Push { answer } => {
+                    pass_on(link.ask(Ask::PullPush(chat)).get(), answer, cx);
+                }
+                PullAsk::Stage { answer } => {
+                    pass_on(link.ask(Ask::PullStage(chat)).get(), answer, cx);
+                }
+                PullAsk::Stop { answer } => {
+                    pass_on(link.ask(Ask::PullStop(chat)).get(), answer, cx);
+                }
+                PullAsk::Tell { message, answer } => {
+                    let message = message.clone();
+                    pass_on(link.ask(Ask::PullTell { chat, message }).get(), answer, cx);
+                }
             };
         }
         let desk = &mut self.desk(window, cx);
         match ask {
             PullAsk::Look { refresh, answer } => {
-                let answer = answer.clone();
-                let told = move |report: PullReport| {
-                    answer.try_send(Ok(report)).ok();
-                };
-                following::look(desk, id, *refresh, Some(Box::new(told)));
+                let told = tell(answer);
+                let told = Box::new(move |report| told(Ok(report)));
+                following::look(desk, id, *refresh, Some(told));
             }
             PullAsk::Step { step, answer } => {
-                let answer = answer.clone();
-                let told = move |done| {
-                    answer.try_send(done).ok();
-                };
-                following::ask_the_agent(desk, id, *step, Box::new(told));
+                following::ask_the_agent(desk, id, *step, tell(answer));
             }
-            PullAsk::Log { job, answer } => {
-                let answer = answer.clone();
-                let told = move |log| {
-                    answer.try_send(log).ok();
-                };
-                following::read_log(desk, id, *job, Box::new(told));
-            }
+            PullAsk::Log { job, answer } => following::read_log(desk, id, *job, tell(answer)),
             PullAsk::Change { change, answer } => {
-                let answer = answer.clone();
-                let told = move |changed| {
-                    answer.try_send(changed).ok();
-                };
-                following::change_request(desk, id, change.clone(), Box::new(told));
+                following::change_request(desk, id, change.clone(), tell(answer));
+            }
+            PullAsk::Prepare { base, answer } => {
+                following::prepare(desk, id, base.clone(), tell(answer));
+            }
+            PullAsk::Draft { base, answer } => {
+                following::draft(desk, id, base.clone(), tell(answer));
+            }
+            PullAsk::Open { new, answer } => {
+                following::open_request(desk, id, (**new).clone(), tell(answer));
+            }
+            PullAsk::Push { answer } => following::push(desk, id, tell(answer)),
+            PullAsk::Stage { answer } => tell(answer)(Ok(following::stage(desk, id))),
+            PullAsk::Stop { answer } => {
+                following::stop(desk, id);
+                tell(answer)(Ok(()));
+            }
+            PullAsk::Tell { message, answer } => {
+                following::tell(desk, id, message.clone(), tell(answer));
             }
         }
     }
@@ -159,5 +193,12 @@ fn refuse(ask: &PullAsk, problem: &str) {
         PullAsk::Step { answer, .. } => answer.try_send(Err(problem)).ok(),
         PullAsk::Log { answer, .. } => answer.try_send(Err(problem)).ok(),
         PullAsk::Change { answer, .. } => answer.try_send(Err(problem)).ok(),
+        PullAsk::Prepare { answer, .. } => answer.try_send(Err(problem)).ok(),
+        PullAsk::Draft { answer, .. } => answer.try_send(Err(problem)).ok(),
+        PullAsk::Open { answer, .. } => answer.try_send(Err(problem)).ok(),
+        PullAsk::Push { answer } => answer.try_send(Err(problem)).ok(),
+        PullAsk::Stage { answer } => answer.try_send(Err(problem)).ok(),
+        PullAsk::Stop { answer } => answer.try_send(Err(problem)).ok(),
+        PullAsk::Tell { answer, .. } => answer.try_send(Err(problem)).ok(),
     };
 }

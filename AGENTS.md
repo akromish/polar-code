@@ -1300,7 +1300,7 @@ question and the copying. `carry/tests.rs` tests it on real git.
 
 ## Pull requests
 
-`docs/pull-requests.md` is the plan; its first three steps are built. `core`'s `pulls`
+`docs/pull-requests.md` is the plan; its first four steps are built. `core`'s `pulls`
 module holds the rules, `crates/forge` asks GitHub, `engine`'s `pulls.rs` decides when to
 look and carries a step out, and `pull_view.rs` draws the tab.
 `engine/tests/pulls.rs` and `snapshot/pulls.rs` test them.
@@ -1326,8 +1326,8 @@ look and carries a step out, and `pull_view.rs` draws the tab.
 - A step reads the request again before it sends anything, and sends nothing if the
   request has changed. It only writes to the chat, like a message of the user's, and is
   marked with `Origin::PullRequest`.
-- `Verdict::next` is the one step offered: `Ask` sends the agent a message, the others are
-  a `PullChange` on GitHub. `PullRequest::can_be_merged` looks past open comments, so "Merge"
+- `Verdict::next` is the one step offered: `Ask` sends the agent a message, `Push` pushes the
+  branch, the others are a `PullChange` on GitHub. `PullRequest::can_be_merged` looks past open comments, so "Merge"
   can stand beside "Address comments". Which steps there are comes from what GitHub allows the
   user (`Merging`), never from the host's name.
 - `change_request` alone changes something on GitHub, for the button, for an app on another
@@ -1344,7 +1344,7 @@ look and carries a step out, and `pull_view.rs` draws the tab.
   is only here. That happens at most once, not if the user has written since, and is not
   remembered over a restart. `merged_chats` on `keep` turns it off; the app tells each
   machine with `Ask::AfterAMerge`.
-- `pull_request_read` and `pull_request_merge` are `core`'s rules again, for the agent of the
+- `pull_request_read`, `pull_request_create` and `pull_request_merge` are `core`'s rules again, for the agent of the
   chat only. They are always listed, because a chat has no request yet when its session
   starts. The merge goes through the permission mode, and is refused if the checkout has work
   that is not in the request, where the button only warns.
@@ -1359,6 +1359,42 @@ look and carries a step out, and `pull_view.rs` draws the tab.
   what people wrote; use those as soon as there are any.
 - `POLAR_CODE_PULL_REQUEST=<address> cargo test -p polar-forge -- --ignored live` reads one
   real request with the user's `gh`. It changes nothing.
+
+### Opening one
+
+`core`'s `pulls/publish.rs` does the git work and `pulls/opening.rs` holds the rules and the
+words. `engine`'s `pulls/opening.rs` carries it out, `pull_form.rs` draws the form in the Changes
+tab, and `pull_attempt.rs` draws what the form and "Push" share: the stage, Stop and what went
+wrong. `publish/tests.rs`, `engine/tests/pulls/opening.rs` and `snapshot/opening.rs` test them.
+
+- `Checkout::opening` says what there is to open, or `None` where there is nothing: no commit and
+  no changed file, or no repository on GitHub. `Opening::blocked` says why only the agent can do
+  it. In a shared folder that is so once a file is not committed, because it may be another chat's.
+- It commits exactly the files that were shown and chosen, with `git commit --only`, and leaves
+  the user's index as it was, also after a failure. Hooks run, and nothing goes around one.
+- It pushes only the branch that is checked out, under its own name, and never by force. "Push"
+  refuses if another branch than the request's is checked out.
+- The request goes to the remote that `gh repo set-default` names, else to `upstream`, else to
+  where the branch is pushed. The form names it if it is another repository than the branch's.
+- Everything is looked at again before the first step, and refused if it is no longer what the form
+  showed. `Forge::find` is asked before anything is committed, so a missing sign-in costs
+  nothing, and a request that is there already is shown and not opened twice. If the answer to
+  creating one is lost, `find` decides.
+- What was done stays done after a failure (`Failure::stage`). A chat has one attempt at a time
+  (`Known::job`), and a host with one is not idle.
+- There is no time limit on a commit or a push, because signing may wait for a touch and a hook
+  may run the tests. Stop ends it, with the programs it started.
+- Commits and pushes run in the environment of a login shell (`core`'s `login`), or a hook would
+  not find what it finds in a terminal. The app starts itself with `environment` in that shell and
+  reads what it prints, once, when it is first needed. The host has that environment already.
+- `Words` come from the model that names chats (`writer_for`), with the diff, the first message,
+  the last answer, earlier commits and the repository's template in a tag they cannot close.
+  Without a model it is the chat's title and the template. They only fill fields that are empty.
+- `ChangesView` asks what there is to open when the changes, the links or the chat's work change,
+  and every ten seconds. The form gets each answer too, so its files are those of now.
+- `pull_request_create` pushes what is committed and opens a request, and commits nothing: the
+  agent commits by itself. It may do so in a shared folder, but not from the default branch.
+- What the app sends the agent about this is marked with `Origin::NewPullRequest`.
 
 ## The agent's tools for the panel
 
@@ -1477,7 +1513,7 @@ look and carries a step out, and `pull_view.rs` draws the tab.
 - `beside` in `meta.json` makes a chat a side chat: the `chat` it stands beside, which
   may have been deleted, and `was_read`, whether what was said there was handed over.
 - A user message in the log has an `origin` if the user did not write it: another
-  chat, the reports of several, or a button about the chat's pull request.
+  chat, the reports of several, or a button about the chat's pull request or a new one.
 - `pull_requests` in `meta.json` names the requests of a chat: the repository as
   `host/owner/name`, the number, the branch, and how each stood when it was last read. It is
   left out when empty. Comments, checks and logs are never saved.

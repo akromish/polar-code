@@ -1,4 +1,4 @@
-{"protocol":7}
+{"protocol":8}
 {"to_host":{"hello":{"protocol":7,"client":"c-1","folder":"~/git","naming":{"harness":"claude","model":"off"}}}}
 {"to_host":"status"}
 {"to_host":{"retire":{"only_if_idle":true}}}
@@ -54,6 +54,14 @@
 {"to_host":{"ask":{"id":47,"settled":1,"ask":{"pull":{"chat":"019b0000-0000-7000-8000-000000000001","refresh":true}}}}}
 {"to_host":{"ask":{"id":48,"settled":1,"ask":{"pull_step":{"chat":"019b0000-0000-7000-8000-000000000001","step":"fix_checks"}}}}}
 {"to_host":{"ask":{"id":49,"settled":1,"ask":{"pull_log":{"chat":"019b0000-0000-7000-8000-000000000001","job":7}}}}}
+{"to_host":{"ask":{"id":49,"settled":1,"ask":{"pull_opening":{"chat":"019b0000-0000-7000-8000-000000000001"}}}}}
+{"to_host":{"ask":{"id":49,"settled":1,"ask":{"pull_opening":{"chat":"019b0000-0000-7000-8000-000000000001","base":"main"}}}}}
+{"to_host":{"ask":{"id":49,"settled":1,"ask":{"pull_draft":{"chat":"019b0000-0000-7000-8000-000000000001","base":"main"}}}}}
+{"to_host":{"ask":{"id":49,"settled":1,"ask":{"pull_open":{"chat":"019b0000-0000-7000-8000-000000000001","new":{"repository":"github.com/acme/app","branch":"polar/cache","base":"main","title":"Add a cache","text":"It was slow.","is_draft":true,"commit":{"files":["src/cache.rs"],"message":"Add a cache"}}}}}}}
+{"to_host":{"ask":{"id":49,"settled":1,"ask":{"pull_push":"019b0000-0000-7000-8000-000000000001"}}}}
+{"to_host":{"ask":{"id":49,"settled":1,"ask":{"pull_stage":"019b0000-0000-7000-8000-000000000001"}}}}
+{"to_host":{"ask":{"id":49,"settled":1,"ask":{"pull_stop":"019b0000-0000-7000-8000-000000000001"}}}}
+{"to_host":{"ask":{"id":49,"settled":1,"ask":{"pull_tell":{"chat":"019b0000-0000-7000-8000-000000000001","message":{"text":"Open a pull request.","origin":{"type":"new_pull_request","about":"Asked for a pull request"}}}}}}}
 {"to_host":{"ask":{"id":50,"settled":1,"ask":{"after_a_merge":"keep"}}}}
 {"to_host":{"ask":{"id":51,"settled":1,"ask":{"pull_change":{"chat":"019b0000-0000-7000-8000-000000000001","change":{"merge":{"method":"squash","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}}}}}
 {"to_host":{"ask":{"id":52,"settled":1,"ask":{"pull_change":{"chat":"019b0000-0000-7000-8000-000000000001","change":{"merge_when_ready":{"method":"rebase","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}}}}}

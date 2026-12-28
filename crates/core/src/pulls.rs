@@ -7,10 +7,16 @@ use crate::event::{Item, ItemKind, ToolStatus};
 
 mod checkout;
 mod merging;
+mod opening;
+mod publish;
 mod request;
 
 pub use checkout::Checkout;
 pub use merging::{Merging, Method, Proposal, PullChange};
+pub use opening::{
+    Attempt, Blocked, Failure, FileToCommit, Material, NewCommit, NewRequest, Opening, Said, Stage,
+    Words, ask_for_one, prompt_for,
+};
 pub use request::{FailedCheck, end_of_log, quoted, request_for, written};
 
 const OPENS_A_PULL_REQUEST: &str = "gh pr create";
@@ -394,6 +400,7 @@ impl Step {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Next {
     Ask(Step),
+    Push,
     MarkAsReady,
     UpdateBranch,
     Merge,
@@ -403,6 +410,7 @@ impl Next {
     pub fn label(self) -> &'static str {
         match self {
             Self::Ask(step) => step.label(),
+            Self::Push => "Push",
             Self::MarkAsReady => "Mark as ready",
             Self::UpdateBranch => "Update branch",
             Self::Merge => "Merge",
@@ -478,7 +486,7 @@ impl PullRequest {
             ("Closed".to_owned(), Tone::Quiet, None)
         } else if not_pushed > 0 {
             let says = counted(not_pushed, "commit not pushed", "commits not pushed");
-            (says, Tone::Notable, None)
+            (says, Tone::Notable, Some(Next::Push))
         } else if self.is_queued {
             ("In the merge queue".to_owned(), Tone::Quiet, None)
         } else if self.gate == Gate::Conflicts {
@@ -773,6 +781,7 @@ pub(crate) mod tests {
         let mut request = request();
         queued(&mut request);
         assert_eq!(request.verdict(1).says, "1 commit not pushed");
+        assert_eq!(request.verdict(1).next, Some(Next::Push));
         assert_eq!(request.verdict(2).tone, Tone::Notable);
         request.state = State::Closed;
         assert_eq!(request.verdict(2).says, "Closed");

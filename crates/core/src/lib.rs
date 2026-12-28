@@ -14,6 +14,7 @@ pub mod handoff;
 pub mod harness;
 pub mod image_marks;
 pub mod load;
+pub mod login;
 pub mod message;
 pub mod mirror;
 pub mod model;
@@ -59,6 +60,7 @@ pub use harness::{
 };
 pub use image_marks::{image_mark, image_marks, renumbered};
 pub use load::Load;
+pub use login::Environment;
 pub use message::{ImageUpload, Message, Upload};
 pub use mirror::{Applied, ItemPatch, Patch, Publisher, Snapshot, Standing};
 pub use model::{Effort, Model, ModelChoice, ModelPick, Prompt, RunSettings, Toggle};

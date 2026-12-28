@@ -1,27 +1,31 @@
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, KeyDownEvent, ListAlignment, ListOffset,
-    ListState, MouseButton, MouseDownEvent, MouseMoveEvent, Role, SharedString, Task, WeakEntity,
-    Window, div, list, prelude::*, px,
+    AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent, ListAlignment,
+    ListOffset, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, Role, SharedString,
+    Subscription, Task, WeakEntity, Window, div, list, prelude::*, px,
 };
-use polar_core::FileLink;
 use polar_core::changes::{
     ChangedFile, Changes, DiffLine, How, LineKind, Look, Shown, Side, Wanted, lines_of,
 };
+use polar_core::pulls::{Opening, PullLink, ask_for_one};
+use polar_core::{FileLink, Message};
 
 use crate::panel::WORKTREE_IS_AWAY;
+use crate::pull_attempt::{AttemptEvent, PullAsk, PullAttempt, answered};
+use crate::pull_form::{FormEvent, PullForm};
 use crate::theme;
 use crate::thread::Thread;
-use crate::ui::{self, Icon, OpenFile, compact_icon_button, control, pane, segments};
+use crate::ui::{self, Icon, OpenFile, button, compact_icon_button, control, pane, segments};
 
 pub const CONTEXT: &str = "ChangesView";
 pub const LOOK_AGAIN: Duration = Duration::from_secs(2);
 const TIMES_AS_LONG: u32 = 10;
+const PREPARE_AGAIN: Duration = Duration::from_secs(10);
 const OVERDRAW: f32 = 600.;
 const LINES_THAT_START_OPEN: usize = 400;
 const FILE_ROW_HEIGHT: f32 = 36.;
@@ -53,6 +57,24 @@ impl Chosen {
     }
 }
 
+pub enum ChangesEvent {
+    Ask(PullAsk),
+    Opened,
+}
+
+#[derive(PartialEq)]
+struct Situation {
+    mark: Option<u64>,
+    links: Vec<PullLink>,
+    is_busy: bool,
+}
+
+struct Form {
+    view: Entity<PullForm>,
+    is_shown: bool,
+    _events: Subscription,
+}
+
 pub struct ChangesView {
     thread: Entity<Thread>,
     side: Side,
@@ -65,11 +87,30 @@ pub struct ChangesView {
     is_choosing: bool,
     is_drawn: bool,
     focus_handle: FocusHandle,
+    opening: Option<Opening>,
+    prepared: Option<(Situation, Instant)>,
+    is_preparing: bool,
+    is_outdated: bool,
+    form: Option<Form>,
+    asking: Entity<PullAttempt>,
+    was_asked: bool,
     _watch: Task<()>,
+    _asking: [Subscription; 2],
 }
+
+impl EventEmitter<ChangesEvent> for ChangesView {}
 
 impl ChangesView {
     pub fn new(thread: Entity<Thread>, cx: &mut Context<Self>) -> Self {
+        let asking = cx.new(|_| PullAttempt::default());
+        let _asking = [
+            cx.observe(&asking, |_, _, cx| cx.notify()),
+            cx.subscribe(&asking, |this, _, event, cx| match event {
+                AttemptEvent::Ask(ask) => cx.emit(ChangesEvent::Ask(ask.clone())),
+                AttemptEvent::Told => this.was_asked = true,
+                AttemptEvent::Done(_) | AttemptEvent::Failed => {}
+            }),
+        ];
         Self {
             thread,
             side: Side::default(),
@@ -82,12 +123,153 @@ impl ChangesView {
             is_choosing: false,
             is_drawn: true,
             focus_handle: cx.focus_handle(),
+            opening: None,
+            prepared: None,
+            is_preparing: false,
+            is_outdated: false,
+            form: None,
+            asking,
+            was_asked: false,
             _watch: cx.spawn(async move |this, cx| watch(this, cx).await),
+            _asking,
         }
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        match self.form_shown().cloned() {
+            Some(form) => form.update(cx, |form, cx| form.focus(window, cx)),
+            None => window.focus(&self.focus_handle, cx),
+        }
+    }
+
+    fn form_shown(&self) -> Option<&Entity<PullForm>> {
+        let form = self.form.as_ref().filter(|form| form.is_shown)?;
+        Some(&form.view)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn form(&self) -> Option<Entity<PullForm>> {
+        self.form_shown().cloned()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn opening(&self) -> Option<&Opening> {
+        self.opening.as_ref()
+    }
+
+    fn situation(&self, cx: &App) -> Situation {
+        let state = self.thread.read(cx).state();
+        Situation {
+            mark: self.changes.as_ref().map(|changes| changes.mark()),
+            links: state.meta().pull_requests.clone(),
+            is_busy: state.is_busy(),
+        }
+    }
+
+    fn prepare_when_due(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let situation = self.situation(cx);
+        self.was_asked &= situation.is_busy;
+        let is_known = self.prepared.as_ref().is_some_and(|(then, at)| {
+            *then == situation && now.duration_since(*at) < PREPARE_AGAIN
+        });
+        if is_known {
+            return;
+        }
+        self.prepared = Some((situation, now));
+        match self.changes.is_some() {
+            true => self.prepare(cx),
+            false => self.opening = None,
+        }
+    }
+
+    fn prepare(&mut self, cx: &mut Context<Self>) {
+        if self.is_preparing {
+            self.is_outdated = true;
+            return;
+        }
+        self.is_preparing = true;
+        self.is_outdated = false;
+        let form = self.form.as_ref();
+        let base = form.map(|form| form.view.read(cx).base().to_owned());
+        let answer = answered(cx, |this: &mut Self, answer, cx| {
+            this.is_preparing = false;
+            if this.is_outdated {
+                return this.prepare(cx);
+            }
+            if let Ok(opening) = answer {
+                this.prepared_for(opening, cx);
+            }
+        });
+        cx.emit(ChangesEvent::Ask(PullAsk::Prepare { base, answer }));
+    }
+
+    fn prepared_for(&mut self, opening: Option<Opening>, cx: &mut Context<Self>) {
+        self.opening = opening;
+        if let (Some(form), Some(opening)) = (&self.form, &self.opening) {
+            let opening = opening.clone();
+            form.view.update(cx, |form, cx| form.show(opening, cx));
+        }
+    }
+
+    pub(crate) fn open_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(opening) = self.opening.clone() else {
+            return;
+        };
+        self.chosen = None;
+        let form = match self.form.take() {
+            Some(form) => Form {
+                is_shown: true,
+                ..form
+            },
+            None => self.new_form(opening, window, cx),
+        };
+        form.view.update(cx, |form, cx| form.focus(window, cx));
+        self.form = Some(form);
+        cx.notify();
+    }
+
+    fn new_form(&mut self, opening: Opening, window: &mut Window, cx: &mut Context<Self>) -> Form {
+        let thread = self.thread.clone();
+        let view = cx.new(|cx| PullForm::new(thread, opening, window, cx));
+        let _events = cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
+            FormEvent::Ask(ask) => cx.emit(ChangesEvent::Ask(ask.clone())),
+            FormEvent::Look => this.prepare(cx),
+            FormEvent::Back => this.close_form(window, cx),
+            FormEvent::Opened => {
+                let had_keyboard = this.has_keyboard(window, cx);
+                this.form = None;
+                this.opening = None;
+                if had_keyboard {
+                    window.focus(&this.focus_handle, cx);
+                }
+                this.prepare(cx);
+                cx.emit(ChangesEvent::Opened);
+                cx.notify();
+            }
+        });
+        view.update(cx, |form, cx| form.write(window, cx));
+        Form {
+            view,
+            is_shown: true,
+            _events,
+        }
+    }
+
+    pub(crate) fn close_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(form) = &mut self.form {
+            form.is_shown = false;
+        }
         window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn ask_for_a_pull_request(&mut self, cx: &mut Context<Self>) {
+        let message: Option<Message> = self.opening.as_ref().map(ask_for_one);
+        if let Some(message) = message {
+            let asking = self.asking.clone();
+            asking.update(cx, |asking, cx| asking.ask_the_agent(message, cx));
+        }
     }
 
     pub fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
@@ -146,6 +328,11 @@ impl ChangesView {
     fn saw(&mut self, look: Result<Look>, cx: &mut Context<Self>) {
         self.is_drawn = false;
         cx.notify();
+        self.take_in(look, cx);
+        self.prepare_when_due(cx);
+    }
+
+    fn take_in(&mut self, look: Result<Look>, cx: &Context<Self>) {
         let instead = match look {
             Ok(Look::Same) => return,
             Ok(Look::Changes(changes)) => {
@@ -348,6 +535,9 @@ impl ChangesView {
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let modifiers = event.keystroke.modifiers;
+        if self.form_shown().is_some() {
+            return;
+        }
         if modifiers.platform || modifiers.control || modifiers.alt {
             return;
         }
@@ -571,6 +761,39 @@ impl ChangesView {
             })
     }
 
+    fn render_opening(&self, opening: &Opening, cx: &mut Context<Self>) -> Div {
+        let was_asked = self.was_asked || self.asking.read(cx).is_asking();
+        let words = |words: String| div().flex_1().min_w_0().child(words);
+        let (words, step) = match &opening.blocked {
+            Some(_) if was_asked => (words("The agent was asked".to_owned()), None),
+            Some(blocked) => {
+                let ask = button("ask-for-a-pull-request", "Ask for a pull request");
+                let ask =
+                    ask.on_click(cx.listener(|this, _, _, cx| this.ask_for_a_pull_request(cx)));
+                (words(blocked.why()), Some(ask))
+            }
+            None => {
+                let create = button("new-pull-request", "Create pull request")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_form(window, cx)));
+                (words(opening.summary()), Some(create))
+            }
+        };
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_3()
+            .pl_3()
+            .pr_2()
+            .py_2()
+            .border_t_1()
+            .border_color(theme::border())
+            .text_size(px(theme::LABEL_SIZE))
+            .text_color(theme::muted())
+            .child(words)
+            .children(step.map(|step| step.text_color(theme::text())))
+    }
+
     fn nothing(&self) -> Option<SharedString> {
         let changes = self.changes.as_ref();
         let words = match (&self.instead, changes) {
@@ -607,7 +830,7 @@ async fn watch(this: WeakEntity<ChangesView>, cx: &mut gpui::AsyncApp) {
     }
 }
 
-fn counted(added: usize, removed: usize) -> impl IntoElement {
+pub fn counted(added: usize, removed: usize) -> impl IntoElement {
     div()
         .flex_none()
         .flex()
@@ -633,6 +856,18 @@ fn counted(added: usize, removed: usize) -> impl IntoElement {
 impl Render for ChangesView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.is_drawn = true;
+        if let Some(form) = self.form_shown() {
+            return pane("changes", Role::Region, "Changes", &self.focus_handle)
+                .key_context(CONTEXT)
+                .size_full()
+                .bg(theme::background())
+                .child(form.clone());
+        }
+        let problem = self
+            .asking
+            .update(cx, |asking, cx| asking.render_what_went_wrong(cx));
+        let opening = self.opening.as_ref();
+        let opening = opening.map(|opening| self.render_opening(opening, cx));
         let body = match self.nothing() {
             Some(words) => ui::centered_words(words)
                 .text_size(px(theme::LABEL_SIZE))
@@ -680,5 +915,16 @@ impl Render for ChangesView {
                         }),
                 )
             })
+            .children(problem.map(|problem| {
+                div()
+                    .flex_none()
+                    .px_3()
+                    .py_2()
+                    .border_t_1()
+                    .border_color(theme::border())
+                    .text_size(px(theme::LABEL_SIZE))
+                    .child(problem)
+            }))
+            .children(opening)
     }
 }

@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::files::{as_printed, end_of};
 use anyhow::{Context, Result, bail};
 use rustix::process::{Pid, Signal, kill_process_group};
 
@@ -14,6 +15,8 @@ const POLL: Duration = Duration::from_millis(4);
 const TIME_TO_CLEAN_UP: Duration = Duration::from_secs(3);
 const TIME_FOR_LAST_WORDS: Duration = Duration::from_millis(500);
 const LONGEST_COMPLAINT: usize = 600;
+const LONGEST_ACCOUNT: usize = 6_000;
+const MOST_LINES: usize = 80;
 
 #[derive(Debug, Clone, Default)]
 pub struct Cancel(Arc<AtomicBool>);
@@ -131,6 +134,16 @@ impl Program {
 }
 
 impl Finished {
+    pub(crate) fn told(&self) -> String {
+        let both = [&self.output, &self.complaint];
+        let both = both.map(|text| as_printed(&String::from_utf8_lossy(text)).trim().to_owned());
+        let both: Vec<String> = both.into_iter().filter(|text| !text.is_empty()).collect();
+        match both.is_empty() {
+            true => format!("It stopped with {}.", self.status),
+            false => end_of(&both.join("\n"), LONGEST_ACCOUNT, MOST_LINES).text,
+        }
+    }
+
     pub fn said(&self) -> String {
         let text = String::from_utf8_lossy(&self.complaint);
         let said: Vec<&str> = text
