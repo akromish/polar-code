@@ -23,6 +23,8 @@ use polar_mcp::{Call, Content, PullTool, Request, ToolOutput};
 mod following;
 #[path = "pulls/opening.rs"]
 mod opening;
+#[path = "pulls/starting.rs"]
+mod starting;
 
 const PATIENCE: Duration = Duration::from_secs(10);
 const BRANCH: &str = "polar/cache";
@@ -116,6 +118,7 @@ impl Rig {
             left_at: None,
             from: None,
             merged: None,
+            request: None,
         });
         let id = meta.id.clone();
         self.engine

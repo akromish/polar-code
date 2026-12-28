@@ -19,7 +19,10 @@ query Read($owner: String!, $name: String!, $number: Int!) {
       viewerCanEnableAutoMerge
       viewerCanUpdateBranch
       viewerCanUpdate
+      author { __typename login }
       headRefName
+      headRepository { nameWithOwner viewerPermission }
+      maintainerCanModify
       baseRefName
       headRefOid
       mergeable

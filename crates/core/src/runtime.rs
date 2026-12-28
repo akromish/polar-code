@@ -551,6 +551,7 @@ impl ThreadRuntime {
                 title: title.to_owned(),
                 chats: self.store.clone(),
                 carried: self.meta.carried.clone(),
+                starts_on: self.meta.starts_on.clone().map(Box::new),
             });
         }
         let (worktree, is_own) = match &self.meta.worktree {

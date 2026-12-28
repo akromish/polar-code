@@ -738,6 +738,17 @@ impl Desk {
                 }));
                 None
             }
+            Ask::PullStart {
+                folder,
+                repository,
+                number,
+            } => {
+                let forge = Office::pulls(&mut self.engine).forge();
+                self.in_background(client, id, move || {
+                    let found = pulls::find_start(&*forge, &folder, &repository, number);
+                    found.and_then(answer)
+                })
+            }
             Ask::PullPush(chat) => {
                 let told = self.later(client, id, |done: Result<Attempt, String>| {
                     done.and_then(answer)

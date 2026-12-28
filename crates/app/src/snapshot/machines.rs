@@ -867,6 +867,7 @@ fn draft_for(machine: &str, folder: &Path) -> Choices {
         folder: Some(folder.to_owned()),
         repo: None,
         new_worktree: false,
+        starts_on: None,
         machine: Some(machine.into()),
         brings: None,
         any_machine: false,

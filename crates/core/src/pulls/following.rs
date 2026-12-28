@@ -292,7 +292,7 @@ impl PullRequest {
         can_push: Option<&BTreeSet<String>>,
         now: u64,
     ) -> Option<News> {
-        if !self.state.is_open() || !following.is_of(self) {
+        if !self.state.is_open() || !self.can_push || !following.is_of(self) {
             return None;
         }
         let mut news = News {

@@ -18,9 +18,11 @@ use crate::office::{Change, Office};
 
 mod following;
 mod opening;
+mod starting;
 
 pub use following::{Which, follow};
 pub use opening::{draft, open_request, prepare, push, stage, stop, tell};
+pub use starting::find_start;
 
 const LOOK_AGAIN_AFTER: u64 = 10 * 60 * 1_000;
 const AFTER_A_PUSH: u64 = 10 * 1_000;
@@ -82,6 +84,10 @@ impl Pulls {
             has_begun: false,
             environment: Arc::new(Environment::default),
         }
+    }
+
+    pub fn forge(&self) -> Arc<dyn Forge> {
+        self.forge.clone()
     }
 
     pub fn work_in(&mut self, environment: Surroundings) {
@@ -160,7 +166,11 @@ impl Errand {
     }
 
     fn found(&self, checkout: &Checkout) -> Result<Vec<(Repository, u64)>, Trouble> {
-        let Some(branch) = &checkout.branch else {
+        let Some(branch) = checkout
+            .branch
+            .as_ref()
+            .filter(|_| !checkout.is_on_a_request())
+        else {
             return Ok(Vec::new());
         };
         let has_one = |link: &PullLink| link.is_open() && link.branch == *branch;

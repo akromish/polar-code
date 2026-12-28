@@ -97,7 +97,7 @@ receives under its own policy.
 - **GitHub**, about the pull requests of your chats, if you have its `gh` program and are
   signed in with it. The app asks through `gh`, with your account, on the machine the chat
   runs on: which request belongs to a chat's branch, and how it stands. It does so when a
-  turn ends, about every ten minutes while a request is open, and more often while you look
+  turn ends, when you switch on "Start on #42" for a link you wrote, about every ten minutes while a request is open, and more often while you look
   at it. With "Follow up" on it asks every two minutes, every 30 seconds while checks run, and
   also whether the people who commented can push to the repository. It changes something there only when you press "Merge", "Merge when ready", "Mark as
   ready", "Update branch", "Push", "Send reply", "Resolve" or the button of the form for a new pull request, or when your

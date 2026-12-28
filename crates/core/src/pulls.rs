@@ -11,8 +11,10 @@ mod merging;
 mod opening;
 mod publish;
 mod request;
+mod start;
 
 pub use checkout::Checkout;
+pub(crate) use checkout::request_branch_setting;
 pub use following::{Follow, Following, MOST_NEWS_IN_A_ROW, News, Paused, WHAT_FOLLOWING_DOES};
 pub use merging::{Merging, Method, Proposal, PullChange};
 pub use opening::{
@@ -20,6 +22,7 @@ pub use opening::{
     Words, ask_for_one, prompt_for,
 };
 pub use request::{FailedCheck, end_of_log, news_message, quoted, request_for, written};
+pub use start::{PullStart, mentioned};
 
 const OPENS_A_PULL_REQUEST: &str = "gh pr create";
 const LONGEST_NAME: usize = 100;
@@ -372,11 +375,16 @@ pub struct PullRequest {
     pub repository: Repository,
     pub number: u64,
     pub title: String,
+    pub author: String,
     pub text: String,
     pub state: State,
     pub is_draft: bool,
     pub is_queued: bool,
     pub branch: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Repository>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_push: bool,
     pub base: String,
     pub commit: String,
     pub gate: Gate,
@@ -538,7 +546,12 @@ impl PullRequest {
                 }
             }
         };
-        Verdict { says, tone, next }
+        let pushes = matches!(next, Some(Next::Ask(_) | Next::Push));
+        Verdict {
+            says,
+            tone,
+            next: next.filter(|_| self.can_push || !pushes),
+        }
     }
 
     pub fn link(&self, not_pushed: usize) -> PullLink {
@@ -650,11 +663,14 @@ pub(crate) mod tests {
             repository: repository(),
             number: 42,
             title: "Add a cache".into(),
+            author: "sam".into(),
             text: String::new(),
             state: State::Open,
             is_draft: false,
             is_queued: false,
             branch: "polar/cache".into(),
+            from: Some(repository()),
+            can_push: true,
             base: "main".into(),
             commit: "a".repeat(40),
             gate: Gate::Clear,
@@ -797,6 +813,11 @@ pub(crate) mod tests {
         assert_eq!(request.verdict(1).says, "1 commit not pushed");
         assert_eq!(request.verdict(1).next, Some(Next::Push));
         assert_eq!(request.verdict(2).tone, Tone::Notable);
+        request.can_push = false;
+        assert_eq!(request.verdict(1).next, None);
+        assert_eq!(request.verdict(0).says, "In the merge queue");
+        request.is_queued = false;
+        assert_eq!(request.verdict(0).next, None);
         request.state = State::Closed;
         assert_eq!(request.verdict(2).says, "Closed");
         request.state = State::Merged;

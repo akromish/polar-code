@@ -372,6 +372,31 @@ fn the_home_screen_and_its_menus() {
 }
 
 #[test]
+fn the_home_screen_with_a_link_to_a_request() {
+    let forge = Arc::new(polar_forge::FakeForge::default());
+    forge.put(super::on_request::from_a_fork());
+    let mut app = open_after(two_harnesses(), |_| {}, |options| options.forge = forge);
+    super::on_request::repository_with_a_request(app.data.path());
+    let home = app.home();
+    app.cx.update(|window, cx| {
+        home.update(cx, |home, cx| home.pick_repo(Some("jobradar"), cx));
+        let input = home.read(cx).input();
+        let link = "https://github.com/acme/app/pull/42";
+        input.update(cx, |input, cx| input.set_text(link, window, cx));
+    });
+    app.wait_until("the request is offered", |cx| {
+        home.read(cx).offers_request().is_some()
+    });
+    app.check("home, a request", &[]);
+    app.tab_to("Start on #42");
+    app.press("space");
+    app.wait_until("the request is read", |cx| {
+        home.read(cx).starts_on().is_some()
+    });
+    app.check("home, starting on a request", &[]);
+}
+
+#[test]
 fn settings_usage_and_a_full_image() {
     let harness = WithUsage(|| Ok(vec![usage_limit("Session", 18., 201, 5)]));
     let mut app = open(vec![Arc::new(harness)], |_| {});

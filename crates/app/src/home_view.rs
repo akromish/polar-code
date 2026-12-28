@@ -1,4 +1,5 @@
 mod bringing;
+mod on_request;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -18,6 +19,8 @@ use polar_remote::{Ask, Link, ReadLoad};
 
 use self::bringing::Bringing;
 pub use self::bringing::FromHere;
+pub use self::on_request::FindStart;
+use self::on_request::{Asking, Named};
 use crate::chat_menu::KnownChats;
 use crate::composer::{self, HOME_WIDTH};
 use crate::dictation::Dictation;
@@ -113,6 +116,7 @@ pub struct ThisMac {
     pub base: Option<PathBuf>,
     pub own_folders: PathBuf,
     pub read_load: ReadLoad,
+    pub find_start: FindStart,
 }
 
 pub struct Candidate {
@@ -286,6 +290,9 @@ impl Site {
     ) -> Task<Option<Option<Load>>> {
         let repo = meta.repo.clone().filter(|_| !is_chosen);
         let folder = (meta.wants_worktree && !is_chosen).then(|| meta.working_dir.clone());
+        let request = meta.starts_on.as_ref();
+        let request = request.map(|request| request.repository.clone());
+        let is_right = move |source: &Source| request.is_none_or(|place| source.has(&place));
         let load = self.measure(read_load, cx);
         match &self.link {
             Some(link) => {
@@ -300,7 +307,7 @@ impl Site {
                         listed?.get().await.ok()?.contains(&repo).then_some(())?;
                     }
                     if let Some(source) = source {
-                        source.get().await.ok()??;
+                        source.get().await.ok()?.filter(is_right)?;
                     }
                     Some(load.await)
                 })
@@ -314,7 +321,7 @@ impl Site {
                             .then_some(())?;
                     }
                     if let Some(folder) = folder {
-                        Source::of(&folder).ok()?;
+                        Source::of(&folder).ok().filter(is_right)?;
                     }
                     Some(load.await)
                 })
@@ -328,6 +335,9 @@ pub struct HomeView {
     others: Vec<Site>,
     any: bool,
     read_load: ReadLoad,
+    find_start: FindStart,
+    named: Option<Named>,
+    asking: Option<Asking>,
     placing: Option<Placing>,
     measuring: Vec<Task<()>>,
     drafts: Drafts,
@@ -368,6 +378,7 @@ impl HomeView {
             base,
             own_folders,
             read_load,
+            find_start,
         } = here;
         let input = cx.new(|cx| MessageInput::new("Ask anything", 2, dictation, known, window, cx));
         let submitted = cx.subscribe_in(
@@ -375,7 +386,7 @@ impl HomeView {
             window,
             |this, _, event: &MessageInputEvent, window, cx| match event {
                 MessageInputEvent::Submitted(message, _) => this.start(message.clone(), cx),
-                MessageInputEvent::Changed => this.keep_soon(cx),
+                MessageInputEvent::Changed => this.text_changed(cx),
                 MessageInputEvent::DictationOver => {
                     if let Some(turn) = this.turning.take() {
                         this.turn(turn, window, cx);
@@ -418,6 +429,9 @@ impl HomeView {
             others: Vec::new(),
             any: false,
             read_load,
+            find_start,
+            named: None,
+            asking: None,
             placing: None,
             measuring: Vec::new(),
             drafts,
@@ -496,6 +510,7 @@ impl HomeView {
     }
 
     fn look_for_a_repository(&mut self, cx: &mut Context<Self>) {
+        self.forget_what_was_asked_elsewhere();
         let folder = self.site.draft.folder().map(Path::to_owned);
         let link = self.site.link.clone();
         if link.is_some() && self.site.waiting.is_some() {
@@ -636,6 +651,7 @@ impl HomeView {
     fn empty(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |input, cx| input.clear(window, cx));
         self.keeping = None;
+        self.asking = None;
         self.problem = None;
         self.open_menu = None;
         self.page = Page::blank();
@@ -688,7 +704,7 @@ impl HomeView {
         }
         self.turning = None;
         let is_looking = self.looking.is_some() && self.site.draft.may_want_worktree();
-        if is_looking || self.site.is_looking_for_copy() {
+        if is_looking || self.asking.is_some() || self.site.is_looking_for_copy() {
             self.waiting = Some(message);
             return;
         }
@@ -812,6 +828,9 @@ impl HomeView {
         if let Some(place) = self.site.place_of_copy() {
             return place.into();
         }
+        if let Some(place) = self.place_of_request() {
+            return place;
+        }
         match self.site.draft.source() {
             Some(source) if self.site.draft.wants_worktree() => {
                 let left_behind = match source.has_changes() {
@@ -839,6 +858,7 @@ impl HomeView {
         let discarded = self.drafts.discard(&self.page.id);
         self.empty(window, cx);
         self.site.draft.set_new_worktree(false);
+        self.site.draft.start_on(None);
         if let Err(error) = discarded {
             self.problem = Some(format!("Could not remove the draft: {error:#}").into());
         }
@@ -1690,7 +1710,9 @@ impl Render for HomeView {
             )
         });
         let is_brought = self.site.wanted_from_here().is_some();
-        let offers_worktree = self.site.draft.source().is_some() && !is_brought;
+        let on_request = self.render_request(cx);
+        let starts_on_one = self.asking.is_some() || self.site.draft.starts_on().is_some();
+        let offers_worktree = self.site.draft.source().is_some() && !is_brought && !starts_on_one;
         let new_worktree = offers_worktree.then(|| {
             let wanted = self.site.draft.wants_worktree();
             let hint = match wanted {
@@ -1764,6 +1786,7 @@ impl Render for HomeView {
             .children(machine)
             .children(repo)
             .children(from_here)
+            .children(on_request)
             .children(new_worktree)
             .children(model)
             .children(permission_mode);
@@ -1826,6 +1849,7 @@ impl Render for HomeView {
                                 cx,
                             ))
                             .child(choices)
+                            .children(self.render_warning())
                             .children(starting)
                             .children(problem),
                     ),

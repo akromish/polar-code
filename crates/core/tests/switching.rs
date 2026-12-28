@@ -592,6 +592,7 @@ fn put_away(chat: &mut Chat) -> Created {
         left_at: None,
         from: None,
         merged: None,
+        request: None,
     };
     let mut meta = chat.runtime.meta().clone();
     meta.work_in(worktree.clone(), path.clone());

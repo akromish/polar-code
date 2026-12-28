@@ -3,7 +3,7 @@ use std::fs;
 use anyhow::{Context as _, Result};
 
 use super::Checkout;
-use super::checkout::Remote;
+use super::checkout::{Remote, repository_of};
 use super::opening::{Blocked, Failure, FileToCommit, Material, NewCommit, Opening, Stage};
 use crate::changes::{self, Changes, Look, Side, Start, Wanted};
 use crate::git::Git;
@@ -80,8 +80,25 @@ impl Checkout {
         self.remotes.iter().find(|remote| remote.name == name)
     }
 
-    fn pushes_to(&self, git: &Git) -> Option<&Remote> {
+    pub(crate) fn remote_for(&self, repository: &super::Repository) -> Option<&str> {
+        let mut remotes = self.remotes.iter();
+        let remote = remotes.find(|remote| remote.repository.is_same(repository))?;
+        Some(&remote.name)
+    }
+
+    fn pushes_to(&self, git: &Git) -> Option<Remote> {
         let branch = self.branch.as_deref().unwrap_or_default();
+        if self.is_on_a_request() {
+            let place = setting(git, &format!("branch.{branch}.remote"))?;
+            let named = self.remote_named(&place).cloned();
+            return named.or_else(|| {
+                Some(Remote {
+                    repository: repository_of(&place)?,
+                    name: place.clone(),
+                    url: place,
+                })
+            });
+        }
         let configured = [
             format!("branch.{branch}.pushRemote"),
             "remote.pushDefault".to_owned(),
@@ -92,6 +109,7 @@ impl Checkout {
             .find_map(|name| self.remote_named(&setting(git, name)?))
             .or_else(|| self.remote_named("origin"))
             .or(self.remotes.first())
+            .cloned()
     }
 
     fn opens_on<'a>(&'a self, git: &Git, pushed_to: &'a Remote) -> &'a Remote {
@@ -127,11 +145,11 @@ impl Checkout {
         let Some(pushed_to) = self.pushes_to(&git) else {
             return Ok(None);
         };
-        let into = self.opens_on(&git, pushed_to);
+        let into = self.opens_on(&git, &pushed_to);
         let is_within_one = into.repository.is_same(&pushed_to.repository);
         let mut bases = branches_on(&git, &into.name);
         let default = default_branch(&git, &into.name, &bases);
-        let own = self.branch.as_deref().filter(|_| is_within_one);
+        let own = self.name_there().filter(|_| is_within_one);
         let on_default = own.is_some() && own == default.as_deref();
         let is_a_base = |name: &&str| bases.iter().any(|known| known == name);
         let asked = base.filter(is_a_base);
@@ -154,10 +172,10 @@ impl Checkout {
             let args = ["rev-parse", "--verify", "--quiet", name];
             git.succeeds(args).unwrap_or(false)
         };
-        let blocked = match &self.branch {
+        let blocked = match self.name_there() {
             None => Some(Blocked::NoBranch),
             Some(branch) if on_default || own == Some(&base) => {
-                Some(Blocked::SharedBranch(branch.clone()))
+                Some(Blocked::SharedBranch(branch.to_owned()))
             }
             Some(_) if HALF_DONE.iter().any(is_half_done) => Some(Blocked::HalfDone),
             Some(_) if !is_alone && !changes.files.is_empty() => Some(Blocked::SharedFolder),
@@ -188,7 +206,7 @@ impl Checkout {
         Ok(Some(Opening {
             repository: into.repository.clone(),
             from: pushed_to.repository.clone(),
-            branch: self.branch.clone().unwrap_or_default(),
+            branch: self.name_there().unwrap_or_default().to_owned(),
             base,
             bases,
             commits,
@@ -279,13 +297,20 @@ impl Checkout {
 
     pub fn push(&self, environment: &Environment, cancel: &Cancel) -> Result<(), Failure> {
         let quick = Git::at(&self.folder);
+        let goes_to = self.branch.as_ref().filter(|_| self.is_on_a_request());
+        let goes_to = goes_to.and_then(|name| setting(&quick, &format!("branch.{name}.merge")));
+        if goes_to.is_some_and(|name| !name.starts_with("refs/heads/")) {
+            let closed = "You cannot push to the branch of this pull request.";
+            return Err(Failure::new(Stage::Pushing, closed.to_owned()));
+        }
         let (Some(branch), Some(remote)) = (&self.branch, self.pushes_to(&quick)) else {
             let nowhere = "There is no branch here to push, or no remote on GitHub to push it to.";
             return Err(Failure::new(Stage::Pushing, nowhere.to_owned()));
         };
         let has_upstream = setting(&quick, &format!("branch.{branch}.merge")).is_some();
         let git = Git::until_cancelled(&self.folder, cancel).in_environment(environment);
-        let what = format!("refs/heads/{branch}:refs/heads/{branch}");
+        let there = self.name_there().unwrap_or(branch);
+        let what = format!("refs/heads/{branch}:refs/heads/{there}");
         let mut args = vec!["push"];
         if !has_upstream {
             args.push("--set-upstream");

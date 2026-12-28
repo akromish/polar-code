@@ -272,6 +272,7 @@ mod tests {
             machine: Some("tower".into()),
             brings: Some("radio".into()),
             any_machine: true,
+            starts_on: None,
         }
     }
 

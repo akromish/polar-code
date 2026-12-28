@@ -12,8 +12,8 @@ use anyhow::{Result, bail};
 use async_channel::Receiver;
 use polar_core::changes::{Look, Side, Wanted};
 use polar_core::pulls::{
-    Attempt, Check, Follow, Method, NewCommit, NewRequest, Opening, Outcome, PullChange, Stage,
-    State, Step,
+    Attempt, Check, Follow, Method, NewCommit, NewRequest, Opening, Outcome, PullChange, PullStart,
+    Stage, State, Step,
 };
 use polar_core::{
     Cancel, ChatState, FollowUp, GitRoute, HarnessId, HarnessRegistry, Item, ItemKind, Load,
@@ -442,6 +442,17 @@ fn the_agent_is_asked_once_about_its_pull_request_though_the_answer_got_lost() {
     let log = mac.link.ask::<String>(ask).wait().unwrap();
     assert!(log.contains("exit code 1"), "{log}");
 
+    let folder = mac.state().meta().working_dir.clone();
+    let start = |number| {
+        mac.link.ask::<PullStart>(Ask::PullStart {
+            folder: folder.clone(),
+            repository: FakeForge::request().repository,
+            number,
+        })
+    };
+    assert_eq!(start(42).wait().unwrap().branch, "polar/cache");
+    assert!(start(43).wait().is_err());
+
     let is_followed = |mac: &Mac| mac.state().meta().following.is_some();
     for (how, wanted) in [(Follow::On, true), (Follow::Off, false)] {
         let chat = chat.clone();
@@ -545,6 +556,7 @@ fn a_request_is_opened_once_though_the_answer_got_lost() {
         left_at: None,
         from: None,
         merged: None,
+        request: None,
     });
     let mut mac = Mac::connect(&pc);
     let chat = mac.start(meta, "Add a cache");

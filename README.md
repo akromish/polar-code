@@ -557,6 +557,13 @@ it printed. This needs a chat with a worktree of its own: in a shared folder wit
 files, or on the default branch, the button asks the agent to open one instead. Commits you
 make later are sent with "Push" in the Pull request tab.
 
+To start a chat on a request that is there already, such as a colleague's, pick its repo and put
+the request's link in the first message. "Start on #42" then stands beside the repo: the chat gets
+a new worktree with that request's commits, and "Push" sends yours to its branch if you may push
+there. A request from a fork is code from outside the repository, which can run commands on your
+computer, and so can the settings your agent reads from it. The app says so before you send. It
+also runs no git hooks while it makes that worktree, and copies no ignored files into it.
+
 If something is in the way, one button hands it to the agent: "Fix checks", "Resolve
 conflicts" or "Address comments". It sends the agent the logs or the comments, and asks
 it to commit and push. The chat's permission mode applies as always.

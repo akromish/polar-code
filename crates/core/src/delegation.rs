@@ -1025,6 +1025,7 @@ mod tests {
             left_at: None,
             from: None,
             merged: None,
+            request: None,
         });
         let turn = [
             item(ItemKind::AssistantMessage {

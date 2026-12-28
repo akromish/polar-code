@@ -8,6 +8,9 @@ use super::*;
 use crate::harness::HarnessId;
 use crate::thread::{ThreadId, ThreadMeta};
 
+#[path = "on_request/tests.rs"]
+mod on_request_tests;
+
 struct Desk {
     _folder: TempDir,
     root: PathBuf,

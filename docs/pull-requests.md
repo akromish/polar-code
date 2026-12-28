@@ -120,6 +120,13 @@ The branch is compared with the point where it left its base, so commits merged 
 from main do not show up as the chat's work. "Branch" also has what is not committed yet:
 it is the whole of the chat's work, with the line numbers the files have now.
 
+### Starting on a request that is there
+
+Somebody else's request often needs a chat: to review it, to fix it, to take it over. Finding it stays
+GitHub's job. You put its link in the first message, and "Start on #42" offers a worktree with its
+commits. The chat then has that request like one of its own. A request from a fork comes with a
+warning, because its code runs on your machine as soon as the agent runs anything in it.
+
 ### Opening a request
 
 ![The form for a new pull request](pull-requests/create-light.png)

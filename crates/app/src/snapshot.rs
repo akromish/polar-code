@@ -33,6 +33,7 @@ mod chats;
 mod drafts;
 mod machines;
 mod moving;
+mod on_request;
 mod opening;
 mod panel;
 mod pulls;

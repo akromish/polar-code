@@ -111,7 +111,7 @@ impl Worker {
             Task::Push => {
                 let link = pulls::shown(&self.errand.links);
                 let link = link.ok_or("This chat has no pull request.")?;
-                if checkout.branch.as_ref() != Some(&link.branch) {
+                if checkout.name_there() != Some(&link.branch) {
                     return Err(format!(
                         "Nothing was pushed, because {} is not what is checked out here now.",
                         link.branch

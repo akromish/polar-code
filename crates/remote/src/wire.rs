@@ -6,7 +6,7 @@ use polar_core::carry::{Delivery, Identity};
 use polar_core::changes::Wanted;
 use polar_core::delegation::Outline;
 use polar_core::message::as_base64;
-use polar_core::pulls::{Follow, NewRequest, PullChange, Step};
+use polar_core::pulls::{Follow, NewRequest, PullChange, Repository, Step};
 use polar_core::{
     Excerpt, HarnessId, MergedChats, Message, Model, ThreadId, ThreadMeta, TitleChoice, Version,
 };
@@ -119,6 +119,11 @@ pub enum Ask {
     PullOpen {
         chat: ThreadId,
         new: NewRequest,
+    },
+    PullStart {
+        folder: PathBuf,
+        repository: Repository,
+        number: u64,
     },
     PullPush(ThreadId),
     PullStage(ThreadId),

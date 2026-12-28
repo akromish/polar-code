@@ -75,6 +75,7 @@ impl Place {
         checkout.repositories = vec![repository.clone()];
         checkout.remotes = vec![Remote {
             name: "origin".into(),
+            url: ADDRESS.into(),
             repository,
         }];
         checkout
@@ -185,6 +186,7 @@ fn a_fork_is_pushed_to_and_the_request_opened_where_it_came_from() {
     checkout.repositories.push(upstream.clone());
     checkout.remotes.push(Remote {
         name: "up".into(),
+        url: "https://github.com/up/app".into(),
         repository: upstream.clone(),
     });
     let opening = checkout.opening(true, None, None).unwrap().unwrap();

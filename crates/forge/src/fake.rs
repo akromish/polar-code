@@ -38,11 +38,14 @@ impl FakeForge {
             repository: Repository::new(Self::HOST, "acme", "app").expect("a plain name"),
             number: 42,
             title: "Add a cache".into(),
+            author: "sam".into(),
             text: String::new(),
             state: State::Open,
             is_draft: false,
             is_queued: false,
             branch: "polar/cache".into(),
+            from: Repository::new(Self::HOST, "acme", "app"),
+            can_push: true,
             base: "main".into(),
             commit: "a".repeat(40),
             gate: Gate::Clear,
@@ -140,7 +143,7 @@ impl Forge for FakeForge {
             .filter(on_branch)
             .map(|request| Found {
                 number: request.number,
-                head: Some(request.repository.clone()),
+                head: request.from.clone(),
             });
         Ok(found.collect())
     }
@@ -199,6 +202,7 @@ impl Forge for FakeForge {
             text: new.text.clone(),
             is_draft: new.is_draft,
             branch: new.branch.clone(),
+            from: Some(new.repository.clone()),
             base: new.base.clone(),
             ..Self::request()
         });

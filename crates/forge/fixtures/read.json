@@ -24,7 +24,16 @@
     "viewerCanEnableAutoMerge": true,
     "viewerCanUpdateBranch": false,
     "viewerCanUpdate": true,
+    "author": {
+     "__typename": "User",
+     "login": "sam"
+    },
     "headRefName": "polar/cache",
+    "headRepository": {
+     "nameWithOwner": "acme/app",
+     "viewerPermission": "WRITE"
+    },
+    "maintainerCanModify": false,
     "baseRefName": "main",
     "headRefOid": "2222222222222222222222222222222222222222",
     "mergeable": "MERGEABLE",

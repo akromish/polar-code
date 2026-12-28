@@ -1519,6 +1519,34 @@ wrong. `publish/tests.rs`, `engine/tests/pulls/opening.rs` and `snapshot/opening
   agent commits by itself. It may do so in a shared folder, but not from the default branch.
 - What the app sends the agent about this is marked with `Origin::NewPullRequest`.
 
+### Starting a chat on one
+
+`core`'s `pulls/start.rs` holds what is known of the request (`PullStart`), `worktree/on_request.rs`
+makes the worktree, `engine`'s `pulls/starting.rs` reads the request and `home_view/on_request.rs`
+draws the switch. `worktree/on_request/tests.rs`, `engine/tests/pulls/starting.rs` and
+`snapshot/on_request.rs` test them. The tests reach their repository through a stand-in for `ssh`
+(`core.sshCommand`), so that its address can be one of GitHub's.
+
+- There is no list of requests. `pulls::mentioned` finds a link in the message, and the switch is offered
+  only if the link's repository is a remote of the picked repo (`Source::has`). Nothing is asked of
+  GitHub before it is switched on, and taking the link out of the message switches it off.
+- `starts_on` in a new chat's `meta.json` says which request its worktree is still to be made from. git
+  alone fetches it, from `refs/pull/<number>/head`, so what the chat starts from is the request as it is
+  then. `work_in` then links the request, so the chat has it from the first moment.
+- `Worktree::base` is where the request left its base, so that the Changes tab shows the whole request.
+- The branch has the name it has there, or another one if that is taken here or is the base's. The
+  setting `branch.<name>.polar-code-request-branch` keeps the name it has there, and
+  `Checkout::name_there` is what is compared with a request and pushed to. Never compare the local name.
+- Such a branch is pushed to where it came from: a remote, or the fork's address, written like the
+  remote's. If the user may not push there (`PullRequest::can_push`), no step that needs a push is
+  offered, and the request cannot be followed.
+- A request from a fork is a stranger's code. The person is told so where they choose it
+  (`PullStart::warning`). While the app makes its worktree or brings it back, git runs without hooks
+  (`Worktree::careful`), because a local hook often runs a script of the checkout, and nothing of
+  `.worktreeinclude` is copied, because it may be a secret. Do not loosen either.
+- `Worktree::request` keeps the commit the chat started at. It is on GitHub, so it does not count as lost
+  when the worktree goes. While that is only put away, its tip stays under `refs/polar-code/merged/`.
+
 ## The agent's tools for the panel
 
 - The app offers each chat an MCP server named `polar`
@@ -1660,6 +1688,9 @@ wrong. `publish/tests.rs`, `engine/tests/pulls/opening.rs` and `snapshot/opening
   files from before any folder could be picked, it is a subfolder of the base.
 - `chat_folders` in `settings.json` is where the chats' own folders are made on this
   Mac. Changing it moves nothing: a chat keeps the folder it has.
+- `starts_on` in `meta.json` is the pull request that the chat's worktree is still to be made from, and is left
+  out once it is there. A draft has it too. `request` in `worktree` is what was fetched: the branch it
+  has there, the commit, and whether it came from a fork.
 - `carried` in `meta.json` is the commit from another machine that the chat's worktree is
   still to be made from. It is left out once the worktree is there.
 - `queue` in `meta.json` holds the messages that wait to be sent, with their

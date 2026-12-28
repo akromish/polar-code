@@ -560,6 +560,12 @@ changes" if there are any. Sending opens the chat at once and leaves the home
 screen free for another one. If starting fails, the reason stands under the
 pickers in 13 px `danger`, as wide as the composer.
 
+If the message has the link of a pull request of that repo, the switch "Start on #42" stands before
+"New worktree" and is off too. On, it takes the place of "New worktree", and the line says "Reading
+#42…" and then "New worktree from #42 Add a cache by sam". For a request from a fork a line in
+`danger` under the pickers says that its code can run commands here. It stays until the switch is off
+or the message is sent.
+
 **Slider** (`ui::slider`). A 150 by 20 `button` track, filled with `text`
 up to a 16 px knob, with a 4 px dot at each stop. The model's default level
 is an 8 px `aurora` dot. When the knob rests on it, the knob itself is

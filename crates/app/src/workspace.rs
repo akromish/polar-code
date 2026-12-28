@@ -53,7 +53,7 @@ use self::roster::Roster;
 use crate::chat_menu::KnownChats;
 use crate::dictation::Dictation;
 use crate::glass::{self, Glass};
-use crate::home_view::{HomeEvent, HomeView, ThisMac, Turn};
+use crate::home_view::{FindStart, HomeEvent, HomeView, ThisMac, Turn};
 use crate::known_scores::{FindScores, KnownScores};
 use crate::message_input::MessageInput;
 use crate::panel::{Kind, Opened, Panel, PanelEvent};
@@ -629,6 +629,12 @@ impl Workspace {
         tidied.dedup();
         let known_chats = cx.new(|_| KnownChats::default());
         let known_scores = cx.new(|cx| KnownScores::new(find_scores, model_scores, cx));
+        let find_start: FindStart = Arc::new({
+            let forge = forge.clone();
+            move |folder, repository, number| {
+                following::find_start(&*forge, folder, repository, number)
+            }
+        });
         let home = cx.new(|cx| {
             let (dictation, known_chats) = (dictation.clone(), known_chats.clone());
             let scores = known_scores.clone();
@@ -637,6 +643,7 @@ impl Workspace {
                 base: working_dir,
                 own_folders: chat_folders,
                 read_load,
+                find_start,
             };
             HomeView::new(here, drafts, dictation, known_chats, scores, window, cx)
         });

@@ -1,3 +1,4 @@
+mod on_request;
 mod put_away;
 mod removal;
 
@@ -14,8 +15,10 @@ use serde::{Deserialize, Serialize};
 use crate::carry::{self, Carried};
 use crate::git::{Cancel, Git};
 use crate::paths;
+use crate::pulls::{Checkout, PullStart, Repository};
 use crate::store::ThreadStore;
 
+pub use on_request::FromRequest;
 pub use put_away::{LeftAt, due, holder};
 pub use removal::{Fate, SetAside, finish_removals};
 
@@ -40,6 +43,8 @@ pub struct Worktree {
     pub left_at: Option<LeftAt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merged: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<Box<FromRequest>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +55,8 @@ pub struct Source {
     commit: String,
     branch: Option<String>,
     has_changes: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    repositories: Vec<Repository>,
 }
 
 #[derive(Debug)]
@@ -79,6 +86,7 @@ pub(crate) enum Work {
         title: String,
         chats: ThreadStore,
         carried: Option<Carried>,
+        starts_on: Option<Box<PullStart>>,
     },
     BringBack {
         worktree: Worktree,
@@ -99,10 +107,14 @@ impl Order {
                 title,
                 chats,
                 carried,
+                starts_on,
             } => {
                 let named = chats.list()?.into_iter().filter_map(|chat| chat.worktree);
                 let named: Vec<PathBuf> = named.map(|worktree| worktree.path).collect();
-                let made = create(&folder, &title, &named, carried.as_ref(), &self.cancel)?;
+                let made = match &starts_on {
+                    Some(start) => on_request::create(&folder, start, &named, &self.cancel)?,
+                    None => create(&folder, &title, &named, carried.as_ref(), &self.cancel)?,
+                };
                 if self.cancel.is_cancelled() {
                     made.worktree.remove()?;
                 }
@@ -151,6 +163,7 @@ impl Source {
             .line(["symbolic-ref", "--quiet", "--short", "HEAD"])
             .ok();
         let changes = git.run(["status", "--porcelain", "-z", "--untracked-files=normal"])?;
+        let checkout = Checkout::of(&root);
         Ok(Self {
             repository: main_checkout(&git)?.unwrap_or_else(|| root.clone()),
             root,
@@ -158,7 +171,13 @@ impl Source {
             commit,
             branch,
             has_changes: !changes.is_empty(),
+            repositories: checkout.map_or(Vec::new(), |checkout| checkout.repositories),
         })
+    }
+
+    pub fn has(&self, repository: &Repository) -> bool {
+        let mut known = self.repositories.iter();
+        known.any(|known| known.is_same(repository))
     }
 
     pub fn has_changes(&self) -> bool {
@@ -224,19 +243,23 @@ pub fn create(
             })
         }
         Err(error) => {
-            worktree.undo();
+            worktree.undo(&source.commit);
             Err(error)
         }
     }
 }
 
-fn claim(git: &Git, source: &Source, title: &str, named: &[PathBuf]) -> Result<Worktree> {
-    let home = source
+fn home_of(source: &Source) -> Result<PathBuf> {
+    source
         .repository
         .parent()
         .zip(source.repository.file_name())
         .map(|(parent, name)| parent.join(FOLDER).join(name))
-        .context("a repository at the top of a disk cannot have a worktree beside it")?;
+        .context("a repository at the top of a disk cannot have a worktree beside it")
+}
+
+fn claim(git: &Git, source: &Source, title: &str, named: &[PathBuf]) -> Result<Worktree> {
+    let home = home_of(source)?;
     let name = short_name(title);
     let mut last_error = None;
     for _ in 0..3 {
@@ -262,6 +285,7 @@ fn claim(git: &Git, source: &Source, title: &str, named: &[PathBuf]) -> Result<W
                     from: source.branch.clone(),
                     left_at: None,
                     merged: None,
+                    request: None,
                 });
             }
             Err(error) => last_error = Some(error),
@@ -298,6 +322,15 @@ fn complete(original: &Path, worktree: &Worktree, cancel: &Cancel) -> Result<Vec
             "The worktree's submodules are not complete. {error:#}"
         ));
     }
+    if worktree.is_from_a_fork() {
+        if original.join(INCLUDE_FILE).is_file() {
+            problems.push(format!(
+                "The files in {INCLUDE_FILE} were not copied, because this pull request comes \
+                 from a fork."
+            ));
+        }
+        return Ok(problems);
+    }
     if let Err(error) = copy_included(original, &worktree.path, cancel) {
         cancel.check()?;
         problems.push(format!(
@@ -308,7 +341,7 @@ fn complete(original: &Path, worktree: &Worktree, cancel: &Cancel) -> Result<Vec
 }
 
 fn fetch_submodules(original: &Path, worktree: &Worktree, cancel: &Cancel) -> Result<()> {
-    let git = Git::until_cancelled(&worktree.path, cancel);
+    let git = worktree.careful(Git::until_cancelled(&worktree.path, cancel));
     let mut in_use = submodules(&git, "HEAD")?;
     in_use.retain(|submodule| {
         let checkout = original.join(&submodule.path);
@@ -554,9 +587,9 @@ pub(crate) fn short_name(title: &str) -> String {
 }
 
 impl Worktree {
-    fn undo(&self) {
+    fn undo(&self, commit: &str) {
         self.clear();
-        delete_branch(&Git::at(&self.source), &self.branch, &self.base).ok();
+        delete_branch(&Git::at(&self.source), &self.branch, commit).ok();
         self.remove_empty_folders();
     }
 

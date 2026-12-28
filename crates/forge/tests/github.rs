@@ -33,6 +33,9 @@ fn a_request_is_read_with_all_pages_of_its_checks() {
         ("polar/cache", "main")
     );
     assert_eq!(request.commit, "2".repeat(40));
+    assert_eq!(request.author, "sam");
+    assert_eq!(request.from, Some(repository("app")));
+    assert!(request.can_push);
     assert_eq!(
         (request.gate, request.review),
         (Gate::Blocked, Review::ChangesRequested)

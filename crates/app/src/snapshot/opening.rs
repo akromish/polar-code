@@ -107,6 +107,7 @@ pub(super) fn chat_in(store: &ThreadStore, folder: &Path, is_alone: bool) {
         left_at: None,
         from: Some("main".into()),
         merged: None,
+        request: None,
     });
     store.save_meta(&meta).unwrap();
 }

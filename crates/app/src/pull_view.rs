@@ -1012,7 +1012,8 @@ impl PullView {
         let verdict = self.render_verdict(request, report.not_pushed, cx);
         parts.push(verdict.into_any_element());
         let is_completed = self.thread.read(cx).state().meta().is_completed();
-        if request.state == State::Open && !is_completed {
+        let is_wanted = request.can_push || self.followed().is_some();
+        if request.state == State::Open && !is_completed && is_wanted {
             let row = self.render_follow_up(request, report.not_pushed, cx);
             parts.push(row.into_any_element());
         }
