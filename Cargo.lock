@@ -4927,6 +4927,7 @@ dependencies = [
  "polar-harness-codex",
  "polar-harness-replay",
  "polar-mcp",
+ "proptest",
  "rustix",
  "serde",
  "serde_json",

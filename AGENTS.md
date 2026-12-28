@@ -1141,7 +1141,10 @@ host program, and `snapshot/machines.rs` drives the app against a host.
   contract and remembers what it read. After each step every message must be in one
   place, a paused queue must stay paused and the disk must match. An agent must know
   the chat, and nothing that was taken back. A new way to act on a chat gets an `Op`.
-  - After a change to the queue, switching or rewinding, run it for longer:
+  - Mirrors watch the chat meanwhile, also ones that join late, and must show and offer
+    what it does after each patch. `remote/tests/gaps.rs` loses and repeats patches: a
+    gap must be an error and must change nothing.
+  - After a change to the queue, switching, rewinding or the mirror, run it for longer:
     `PROPTEST_CASES=10000`, with `cargo test -p polar-core --test sequences`. The
     usual 256 cases can miss a rare order.
   - A failure prints its shortest sequence. Turn that into a named test beside the

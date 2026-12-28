@@ -1,15 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Result, anyhow};
 use async_channel::{Receiver, Sender, TryRecvError};
 use polar_core::runtime::SessionEvents;
 use polar_core::{
-    BackgroundTask, Capabilities, ChatRef, Created, DEFAULT_TITLE, FollowUp, Harness, HarnessEvent,
-    HarnessId, HarnessRegistry, Item, ItemKind, Message, Origin, PermissionMode, Response,
-    RunSettings, Sent, Session, SessionHandle, SessionOptions, SessionRef, ThreadId, ThreadMeta,
-    ThreadRuntime, ThreadStore, ToolStatus, TurnOutcome, Worktree,
+    BackgroundTask, Capabilities, ChatRef, ChatState, Created, DEFAULT_TITLE, FollowUp, Harness,
+    HarnessEvent, HarnessId, HarnessRegistry, Item, ItemKind, Message, Origin, PermissionMode,
+    Publisher, Response, RunSettings, Sent, Session, SessionHandle, SessionOptions, SessionRef,
+    Snapshot, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, ToolStatus, TurnOutcome, Worktree,
 };
 use polar_harness_testkit::Validator;
 use proptest::prelude::*;
@@ -45,6 +46,8 @@ enum Op {
     AgentCrashes,
     AgentStartsTurn,
     AgentTogglesBackground,
+    Watch,
+    Unwatch,
     Deliver(usize),
     DeliverLate,
 }
@@ -65,6 +68,7 @@ fn ops() -> impl Strategy<Value = Vec<Op>> {
         2 => index().prop_map(Op::RewindTo),
         1 => Just(Op::Restart),
         1 => Just(Op::EndIdleSession),
+        1 => Just(Op::Unwatch),
     ];
     let agent = prop_oneof![
         5 => Just(Op::AgentReads),
@@ -84,6 +88,7 @@ fn ops() -> impl Strategy<Value = Vec<Op>> {
         6 => Just(Op::Deliver(usize::MAX)),
         2 => (1..4usize).prop_map(Op::Deliver),
         1 => Just(Op::DeliverLate),
+        1 => Just(Op::Watch),
     ];
     prop::collection::vec(prop_oneof![3 => user, 4 => agent, 3 => delivery], 1..80)
 }
@@ -207,11 +212,14 @@ impl World {
             kind: ItemKind::AssistantMessage { text: text.into() },
         };
         self.emit(HarnessEvent::ItemStarted { item: item("") });
-        self.emit(HarnessEvent::TextDelta {
-            item_id: id.clone(),
-            delta: text.clone(),
-        });
-        self.emit(HarnessEvent::ItemCompleted { item: item(&text) });
+        for delta in [text.as_str(), " é", " 潜"] {
+            self.emit(HarnessEvent::TextDelta {
+                item_id: id.clone(),
+                delta: delta.into(),
+            });
+        }
+        let whole = format!("{text} é 潜");
+        self.emit(HarnessEvent::ItemCompleted { item: item(&whole) });
         self.remember(texts_in(&text));
     }
 
@@ -438,6 +446,9 @@ struct App {
     may_be_read_again: Texts,
     is_paused: bool,
     makes_worktree: bool,
+    updated: Vec<usize>,
+    publisher: Option<Publisher>,
+    mirrors: Vec<ChatState>,
 }
 
 impl App {
@@ -474,6 +485,9 @@ impl App {
             may_be_read_again: Texts::new(),
             is_paused: false,
             makes_worktree: false,
+            updated: Vec::new(),
+            publisher: None,
+            mirrors: Vec::new(),
         }
     }
 
@@ -487,6 +501,7 @@ impl App {
 
     fn sent(&mut self, sent: Sent) {
         assert!(sent.update.save_error.is_none());
+        self.updated.extend(sent.update.change.updated);
         self.makes_worktree |= sent.worktree.is_some();
         self.listen(sent.events);
     }
@@ -590,6 +605,8 @@ impl App {
                 }
             }
             Op::WorktreeDone { works } => self.worktree_done(*works),
+            Op::Watch => self.watch(),
+            Op::Unwatch => self.unwatch(),
             Op::Deliver(most) => self.deliver(*most),
             Op::DeliverLate => self.deliver_late(),
             _ => self.agent(op),
@@ -737,6 +754,11 @@ impl App {
         if self.store.log_len(&self.runtime.meta().id) > 0 {
             let meta = self.store.load_meta(&self.runtime.meta().id).unwrap();
             self.runtime = open(meta, &self.store, &self.harnesses);
+            let was_watched = self.publisher.is_some();
+            self.unwatch();
+            if was_watched {
+                self.watch();
+            }
             self.is_paused = !self.runtime.queue().is_empty();
         }
     }
@@ -792,6 +814,7 @@ impl App {
             }
         };
         assert!(update.save_error.is_none(), "{:?}", update.save_error);
+        self.updated.extend(update.change.updated);
         let has_ended = ends && was_in_turn && !self.in_turn();
         self.is_paused |= has_ended && (fails || update.problem.is_some());
         if let Some(sent) = self.runtime.send_next() {
@@ -800,6 +823,44 @@ impl App {
                 Ok(sent) => self.sent(sent),
                 Err(_) => self.is_paused = true,
             }
+        }
+        self.follow();
+    }
+
+    fn watch(&mut self) {
+        let state = self.runtime.state();
+        self.publisher.get_or_insert_with(|| Publisher::new(state));
+        let mirror = ChatState::from_snapshot(
+            across(&Snapshot::of(state)),
+            self.harnesses.clone(),
+            PathBuf::from("/images"),
+        );
+        self.mirrors.push(mirror);
+    }
+
+    fn unwatch(&mut self) {
+        self.publisher = None;
+        self.mirrors.clear();
+    }
+
+    fn follow(&mut self) {
+        let updated = std::mem::take(&mut self.updated);
+        let state = self.runtime.state();
+        let publisher = self.publisher.as_mut();
+        let patch = publisher.and_then(|publisher| publisher.patch(state, &updated));
+        let whole = Snapshot::of(state);
+        for mirror in &mut self.mirrors {
+            if let Some(patch) = &patch {
+                mirror.patch(across(patch)).unwrap();
+            }
+            let shown = Snapshot::of(mirror);
+            assert_eq!(shown.items, whole.items, "a mirror shows other items");
+            assert_eq!(shown.standing, whole.standing, "a mirror stands elsewhere");
+            assert_eq!(
+                offers(mirror),
+                offers(state),
+                "a mirror offers other things"
+            );
         }
     }
 
@@ -836,7 +897,8 @@ impl App {
         )
     }
 
-    fn check(&self) {
+    fn check(&mut self) {
+        self.follow();
         self.check_messages();
         self.check_reads();
         self.check_disk();
@@ -915,12 +977,31 @@ impl App {
     }
 }
 
+fn across<T: serde::Serialize + serde::de::DeserializeOwned>(value: &T) -> T {
+    serde_json::from_str(&serde_json::to_string(value).unwrap()).unwrap()
+}
+
+fn offers(state: &ChatState) -> impl PartialEq + std::fmt::Debug {
+    let items = state.transcript().items().iter();
+    let can_rewind = |item: &&Item| state.can_rewind_to(&item.id);
+    let targets: Vec<String> = items
+        .filter(can_rewind)
+        .map(|item| item.id.clone())
+        .collect();
+    (
+        (state.activity(), state.is_busy(), state.is_queue_paused()),
+        (state.can_steer(), state.can_interrupt(), state.hands_over()),
+        (state.chosen(), state.is_switch_waiting(), state.preparing()),
+        (state.ended(), state.turn_for().is_zero(), targets),
+    )
+}
+
 fn said(items: &[Item]) -> Vec<String> {
     let said = items.iter().filter_map(|item| match &item.kind {
         ItemKind::UserMessage { text, .. } | ItemKind::AssistantMessage { text } => Some(text),
         _ => None,
     });
-    said.cloned().collect()
+    said.flat_map(|text| texts_in(text)).collect()
 }
 
 fn open(meta: ThreadMeta, store: &ThreadStore, harnesses: &HarnessRegistry) -> ThreadRuntime {
@@ -941,7 +1022,9 @@ proptest! {
         wants_worktree in prop::bool::weighted(0.2),
         ops in ops(),
     ) {
-        App::new(wants_worktree).run_all(&ops);
+        let mut app = App::new(wants_worktree);
+        app.watch();
+        app.run_all(&ops);
     }
 
     #[test]
