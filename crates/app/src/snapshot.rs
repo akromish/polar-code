@@ -6908,7 +6908,15 @@ fn a_plan_stands_at_the_end_of_the_chat_until_its_turn_is_over() {
     let after = app.cx.update(|cx| view.read(cx).scroll_place());
     assert_ne!(before, after, "the chat makes room for a longer plan");
 
-    tester.emit([tool]);
+    let thought = HarnessEvent::ItemCompleted {
+        item: Item {
+            id: "second-thought".into(),
+            kind: ItemKind::Reasoning {
+                text: "The last line may be cut off, so I'm reading the log from its end.".into(),
+            },
+        },
+    };
+    tester.emit([thought, tool]);
     app.wait_until("a step is under way", |cx| {
         view.read(cx).now() == Some(polar_core::Now::Step)
     });

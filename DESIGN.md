@@ -839,7 +839,8 @@ pc", from the moment it arrives.
   that says what is happening now: the working mark stands where the chevron
   was, and the time and the chevron follow the words. Otherwise its status is
   at the right. The latest thought stands above it in `muted`,
-  at most three lines. Open, the steps hang from a 1 px rule.
+  at most three lines: "Thought" in Medium, a middle dot, then its words. It begins
+  where the words of the step's line begin, so past the working mark or the chevron. Open, the steps hang from a 1 px rule.
 - *An image* a tool returned, like one that was attached or is in a reply, opens
   as a full image when it is clicked. It is shown under its step, or under the line its
   step is behind, without opening either.
