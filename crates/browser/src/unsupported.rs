@@ -5,6 +5,7 @@ use std::ptr::NonNull;
 use anyhow::{Result, bail};
 use async_channel::Sender;
 
+use crate::agent::Action;
 use crate::page::{BrowserEvent, Page};
 
 pub struct WebView(Infallible);
@@ -23,6 +24,18 @@ impl WebView {
     }
 
     pub fn load(&self, _address: &str) -> Result<()> {
+        match self.0 {}
+    }
+
+    pub fn act(&self, _action: &Action, _done: impl FnOnce(Result<String>) + 'static) {
+        match self.0 {}
+    }
+
+    pub fn screenshot(&self, _done: impl FnOnce(Result<Vec<u8>>) + 'static) {
+        match self.0 {}
+    }
+
+    pub fn console(&self) -> Vec<String> {
         match self.0 {}
     }
 

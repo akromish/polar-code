@@ -71,7 +71,7 @@ itself uses, such as the module docstring `record.py` prints as its usage.
 ```sh
 cargo fmt --all
 scripts/one-at-a-time.sh cargo clippy --workspace --all-targets   # no warnings
-scripts/one-at-a-time.sh cargo test --workspace
+scripts/test.sh
 ```
 
 Nothing else runs the tests, so run both of these over the whole workspace once,
@@ -93,6 +93,27 @@ the command a long time limit or run it in the background, and never put `timeou
 in front of the script, because it would count the wait. Do not go around the
 script because it waits. Do not start the app or a server through it: that
 would hold everyone else up until it quits.
+
+### On Linux
+
+`scripts/setup-linux.sh` puts Rust, Zig, CMake, Ninja and libclang, at versions and
+checksums written in the script, into `~/.cache/polar-code/toolchain`, or into
+`POLAR_CODE_TOOLCHAIN`. It needs no root and changes no shell's startup files. Zig is
+also the C compiler and linker there. Running it again only adds what is missing.
+`scripts/test.sh` uses that toolchain by itself; for any other cargo command run
+`. ~/.cache/polar-code/toolchain/env` first.
+
+- `scripts/test.sh` runs the whole workspace on a Mac. On Linux the app's window
+  tests (`snapshot`) and the test of a real web view are not compiled, and without ALSA's
+  development files `polar-code` and `polar-speech` are left out whole. It ends by saying
+  what it left out. Repeat that in the hand-off: a pass on Linux says nothing about how
+  the app looks or behaves in its window.
+- Without ALSA clippy needs `--exclude polar-code --exclude polar-speech` too. On Linux it
+  warns about code that only the Mac or the window tests use; a warning about anything
+  else you changed still has to go.
+- The app has to keep compiling on Linux, or the tests of its logic stop running there. What
+  `polar_browser::WebView` gets on macOS it also gets in `unsupported.rs`.
+- When a new crate cannot be tested on Linux, `scripts/test.sh` has to name it.
 
 ## The harness contract
 

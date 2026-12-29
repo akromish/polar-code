@@ -131,8 +131,13 @@ mod tests {
     #[test]
     fn a_page_is_never_drawn_with_letters_that_do_not_match_it() {
         let quran = made_up::quran();
-        let icons = std::fs::read("/System/Library/Fonts/Apple Braille.ttf").unwrap();
-        for unusable in [None, Some(b"not a font".to_vec()), Some(icons)] {
+        let without_letters = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../vendor/ghostty/src/font/res/NotoEmoji-Regular.ttf"
+        ))
+        .unwrap();
+        assert!(Font::read(without_letters.clone()).is_some());
+        for unusable in [None, Some(b"not a font".to_vec()), Some(without_letters)] {
             let mut fonts = QuranFonts::new(Arc::new(Shelf(unusable)), HashSet::new());
             let page = FontName::Page(7);
             assert!(fonts.get(page, &quran).is_none());

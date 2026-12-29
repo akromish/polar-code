@@ -823,8 +823,11 @@ which get those keys themselves. Controls have names that VoiceOver reads.
 ```sh
 cargo check -p polar-code          # type-check only
 cargo test -p polar-core           # logic tests, no UI
-cargo test --workspace             # everything, including the snapshot test
+scripts/test.sh                    # everything, including the snapshot test
 ```
+
+On Linux, run `scripts/setup-linux.sh` once first. The snapshot tests need a
+Mac; `scripts/test.sh` runs the rest there and says what it left out.
 
 The snapshot tests draw the real window off-screen and write PNGs to
 `target/snapshots/`, so the UI can be inspected without launching the app.
