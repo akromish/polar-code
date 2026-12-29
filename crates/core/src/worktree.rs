@@ -2,6 +2,7 @@ mod on_request;
 pub mod parcel;
 mod put_away;
 mod removal;
+mod upstream;
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
@@ -219,10 +220,14 @@ pub fn create(
 ) -> Result<Created> {
     let mut source = Source::of(folder)?;
     let git = Git::until_cancelled(&source.root, cancel);
-    if let Some(carried) = carried {
-        source.commit = carried.arrived(&git)?;
-        source.branch = None;
-    }
+    let out_of_date = match carried {
+        Some(carried) => {
+            source.commit = carried.arrived(&git)?;
+            source.branch = None;
+            None
+        }
+        None => source.catch_up(cancel)?,
+    };
     let worktree = claim(&git, &source, title, named)?;
     let filled = fill(&git, &source, &worktree, cancel).and_then(|problems| {
         if let Some(changes) = carried.and_then(|carried| carried.changes.as_deref()) {
@@ -232,10 +237,11 @@ pub fn create(
         Ok(problems)
     });
     match filled {
-        Ok(problems) => {
+        Ok(mut problems) => {
             if let Some(carried) = carried {
                 carried.forget(&source.root);
             }
+            problems.splice(..0, out_of_date);
             Ok(Created {
                 working_dir: worktree.path.join(&source.inside),
                 worktree,

@@ -329,8 +329,12 @@ Two chats in the same repo edit the same files. To keep them apart, turn on
 for a repo that uses git and has a commit, and it is off for every new chat.
 
 The chat then gets a checkout of its own, on a new branch named after your
-message, such as `polar/fix-the-login-bug`. It starts from what the repo has
-checked out; changes you have not committed stay where they are. The checkout
+message, such as `polar/fix-the-login-bug`. It starts from the branch the repo has
+checked out; changes you have not committed stay where they are. If that branch
+follows one on a remote, such as `origin/main`, the app fetches it first and starts
+from the latest commit there, so you need not pull. Your own branch and files do not
+change. If you have commits that are not pushed, it starts from yours instead. If the
+fetch fails, the chat starts anyway and says that it may be out of date. The checkout
 is in `.polar-code/worktrees`, beside the repo. The app does not merge the
 branch: ask the agent to, or do it yourself.
 

@@ -11,6 +11,9 @@ use crate::thread::{ThreadId, ThreadMeta};
 #[path = "on_request/tests.rs"]
 mod on_request_tests;
 
+#[path = "upstream/tests.rs"]
+mod upstream_tests;
+
 struct Desk {
     _folder: TempDir,
     root: PathBuf,

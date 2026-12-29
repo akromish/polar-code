@@ -1,6 +1,6 @@
 # Privacy policy for Polar Code
 
-Effective and last updated: 2026-12-28
+Effective and last updated: 2026-12-29
 
 Polar Code is a free, open-source Mac app by
 [akromish](https://github.com/akromish). It has no account and no server of its
@@ -96,6 +96,10 @@ receives under its own policy.
   which version you have. You can turn this off in Settings. When you press "Update",
   the agent's own updater downloads the new version from its maker, on the machine
   that is being updated.
+- **Your repository's remote**, such as GitHub, when a chat starts in a new worktree. If the
+  branch it starts from follows one there, the app fetches that branch with git and your own
+  sign-in, on the machine the chat runs on. Nothing of yours is sent for that but what git
+  needs to ask.
 - **GitHub**, about the pull requests of your chats, if you have its `gh` program and are
   signed in with it. The app asks through `gh`, with your account, on the machine the chat
   runs on: which request belongs to a chat's branch, and how it stands. It does so when a

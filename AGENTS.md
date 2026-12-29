@@ -354,8 +354,18 @@ turns and validates what it emits.
     harness fails to start, the chat keeps its worktree.
   - The branch is made first, in a step of its own, so undoing a failure never
     deletes a branch somebody else made. A failure or a stop undoes everything.
-  - It starts from what is checked out. Nothing is fetched and uncommitted
-    changes stay behind, which the home screen says.
+  - It starts from the branch that is checked out. Uncommitted changes stay behind,
+    which the home screen says.
+  - `worktree/upstream.rs` first fetches that branch's upstream, and only that one, for at
+    most 30 seconds. The worktree starts there if the branch here is only behind it. If
+    the branch has commits that are not there, it starts from the branch, so that they are
+    never left out without a word. Only the remote-tracking ref moves: never the user's
+    branch or checkout. A branch with no upstream on a remote asks nobody.
+  - A fetch that fails does not stop the chat. It starts from the newest commit known here,
+    and the chat says that it may be out of date. T3 Code and Orca fetch too, but T3 Code
+    leaves out commits that were not pushed.
+  - A repo that was carried from another machine starts at the commit that came along, and
+    a worktree that is brought back where it was. Neither fetches this way.
   - Ignored files are copied only when the repository's `.worktreeinclude`
     names them, and git itself reads that file. Submodules are filled in only
     if the original has them, from the original's own copy, so nothing is
