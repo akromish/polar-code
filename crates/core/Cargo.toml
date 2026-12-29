@@ -19,5 +19,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 polar-harness-replay.workspace = true
+polar-harness-testkit.workspace = true
+proptest.workspace = true
 serde.workspace = true
 serde_json.workspace = true

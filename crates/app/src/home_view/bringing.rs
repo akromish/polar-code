@@ -129,6 +129,9 @@ impl HomeView {
             return;
         }
         self.site.bringing = Some(Bringing::new(name, is_wanted));
+        if is_wanted {
+            self.site.draft.start_on(None);
+        }
         self.look_for_the_copy(cx);
     }
 
@@ -272,6 +275,8 @@ impl HomeView {
     pub(super) fn toggle_from_here(&mut self, cx: &mut Context<Self>) {
         if let Some(repo) = &mut self.site.bringing {
             repo.is_wanted = !repo.is_wanted;
+            self.asking = None;
+            self.site.draft.start_on(None);
         }
         self.problem = None;
         self.keep_soon(cx);

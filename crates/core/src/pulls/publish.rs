@@ -2,9 +2,9 @@ use std::fs;
 
 use anyhow::{Context as _, Result};
 
-use super::Checkout;
-use super::checkout::Remote;
+use super::checkout::{Remote, repository_of};
 use super::opening::{Blocked, Failure, FileToCommit, Material, NewCommit, Opening, Stage};
+use super::{Checkout, Site};
 use crate::changes::{self, Changes, Look, Side, Start, Wanted};
 use crate::git::Git;
 use crate::login::Environment;
@@ -14,8 +14,15 @@ use crate::worktree::nul_paths;
 const MOST_BASES: usize = 30;
 const LONGEST_TEMPLATE: u64 = 64 * 1024;
 const USUAL_BRANCHES: [&str; 2] = ["main", "master"];
-const PLACES_OF_A_TEMPLATE: [&str; 3] = [".github", ".", "docs"];
-const NAMES_OF_A_TEMPLATE: [&str; 2] = ["pull_request_template.md", "pull_request_template.txt"];
+const GITHUB_TEMPLATES: [&str; 2] = ["pull_request_template.md", "pull_request_template.txt"];
+const GITLAB_TEMPLATES: [&str; 1] = ["default.md"];
+const PLACES_OF_A_TEMPLATE: [(&str, &[&str]); 4] = [
+    (".github", &GITHUB_TEMPLATES),
+    (".", &GITHUB_TEMPLATES),
+    ("docs", &GITHUB_TEMPLATES),
+    (".gitlab/merge_request_templates", &GITLAB_TEMPLATES),
+];
+const CHOSEN_REMOTE: [&str; 2] = ["gh-resolved", "glab-resolved"];
 const HALF_DONE: [&str; 3] = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"];
 
 fn count(git: &Git, args: &[&str]) -> usize {
@@ -80,8 +87,25 @@ impl Checkout {
         self.remotes.iter().find(|remote| remote.name == name)
     }
 
-    fn pushes_to(&self, git: &Git) -> Option<&Remote> {
+    pub(crate) fn remote_for(&self, repository: &super::Repository) -> Option<&str> {
+        let mut remotes = self.remotes.iter();
+        let remote = remotes.find(|remote| remote.repository.is_same(repository))?;
+        Some(&remote.name)
+    }
+
+    fn pushes_to(&self, git: &Git) -> Option<Remote> {
         let branch = self.branch.as_deref().unwrap_or_default();
+        if self.is_on_a_request() {
+            let place = setting(git, &format!("branch.{branch}.remote"))?;
+            let named = self.remote_named(&place).cloned();
+            return named.or_else(|| {
+                Some(Remote {
+                    repository: repository_of(&place)?,
+                    name: place.clone(),
+                    url: place,
+                })
+            });
+        }
         let configured = [
             format!("branch.{branch}.pushRemote"),
             "remote.pushDefault".to_owned(),
@@ -92,14 +116,18 @@ impl Checkout {
             .find_map(|name| self.remote_named(&setting(git, name)?))
             .or_else(|| self.remote_named("origin"))
             .or(self.remotes.first())
+            .cloned()
     }
 
     fn opens_on<'a>(&'a self, git: &Git, pushed_to: &'a Remote) -> &'a Remote {
-        let chosen_for_gh = self.remotes.iter().find(|remote| {
-            let resolved = format!("remote.{}.gh-resolved", remote.name);
-            setting(git, &resolved).as_deref() == Some("base")
-        });
-        chosen_for_gh
+        let is_chosen = |remote: &&Remote| {
+            CHOSEN_REMOTE.iter().any(|resolved| {
+                let resolved = format!("remote.{}.{resolved}", remote.name);
+                setting(git, &resolved).as_deref() == Some("base")
+            })
+        };
+        let chosen = self.remotes.iter().find(is_chosen);
+        chosen
             .or_else(|| self.remote_named("upstream"))
             .unwrap_or(pushed_to)
     }
@@ -127,11 +155,11 @@ impl Checkout {
         let Some(pushed_to) = self.pushes_to(&git) else {
             return Ok(None);
         };
-        let into = self.opens_on(&git, pushed_to);
+        let into = self.opens_on(&git, &pushed_to);
         let is_within_one = into.repository.is_same(&pushed_to.repository);
         let mut bases = branches_on(&git, &into.name);
         let default = default_branch(&git, &into.name, &bases);
-        let own = self.branch.as_deref().filter(|_| is_within_one);
+        let own = self.name_there().filter(|_| is_within_one);
         let on_default = own.is_some() && own == default.as_deref();
         let is_a_base = |name: &&str| bases.iter().any(|known| known == name);
         let asked = base.filter(is_a_base);
@@ -154,17 +182,18 @@ impl Checkout {
             let args = ["rev-parse", "--verify", "--quiet", name];
             git.succeeds(args).unwrap_or(false)
         };
-        let blocked = match &self.branch {
+        let blocked = match self.name_there() {
             None => Some(Blocked::NoBranch),
             Some(branch) if on_default || own == Some(&base) => {
-                Some(Blocked::SharedBranch(branch.clone()))
+                Some(Blocked::SharedBranch(branch.to_owned()))
             }
             Some(_) if HALF_DONE.iter().any(is_half_done) => Some(Blocked::HalfDone),
             Some(_) if !is_alone && !changes.files.is_empty() => Some(Blocked::SharedFolder),
             Some(_) => None,
         };
         let mut notes = Vec::new();
-        notes.extend(self.brought_along(&git, started_from, &base, &on_remote));
+        let site = into.repository.site();
+        notes.extend(self.brought_along(&git, started_from, &base, &on_remote, site));
         match changes.left_out {
             0 => {}
             1 => notes.push("1 more file is not listed and stays uncommitted.".to_owned()),
@@ -188,7 +217,7 @@ impl Checkout {
         Ok(Some(Opening {
             repository: into.repository.clone(),
             from: pushed_to.repository.clone(),
-            branch: self.branch.clone().unwrap_or_default(),
+            branch: self.name_there().unwrap_or_default().to_owned(),
             base,
             bases,
             commits,
@@ -204,6 +233,7 @@ impl Checkout {
         started_from: Option<&str>,
         base: &str,
         on_remote: &str,
+        site: Site,
     ) -> Option<String> {
         let start = started_from.unwrap_or(base);
         if self.branch.as_deref() == Some(start) {
@@ -217,7 +247,7 @@ impl Checkout {
             commits => format!("{commits} commits"),
         };
         Some(match start == base {
-            true => format!("Includes {commits} of {base} not on GitHub yet."),
+            true => format!("Includes {commits} of {base} not on {} yet.", site.name()),
             false => format!("Includes {commits} of {start}, where this branch started."),
         })
     }
@@ -279,13 +309,21 @@ impl Checkout {
 
     pub fn push(&self, environment: &Environment, cancel: &Cancel) -> Result<(), Failure> {
         let quick = Git::at(&self.folder);
+        let goes_to = self.branch.as_ref().filter(|_| self.is_on_a_request());
+        let goes_to = goes_to.and_then(|name| setting(&quick, &format!("branch.{name}.merge")));
+        if goes_to.is_some_and(|name| !name.starts_with("refs/heads/")) {
+            let closed = "You cannot push to the branch of this request.";
+            return Err(Failure::new(Stage::Pushing, closed.to_owned()));
+        }
         let (Some(branch), Some(remote)) = (&self.branch, self.pushes_to(&quick)) else {
-            let nowhere = "There is no branch here to push, or no remote on GitHub to push it to.";
+            let nowhere =
+                "There is no branch here to push, or no remote on GitHub or GitLab to push it to.";
             return Err(Failure::new(Stage::Pushing, nowhere.to_owned()));
         };
         let has_upstream = setting(&quick, &format!("branch.{branch}.merge")).is_some();
         let git = Git::until_cancelled(&self.folder, cancel).in_environment(environment);
-        let what = format!("refs/heads/{branch}:refs/heads/{branch}");
+        let there = self.name_there().unwrap_or(branch);
+        let what = format!("refs/heads/{branch}:refs/heads/{there}");
         let mut args = vec!["push"];
         if !has_upstream {
             args.push("--set-upstream");
@@ -297,12 +335,12 @@ impl Checkout {
     pub fn template(&self) -> Option<String> {
         let root = Git::at(&self.folder).line(["rev-parse", "--show-toplevel"]);
         let root = std::path::PathBuf::from(root.ok()?);
-        PLACES_OF_A_TEMPLATE.iter().find_map(|place| {
+        PLACES_OF_A_TEMPLATE.iter().find_map(|(place, names)| {
             let entries = fs::read_dir(root.join(place)).ok()?;
             let mut entries = entries.flatten();
             let entry = entries.find(|entry| {
                 let name = entry.file_name().to_string_lossy().to_lowercase();
-                NAMES_OF_A_TEMPLATE.contains(&name.as_str())
+                names.contains(&name.as_str())
             })?;
             let about = entry.metadata().ok()?;
             let is_fine = about.is_file() && about.len() <= LONGEST_TEMPLATE;

@@ -4,7 +4,9 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use polar_core::pulls::{Check, Gate, Method, Outcome, PullChange, State, Step, Trouble};
+use polar_core::pulls::{
+    Check, Gate, Method, Outcome, PullChange, ReviewThread, Site, State, Step, Trouble,
+};
 use polar_core::{
     HarnessId, HarnessRegistry, ItemKind, MergedChats, Message, Origin, PullLink, PullReport,
     ThreadId, ThreadMeta, ThreadStore, Worktree, now_millis,
@@ -21,6 +23,8 @@ use polar_mcp::{Call, Content, PullTool, Request, ToolOutput};
 mod following;
 #[path = "pulls/opening.rs"]
 mod opening;
+#[path = "pulls/starting.rs"]
+mod starting;
 
 const PATIENCE: Duration = Duration::from_secs(10);
 const BRANCH: &str = "polar/cache";
@@ -114,6 +118,7 @@ impl Rig {
             left_at: None,
             from: None,
             merged: None,
+            request: None,
         });
         let id = meta.id.clone();
         self.engine
@@ -388,11 +393,43 @@ fn the_agent_is_given_the_failed_checks_with_their_logs() {
     assert_eq!(
         *origin,
         Origin::PullRequest {
+            site: Site::GitHub,
             number: 42,
             about,
             is_news: false
         }
     );
+}
+
+#[test]
+fn a_merge_request_on_gitlab_is_found_told_of_and_merged_in_gitlabs_words() {
+    let mut rig = rig(TALKS);
+    let remote = "git@gitlab.com:acme/web/shop.git";
+    let set = ["remote", "set-url", "origin", remote];
+    git(&rig.folder(), &set);
+    let request = FakeForge::merge_request();
+    rig.forge.put(request.clone());
+    let id = rig.start(true);
+    rig.until_idle(&id);
+    rig.look(&id);
+    assert_eq!(rig.says(&id), ["!42 Ready to merge"]);
+    assert_eq!(
+        rig.links(&id)[0].repository.to_string(),
+        "gitlab.com/acme/web/shop"
+    );
+
+    let read = rig.call(&id, PullTool::Read);
+    let read = text(&read);
+    assert!(read.starts_with("Merge request !42 of this chat"), "{read}");
+    assert!(read.contains("<from_gitlab>"), "{read}");
+    let merge = PullTool::Merge {
+        commit: request.commit,
+        method: None,
+        when_ready: false,
+    };
+    let merged = rig.call(&id, merge);
+    let merged = text(&merged);
+    assert!(merged.starts_with("Merged !42 into main."), "{merged}");
 }
 
 #[test]
@@ -517,6 +554,40 @@ fn a_merge_whose_answer_was_lost_counts_and_one_of_a_branch_that_moved_is_not_tr
     let refused = rig.change(&id, merge()).unwrap_err();
     assert!(refused.contains("at another commit"), "{refused}");
     assert_eq!(rig.forge.changes(), []);
+}
+
+#[test]
+fn a_reply_is_sent_once_also_if_its_answer_was_lost_and_a_thread_is_resolved() {
+    let (mut rig, id) = Rig::ready(TALKS);
+    let mut request = FakeForge::request();
+    request.threads = vec![ReviewThread {
+        id: "t1".into(),
+        path: "src/main.rs".into(),
+        line: None,
+        is_outdated: false,
+        can_reply: true,
+        can_resolve: true,
+        comments: Vec::new(),
+    }];
+    rig.forge.put(request);
+    rig.forge.lose_answers();
+    let reply = PullChange::Reply {
+        thread: "t1".into(),
+        text: "It is faster.".into(),
+    };
+    let report = rig.change(&id, reply.clone()).unwrap();
+    let said = &report.request.unwrap().threads[0].comments;
+    assert_eq!((said.len(), &*said[0].text), (1, "It is faster."));
+    let refused = rig.change(&id, reply.clone()).unwrap_err();
+    assert!(refused.contains("already ends"), "{refused}");
+
+    let resolve = PullChange::Resolve {
+        thread: "t1".into(),
+    };
+    let report = rig.change(&id, resolve.clone()).unwrap();
+    assert!(report.request.unwrap().threads.is_empty());
+    assert!(rig.change(&id, resolve.clone()).is_err());
+    assert_eq!(rig.forge.changes(), [reply, resolve]);
 }
 
 #[test]

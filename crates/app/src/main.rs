@@ -54,7 +54,7 @@ use polar_core::{
 };
 use polar_engine::AppTools;
 use polar_engine::pulls::Surroundings;
-use polar_forge::GitHub;
+use polar_forge::Forges;
 use polar_quran::Library;
 use polar_releases::Releases;
 use polar_remote::{OverSsh, Programs, installed_harnesses};
@@ -229,7 +229,7 @@ fn start(cx: &mut App) -> Result<()> {
                         connect: over_ssh(),
                         set_up,
                         find_offer,
-                        forge: Arc::new(GitHub::default()),
+                        forge: Arc::new(Forges::default()),
                         surroundings: surroundings(program),
                         find_scores: Arc::new(polar_scores::ask),
                         settings_file,

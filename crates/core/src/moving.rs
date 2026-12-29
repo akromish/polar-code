@@ -203,7 +203,9 @@ pub fn land(store: &ThreadStore, luggage: Luggage, arrival: Arrival) -> Result<L
         Some(code) => {
             let named = store.list()?.into_iter().filter_map(|chat| chat.worktree);
             let named: Vec<PathBuf> = named.map(|worktree| worktree.path).collect();
-            let unpacked = parcel::unpack(code, &folder, &meta.title, &named)
+            let request = meta.worktree.as_ref();
+            let request = request.and_then(|worktree| worktree.request.as_deref());
+            let unpacked = parcel::unpack(code, &folder, &meta.title, &named, request)
                 .with_context(|| format!("Its files could not be put into {}", folder.display()))?;
             Some(unpacked)
         }
@@ -233,6 +235,7 @@ pub fn land(store: &ThreadStore, luggage: Luggage, arrival: Arrival) -> Result<L
         wants_folder,
         own_folder: false,
         carried: None,
+        starts_on: None,
         beside: None,
         session: None,
         rewound: false,

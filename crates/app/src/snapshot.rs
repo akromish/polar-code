@@ -13,6 +13,7 @@ use gpui::{
     Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
     MouseUpEvent, ScrollDelta, ScrollEvent, Window, point, px, size,
 };
+use polar_core::pulls::Site;
 use polar_core::{
     Attachment, BackgroundOutcome, BackgroundTask, Cancel, Capabilities, ChatRef, Choice,
     CompletedWorktrees, Decision, Drafts, Effort, Fate, FollowUp, Harness, HarnessEvent, HarnessId,
@@ -33,6 +34,7 @@ mod chats;
 mod drafts;
 mod machines;
 mod moving;
+mod on_request;
 mod opening;
 mod panel;
 mod pulls;
@@ -1004,6 +1006,7 @@ fn gallery_of_every_transcript_state() {
                 sent_from: None,
                 steered: false,
                 origin: Some(Origin::PullRequest {
+                    site: Site::GitHub,
                     number: 42,
                     about: "2 checks failed".into(),
                     is_news: true,
@@ -5472,7 +5475,7 @@ fn files_a_chat_names_or_changed_open_in_the_panel() {
         })
         .unwrap();
     app.save_snapshot("panel-changed-files.png", SIZE);
-    app.click(930., 576.);
+    app.click(930., 608.);
     assert_eq!(shown(&mut app), "report.md");
     app.cx
         .update(|cx| assert_eq!(panel.read(cx).tab_count(), 2, "its tab is used again"));
@@ -6908,7 +6911,15 @@ fn a_plan_stands_at_the_end_of_the_chat_until_its_turn_is_over() {
     let after = app.cx.update(|cx| view.read(cx).scroll_place());
     assert_ne!(before, after, "the chat makes room for a longer plan");
 
-    tester.emit([tool]);
+    let thought = HarnessEvent::ItemCompleted {
+        item: Item {
+            id: "second-thought".into(),
+            kind: ItemKind::Reasoning {
+                text: "The last line may be cut off, so I'm reading the log from its end.".into(),
+            },
+        },
+    };
+    tester.emit([thought, tool]);
     app.wait_until("a step is under way", |cx| {
         view.read(cx).now() == Some(polar_core::Now::Step)
     });

@@ -304,6 +304,8 @@ const WINDOW_BUTTONS_END: f32 = 86.;
 
 const FULLSCREEN_START: f32 = 12.;
 
+const BLANK_BETWEEN_TOGGLE_AND_MARK: f32 = 3.;
+
 pub const ICON_BUTTON_SIZE: f32 = 28.;
 
 pub const COMPACT_ICON_BUTTON_SIZE: f32 = 24.;
@@ -321,6 +323,11 @@ pub fn sidebar_toggle_left(window: &Window) -> Pixels {
 
 pub fn after_sidebar_toggle(window: &Window) -> Pixels {
     sidebar_toggle_left(window) + px(ICON_BUTTON_SIZE + 8.)
+}
+
+pub fn sidebar_title_room_start(window: &Window) -> Pixels {
+    let icon_end = (ICON_BUTTON_SIZE + theme::ICON_SIZE) / 2.;
+    sidebar_toggle_left(window) + px(icon_end - BLANK_BETWEEN_TOGGLE_AND_MARK)
 }
 
 pub fn icon_button(

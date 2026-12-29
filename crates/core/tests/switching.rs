@@ -476,6 +476,31 @@ fn a_message_to_an_earlier_harness_can_be_edited() {
 }
 
 #[test]
+fn a_session_left_after_a_failed_turn_forgets_what_is_taken_back() {
+    let mut chat = Chat::new();
+    chat.talk("One", "1");
+    chat.pick(CODEX);
+    chat.talk("Two", "2");
+    chat.pick(CLAUDE);
+    chat.send("Three");
+    chat.reply("3");
+    chat.end(failed());
+    chat.pick(CODEX);
+    chat.talk("Four", "4");
+
+    let three = chat.message("Three");
+    chat.runtime.rewind_to(&three).unwrap();
+    chat.pick(CLAUDE);
+    let meta = chat.runtime.meta();
+    let cursor = meta.session.as_ref().unwrap().resume_cursor.as_deref();
+    assert_eq!(cursor, Some("turn-1"));
+    assert!(meta.rewound, "its session went on to read what was cut");
+    chat.talk("Three, better", "3b");
+    let history = chat.history(CLAUDE).unwrap();
+    assert!(history.contains("Two") && !history.contains("Three"));
+}
+
+#[test]
 fn a_message_after_the_handoff_is_rewound_by_the_harness_itself() {
     let mut chat = Chat::new();
     chat.talk("One", "1");
@@ -592,6 +617,7 @@ fn put_away(chat: &mut Chat) -> Created {
         left_at: None,
         from: None,
         merged: None,
+        request: None,
     };
     let mut meta = chat.runtime.meta().clone();
     meta.work_in(worktree.clone(), path.clone());

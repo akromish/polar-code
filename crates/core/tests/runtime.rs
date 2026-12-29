@@ -111,6 +111,7 @@ fn worktree_at(path: &Path) -> Worktree {
         left_at: None,
         from: None,
         merged: None,
+        request: None,
     }
 }
 

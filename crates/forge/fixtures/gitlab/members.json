@@ -1,0 +1,40 @@
+{
+  "data": {
+    "project": {
+      "projectMembers": {
+        "nodes": [
+          {
+            "accessLevel": {
+              "integerValue": 40
+            },
+            "user": {
+              "username": "kim"
+            }
+          },
+          {
+            "accessLevel": {
+              "integerValue": 50
+            },
+            "user": {
+              "username": "kimberly"
+            }
+          },
+          {
+            "accessLevel": {
+              "integerValue": 20
+            },
+            "user": {
+              "username": "sam"
+            }
+          },
+          {
+            "accessLevel": {
+              "integerValue": 40
+            },
+            "user": null
+          }
+        ]
+      }
+    }
+  }
+}

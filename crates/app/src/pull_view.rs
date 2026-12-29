@@ -6,7 +6,7 @@ use gpui::{
 };
 use polar_core::pulls::{
     self, Check, Comment, Follow, Following, Next, Outcome, Proposal, PullChange, Remark,
-    ReviewThread, State, Step, Tone, Trouble, Verdict, WHAT_FOLLOWING_DOES,
+    ReviewThread, Site, State, Step, Tone, Trouble, Verdict, WHAT_FOLLOWING_DOES,
 };
 use polar_core::{FileLink, PullLink, PullReport, PullRequest, age_label, now_millis};
 
@@ -17,6 +17,10 @@ use crate::ui::{
     self, Folders, Icon, OpenFile, button, compact_icon_button, control, disclosure, icon_button,
     pane, quiet_icon_button,
 };
+
+mod replies;
+
+use replies::Reply;
 
 pub const PULL_REQUEST: &str = "Pull request";
 const LOOK_AGAIN_WHILE_CHECKING: u64 = 30 * 1_000;
@@ -57,6 +61,8 @@ pub struct PullView {
     report: Option<PullReport>,
     problem: Option<SharedString>,
     refused: Option<SharedString>,
+    refused_in: Option<String>,
+    replies: HashMap<String, Reply>,
     looked_at: Option<u64>,
     is_looking: bool,
     is_asking: bool,
@@ -81,7 +87,11 @@ pub fn ink(tone: Tone) -> Rgba {
 }
 
 pub fn spoken(link: &PullLink) -> String {
-    format!("{PULL_REQUEST} {}", link.label())
+    format!(
+        "{} {}",
+        link.repository.site().request_title(),
+        link.label()
+    )
 }
 
 fn ago(at: u64) -> String {
@@ -91,14 +101,17 @@ fn ago(at: u64) -> String {
     }
 }
 
-fn under_way(change: &PullChange) -> &'static str {
-    match change {
+fn under_way(change: &PullChange, site: Site) -> SharedString {
+    let words = match change {
         PullChange::Merge { .. } => "Merging\u{2026}",
         PullChange::UpdateBranch { .. } => "Updating\u{2026}",
         PullChange::MergeWhenReady { .. } | PullChange::StopWaiting | PullChange::MarkAsReady => {
-            "Asking GitHub\u{2026}"
+            return format!("Asking {}\u{2026}", site.name()).into();
         }
-    }
+        PullChange::Reply { .. } => "Sending\u{2026}",
+        PullChange::Resolve { .. } => "Resolving\u{2026}",
+    };
+    words.into()
 }
 
 fn heading(text: &'static str) -> Div {
@@ -123,7 +136,7 @@ fn card() -> Div {
         .overflow_hidden()
 }
 
-fn from_github(id: String, text: &str) -> AnyElement {
+fn from_the_site(id: String, text: &str) -> AnyElement {
     ui::markdown(
         SharedString::from(id),
         text.to_owned(),
@@ -156,6 +169,8 @@ impl PullView {
             report: None,
             problem: None,
             refused: None,
+            refused_in: None,
+            replies: HashMap::new(),
             looked_at: None,
             is_looking: false,
             is_asking: false,
@@ -171,7 +186,7 @@ impl PullView {
 
     pub fn label(&self) -> SharedString {
         match self.link() {
-            Some(link) => format!("#{}", link.number).into(),
+            Some(link) => link.repository.numbered(link.number).into(),
             None => PULL_REQUEST.into(),
         }
     }
@@ -223,12 +238,28 @@ impl PullView {
         }
     }
 
+    fn refuse(&mut self, problem: String) {
+        self.refused = Some(problem.into());
+        self.refused_in = None;
+    }
+
+    fn forget_refusal(&mut self) {
+        self.refused = None;
+        self.refused_in = None;
+    }
+
     fn link(&self) -> Option<&PullLink> {
         pulls::shown(&self.links)
     }
 
     fn request(&self) -> Option<&PullRequest> {
         self.report.as_ref()?.request.as_ref()
+    }
+
+    fn site(&self) -> Site {
+        self.link()
+            .map(|link| link.repository.site())
+            .unwrap_or_default()
     }
 
     fn follow(&mut self, cx: &mut Context<Self>) {
@@ -274,7 +305,7 @@ impl PullView {
         }
         self.looked_at = Some(now_millis());
         if refresh {
-            self.refused = None;
+            self.forget_refusal();
         }
         cx.notify();
         let ask = |answer| PullAsk::Look { refresh, answer };
@@ -304,6 +335,7 @@ impl PullView {
         let jobs: HashSet<u64> = checks.filter_map(|check| check.job).collect();
         self.logs.retain(|job, _| jobs.contains(job));
         self.problem = None;
+        self.keep_replies_of(report.request.as_ref());
         self.report = Some(report);
     }
 
@@ -311,7 +343,7 @@ impl PullView {
         if std::mem::replace(&mut self.is_asking, true) {
             return;
         }
-        self.refused = None;
+        self.forget_refusal();
         cx.notify();
         let ask = |answer| PullAsk::Step { step, answer };
         self.ask(ask, cx, |this, answer, cx| {
@@ -321,7 +353,7 @@ impl PullView {
                     this.is_at_work_on_it = this.thread.read(cx).state().is_busy();
                 }
                 Err(problem) => {
-                    this.refused = Some(problem.into());
+                    this.refuse(problem);
                     this.look(false, cx);
                 }
             }
@@ -333,15 +365,23 @@ impl PullView {
             return;
         }
         self.changing = Some(change.clone());
-        self.refused = None;
+        self.forget_refusal();
         cx.notify();
         let ask = |answer| PullAsk::Change { change, answer };
         self.ask(ask, cx, |this, answer, cx| {
-            this.changing = None;
+            let change = this.changing.take();
             match answer {
-                Ok(report) => this.show(report),
+                Ok(report) => {
+                    if let Some(change) = &change {
+                        this.was_sent(change, cx);
+                    }
+                    this.show(report);
+                }
                 Err(problem) => {
-                    this.refused = Some(problem.into());
+                    let thread = change.as_ref().and_then(PullChange::thread);
+                    let thread = thread.map(str::to_owned);
+                    this.refuse(problem);
+                    this.refused_in = thread;
                     this.look(false, cx);
                 }
             }
@@ -356,12 +396,12 @@ impl PullView {
     }
 
     pub(crate) fn follow_up(&mut self, how: Follow, cx: &mut Context<Self>) {
-        self.refused = None;
+        self.forget_refusal();
         cx.notify();
         let ask = |answer| PullAsk::Follow { how, answer };
         self.ask(ask, cx, |this, answer, _| {
             if let Err(problem) = answer {
-                this.refused = Some(problem.into());
+                this.refuse(problem);
             }
         });
     }
@@ -371,7 +411,7 @@ impl PullView {
         match (next, commit) {
             (Next::Ask(step), _) => self.take_step(step, cx),
             (Next::Push, _) => {
-                self.refused = None;
+                self.forget_refusal();
                 self.attempt.update(cx, PullAttempt::push);
             }
             (Next::MarkAsReady, _) => self.change(PullChange::MarkAsReady, cx),
@@ -443,12 +483,16 @@ impl PullView {
 
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let title = match (self.request(), self.link()) {
-            (Some(request), _) => format!("#{} {}", request.number, request.title),
-            (None, Some(link)) => format!("#{}", link.number),
+            (Some(request), _) => format!("{} {}", request.numbered(), request.title),
+            (None, Some(link)) => link.repository.numbered(link.number),
             (None, None) => PULL_REQUEST.to_owned(),
         };
         let link = self.link();
-        let address = link.map(|link| link.repository.address(link.number));
+        let page = link.map(|link| {
+            let site = link.repository.site().name();
+            let address = link.repository.address(link.number);
+            (format!("Open on {site}"), address)
+        });
         ui::toolbar()
             .gap_1()
             .pl_3()
@@ -461,8 +505,8 @@ impl PullView {
                 icon_button("look-again", Icon::Reload, "Look again")
                     .on_click(cx.listener(|this, _, _, cx| this.look(true, cx))),
             )
-            .children(address.map(|address| {
-                quiet_icon_button("open-pull-request", Icon::ArrowUpRight, "Open on GitHub")
+            .children(page.map(|(label, address)| {
+                quiet_icon_button("open-pull-request", Icon::ArrowUpRight, label)
                     .flex_none()
                     .on_click(move |_, _, cx| cx.open_url(&address))
             }))
@@ -477,14 +521,16 @@ impl PullView {
         let Verdict { says, tone, next } = request.verdict(not_pushed);
         let was_asked = self.is_asking || self.is_at_work_on_it;
         let asks = matches!(next, Some(Next::Ask(_)));
+        let is_in_a_thread = |change: &PullChange| change.thread().is_some();
+        let answers = self.changing.as_ref().is_some_and(is_in_a_thread);
         let waits_for = match &self.changing {
-            Some(change) => Some(under_way(change)),
-            None => (was_asked && asks).then_some("The agent was asked"),
+            Some(change) if !answers => Some(under_way(change, request.site())),
+            _ => (was_asked && asks).then_some("The agent was asked".into()),
         };
         let pushing = self
             .attempt
             .update(cx, |attempt, cx| attempt.render_progress(cx));
-        let is_free = waits_for.is_none() && pushing.is_none();
+        let is_free = self.changing.is_none() && waits_for.is_none() && pushing.is_none();
         let is_other = next != Some(Next::Merge);
         let merge = (is_other && request.can_be_merged()).then_some(Next::Merge);
         let is_followed = self.followed().is_some();
@@ -566,8 +612,11 @@ impl PullView {
     fn render_when_ready(&self, request: &PullRequest, cx: &mut Context<Self>) -> Div {
         let on = request.waits_to_merge();
         let how = match (on, request.merging.has_queue) {
-            (true, _) => "GitHub merges it by itself".to_owned(),
-            (false, true) => format!("Through the merge queue of {}", request.base),
+            (true, _) => format!("{} merges it by itself", request.site().name()),
+            (false, true) => {
+                let queue = request.site().queue();
+                format!("Through the {queue} of {}", request.base)
+            }
             (false, false) => format!("Method: {}", request.first_method().label()),
         };
         div()
@@ -584,7 +633,7 @@ impl PullView {
 
     fn render_trouble(&self, trouble: &Trouble, cx: &mut Context<Self>) -> Div {
         let place = self.thread.read(cx).place().map(|place| place.name.clone());
-        let is_missing = *trouble == Trouble::NotInstalled;
+        let is_missing = matches!(trouble, Trouble::NotInstalled(_));
         let (advice, command) = match (trouble.remedy(), place) {
             (None, _) => (None, None),
             (Some(command), None) => (Some("Run this in a terminal:".to_owned()), Some(command)),
@@ -740,13 +789,14 @@ impl PullView {
                     )
                     .children(comment.at.map(|at| note(ago(at)).flex_none())),
             )
-            .child(from_github(id, &comment.text))
+            .child(from_the_site(id, &comment.text))
     }
 
     fn render_thread(
         &self,
         index: usize,
         thread: &ReviewThread,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let folder = &self.thread.read(cx).state().meta().working_dir;
@@ -754,7 +804,10 @@ impl PullView {
             path,
             line: thread.line,
         });
-        let place = SharedString::from(thread.place());
+        let place = SharedString::from(match thread.path.is_empty() {
+            true => "On the whole request".to_owned(),
+            false => thread.place(),
+        });
         let name = ui::title_text(place.clone());
         let place = match link {
             Some(link) => control(("thread-file", index), Role::Link, place)
@@ -814,6 +867,7 @@ impl PullView {
                     .py_2()
                     .children(comments),
             )
+            .children(self.render_answering(index, thread, window, cx))
             .into_any_element()
     }
 
@@ -860,19 +914,24 @@ impl PullView {
                 entry.child(
                     div()
                         .pb_2()
-                        .child(from_github(format!("remark-{id}"), &comment.text)),
+                        .child(from_the_site(format!("remark-{id}"), &comment.text)),
                 )
             })
             .into_any_element()
     }
 
-    fn render_comments(&self, request: &PullRequest, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_comments(
+        &self,
+        request: &PullRequest,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         if request.threads.is_empty() && request.remarks.is_empty() {
             return Vec::new();
         }
         let mut rows = vec![heading("Comments").into_any_element()];
         for (index, thread) in request.threads.iter().enumerate() {
-            rows.push(self.render_thread(index, thread, cx));
+            rows.push(self.render_thread(index, thread, window, cx));
         }
         for (index, remark) in request.remarks.iter().enumerate() {
             rows.push(self.render_remark(index, remark, cx));
@@ -920,18 +979,23 @@ impl PullView {
                         .on_click(cx.listener(|this, _, _, cx| this.toggle(Fold::Description, cx))),
                 )
                 .when(text_open, |rest| {
-                    rest.child(from_github("description-text".to_owned(), &request.text))
+                    rest.child(from_the_site("description-text".to_owned(), &request.text))
                 })
             })
     }
 
-    fn render_body(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_body(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut parts = Vec::new();
         let trouble = self
             .report
             .as_ref()
             .and_then(|report| report.trouble.clone());
-        for problem in self.refused.iter().chain(&self.problem) {
+        let request = self.request();
+        let is_told_there =
+            |thread: &String| request.is_some_and(|request| request.thread(thread).is_some());
+        let is_told_there = self.refused_in.as_ref().is_some_and(is_told_there);
+        let refused = self.refused.iter().filter(|_| !is_told_there);
+        for problem in refused.chain(&self.problem) {
             let problem = div().text_color(theme::danger()).child(problem.clone());
             parts.push(problem.pb_2().into_any_element());
         }
@@ -969,7 +1033,8 @@ impl PullView {
         let verdict = self.render_verdict(request, report.not_pushed, cx);
         parts.push(verdict.into_any_element());
         let is_completed = self.thread.read(cx).state().meta().is_completed();
-        if request.state == State::Open && !is_completed {
+        let is_wanted = request.can_push || self.followed().is_some();
+        if request.state == State::Open && !is_completed && is_wanted {
             let row = self.render_follow_up(request, report.not_pushed, cx);
             parts.push(row.into_any_element());
         }
@@ -977,15 +1042,15 @@ impl PullView {
             parts.push(self.render_when_ready(request, cx).into_any_element());
         }
         parts.extend(self.render_checks(request, cx));
-        parts.extend(self.render_comments(request, cx));
+        parts.extend(self.render_comments(request, window, cx));
         parts.push(self.render_rest(request, cx).into_any_element());
         parts
     }
 }
 
 impl Render for PullView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = self.render_body(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let body = self.render_body(window, cx);
         pane(
             "pull-request",
             Role::Region,

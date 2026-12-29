@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
+use super::on_request::FromRequest;
 use super::put_away::Start;
 use super::removal::registrations;
 use super::{Created, Source, Worktree, claim, complete, home_of, short_name, submodules};
@@ -277,6 +278,7 @@ pub fn unpack(
     folder: &Path,
     title: &str,
     named: &[PathBuf],
+    request: Option<&FromRequest>,
 ) -> Result<Unpacked> {
     let mut commits = std::iter::once(&carried.tip).chain(&carried.uncommitted);
     if !commits.all(|commit| is_commit_id(commit)) {
@@ -308,13 +310,19 @@ pub fn unpack(
         ])?,
         ..source
     };
+    let request = request.map(|request| request.known_in(&source.root));
+    let request = request.transpose()?;
     let kept = match &carried.branch {
-        Some(branch) => keep_branch(&git, &source, branch, named)?,
+        Some(branch) => keep_branch(&git, &source, branch, named, request.as_ref())?,
         None => None,
     };
     let (worktree, branch_was_at) = match kept {
         Some(kept) => kept,
         None => (claim(&git, &source, title, named)?, None),
+    };
+    let worktree = Worktree {
+        request: request.map(Box::new),
+        ..worktree
     };
     let mut unpacked = Unpacked {
         repository: source.root.clone(),
@@ -340,7 +348,13 @@ pub fn unpack(
 
 type Kept = Option<(Worktree, Option<String>)>;
 
-fn keep_branch(git: &Git, source: &Source, branch: &str, named: &[PathBuf]) -> Result<Kept> {
+fn keep_branch(
+    git: &Git,
+    source: &Source,
+    branch: &str,
+    named: &[PathBuf],
+    request: Option<&FromRequest>,
+) -> Result<Kept> {
     if !git.succeeds(["check-ref-format", "--branch", branch])? {
         return Ok(None);
     }
@@ -360,7 +374,8 @@ fn keep_branch(git: &Git, source: &Source, branch: &str, named: &[PathBuf]) -> R
                 .any(|other| other.branch.as_ref() == Some(&name));
             let old = git.line(["rev-parse", "--verify", &name])?;
             let goes_on = ["merge-base", "--is-ancestor", &old, &source.commit];
-            if in_use || !git.succeeds(goes_on)? {
+            let is_another = request.is_some_and(|request| !request.is_on(git, branch));
+            if in_use || is_another || !git.succeeds(goes_on)? {
                 return Ok(None);
             }
             git.run(["update-ref", &name, &source.commit, &old])?;
@@ -384,6 +399,7 @@ fn keep_branch(git: &Git, source: &Source, branch: &str, named: &[PathBuf]) -> R
         from: source.branch.clone(),
         left_at: None,
         merged: None,
+        request: None,
     };
     Ok(Some((worktree, was_at)))
 }
@@ -406,6 +422,7 @@ impl Unpacked {
 
     fn fill(&self, git: &Git, carried: &Carried, cancel: &Cancel) -> Result<Vec<String>> {
         let worktree = &self.created.worktree;
+        worktree.mark_branch(git)?;
         if let Some(home) = worktree.path.parent() {
             fs::create_dir_all(home)?;
         }
@@ -432,7 +449,7 @@ impl Unpacked {
     pub fn undo(&self) {
         let worktree = &self.created.worktree;
         let Some(old) = &self.branch_was_at else {
-            return worktree.undo();
+            return worktree.undo(&worktree.base);
         };
         worktree.clear();
         let name = format!("refs/heads/{}", worktree.branch);

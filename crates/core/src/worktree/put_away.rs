@@ -97,12 +97,15 @@ impl Worktree {
         if fs::read_dir(&self.path).is_ok_and(|mut found| found.next().is_some()) {
             bail!("something else is in that folder now");
         }
-        let git = Git::until_cancelled(&self.source, cancel);
+        let git = self.careful(Git::until_cancelled(&self.source, cancel));
         let registered = self.registration(&git)?;
         let start = self.start(&git, registered.as_ref())?;
         self.unregister(&git, None)?;
         if let Start::NewBranch { name, commit } = &start {
             git.run(["branch", "--no-track", "--", name, commit])?;
+            if *name == self.branch {
+                self.mark_branch(&git)?;
+            }
         }
         let filled = self.check_out(&git, &start).and_then(|()| {
             let problems = complete(&self.source, self, cancel)?;

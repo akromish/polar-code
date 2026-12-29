@@ -54,7 +54,7 @@ use self::roster::Roster;
 use crate::chat_menu::KnownChats;
 use crate::dictation::Dictation;
 use crate::glass::{self, Glass};
-use crate::home_view::{HomeEvent, HomeView, ThisMac, Turn};
+use crate::home_view::{FindStart, HomeEvent, HomeView, ThisMac, Turn};
 use crate::known_scores::{FindScores, KnownScores, OrderChosen};
 use crate::message_input::MessageInput;
 use crate::panel::{Kind, Opened, Panel, PanelEvent};
@@ -640,6 +640,12 @@ impl Workspace {
             this.report_save(saved);
             cx.notify();
         });
+        let find_start: FindStart = Arc::new({
+            let forge = forge.clone();
+            move |folder, repository, number| {
+                following::find_start(&*forge, folder, repository, number)
+            }
+        });
         let home = cx.new(|cx| {
             let (dictation, known_chats) = (dictation.clone(), known_chats.clone());
             let scores = known_scores.clone();
@@ -648,6 +654,7 @@ impl Workspace {
                 base: working_dir,
                 own_folders: chat_folders.clone(),
                 read_load,
+                find_start,
             };
             HomeView::new(here, drafts, dictation, known_chats, scores, window, cx)
         });
@@ -3512,6 +3519,7 @@ impl Workspace {
 
     fn sidebar_title(&self, top_bar: Div) -> Div {
         top_bar
+            .justify_center()
             .gap_2()
             .font_weight(FontWeight::MEDIUM)
             .child(ui::mark().text_color(theme::text()))
@@ -3562,7 +3570,7 @@ impl Workspace {
             None => px(0.),
         };
         let top_bar =
-            self.sidebar_title(ui::title_row().pl(ui::after_sidebar_toggle(window) - inset));
+            self.sidebar_title(ui::title_row().pl(ui::sidebar_title_room_start(window) - inset));
         let panel = self
             .sidebar_panel(top_bar, window, cx)
             .relative()
@@ -3599,7 +3607,7 @@ impl Workspace {
         let top_bar = self.sidebar_title(
             ui::title_row()
                 .h(px(ui::TITLE_BAR_HEIGHT - 2. * PEEK_INSET))
-                .pl(ui::after_sidebar_toggle(window) - px(PEEK_INSET)),
+                .pl(ui::sidebar_title_room_start(window) - px(PEEK_INSET)),
         );
         let card = self
             .sidebar_panel(top_bar, window, cx)

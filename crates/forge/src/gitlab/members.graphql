@@ -1,0 +1,14 @@
+query Members($path: ID!, $login: String!) {
+  project(fullPath: $path) {
+    projectMembers(
+      search: $login
+      relations: [DIRECT, INHERITED, INVITED_GROUPS]
+      first: 100
+    ) {
+      nodes {
+        accessLevel { integerValue }
+        user { username }
+      }
+    }
+  }
+}

@@ -1,0 +1,3 @@
+mutation Reply($input: AddPullRequestReviewThreadReplyInput!) {
+  addPullRequestReviewThreadReply(input: $input) { clientMutationId }
+}

@@ -1,0 +1,11 @@
+{
+  "data": {
+    "project": {
+      "mergeRequest": {
+        "state": "merged",
+        "mergeOngoing": false,
+        "mergeError": null
+      }
+    }
+  }
+}

@@ -4,16 +4,18 @@ use std::time::Duration;
 
 use anyhow::Result;
 
-use super::Repository;
+use super::{Repository, Site};
 use crate::git::Git;
 use crate::program::Program;
 use crate::worktree::nul_paths;
 
+const REQUEST_BRANCH: &str = "polar-code-request-branch";
 const PATIENCE_WITH_SSH: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Remote {
     pub name: String,
+    pub url: String,
     pub repository: Repository,
 }
 
@@ -23,6 +25,11 @@ pub struct Checkout {
     pub(super) remotes: Vec<Remote>,
     pub repositories: Vec<Repository>,
     pub branch: Option<String>,
+    pub(super) request_branch: Option<String>,
+}
+
+pub(crate) fn request_branch_setting(branch: &str) -> String {
+    format!("branch.{branch}.{REQUEST_BRANCH}")
 }
 
 fn host_behind(alias: &str) -> Option<String> {
@@ -36,7 +43,7 @@ fn host_behind(alias: &str) -> Option<String> {
     Some(found.trim().to_owned())
 }
 
-fn repository_of(url: &str) -> Option<Repository> {
+pub(super) fn repository_of(url: &str) -> Option<Repository> {
     let named = Repository::of_remote(url)?;
     if named.host().contains('.') {
         return Some(named);
@@ -54,8 +61,8 @@ impl Checkout {
             let url = line
                 .strip_suffix(" (fetch)")
                 .and_then(|line| line.split_once('\t'));
-            let found = url.and_then(|(name, url)| Some((name, repository_of(url)?)));
-            let Some((name, found)) = found else {
+            let found = url.and_then(|(name, url)| Some((name, url, repository_of(url)?)));
+            let Some((name, url, found)) = found else {
                 continue;
             };
             if !repositories.iter().any(|known| known.is_same(&found)) {
@@ -63,24 +70,51 @@ impl Checkout {
             }
             remotes.push(Remote {
                 name: name.to_owned(),
+                url: url.to_owned(),
                 repository: found,
             });
         }
         let branch = git.line(["symbolic-ref", "--quiet", "--short", "HEAD"]);
+        let branch = branch.ok();
+        let request_branch = branch.as_deref().and_then(|branch| {
+            let setting = request_branch_setting(branch);
+            git.line(["config", "--local", "--get", &setting]).ok()
+        });
         Ok(Self {
             folder: folder.to_owned(),
             remotes,
             repositories,
-            branch: branch.ok(),
+            branch,
+            request_branch,
         })
     }
 
-    pub fn keep_hosts(&mut self, is_served: impl Fn(&str) -> bool) {
-        self.repositories
-            .retain(|repository| is_served(repository.host()));
-        let known = &self.repositories;
-        self.remotes
-            .retain(|remote| known.iter().any(|known| known.is_same(&remote.repository)));
+    pub fn keep_hosts(&mut self, site_of: impl Fn(&str) -> Option<Site>) {
+        let on_its_site = |repository: Repository| {
+            let site = site_of(repository.host())?;
+            Some(repository.on(site))
+        };
+        let repositories = std::mem::take(&mut self.repositories).into_iter();
+        self.repositories = repositories.filter_map(on_its_site).collect();
+        let remotes = std::mem::take(&mut self.remotes).into_iter();
+        let on_its_site = |remote: Remote| {
+            let mut known = self.repositories.iter();
+            let known = known.find(|known| known.is_same(&remote.repository))?;
+            let repository = known.clone();
+            Some(Remote {
+                repository,
+                ..remote
+            })
+        };
+        self.remotes = remotes.filter_map(on_its_site).collect();
+    }
+
+    pub fn name_there(&self) -> Option<&str> {
+        self.request_branch.as_deref().or(self.branch.as_deref())
+    }
+
+    pub fn is_on_a_request(&self) -> bool {
+        self.request_branch.is_some()
     }
 
     pub fn has(&self, repository: &Repository) -> bool {
@@ -89,7 +123,7 @@ impl Checkout {
     }
 
     pub fn not_pushed(&self, branch: &str, commit: &str) -> usize {
-        if self.branch.as_deref() != Some(branch) {
+        if self.name_there() != Some(branch) {
             return 0;
         }
         let git = Git::at(&self.folder);
@@ -108,7 +142,7 @@ impl Checkout {
     }
 
     pub fn not_committed(&self, branch: &str) -> usize {
-        if self.branch.as_deref() != Some(branch) {
+        if self.name_there() != Some(branch) {
             return 0;
         }
         let args = [
@@ -165,6 +199,17 @@ mod tests {
         assert_eq!(checkout.repositories, std::slice::from_ref(&origin));
         assert!(checkout.has(&origin));
         assert_eq!(checkout.branch.as_deref(), Some("polar/cache"));
+
+        let mut elsewhere = checkout.clone();
+        let own = Repository::new("git.acme.dev", "acme", "app").unwrap();
+        elsewhere.repositories.push(own.clone());
+        elsewhere.remotes[1].repository = own.clone();
+        elsewhere.keep_hosts(|host| (host == "git.acme.dev").then_some(Site::GitLab));
+        assert_eq!(elsewhere.repositories, [own.on(Site::GitLab)]);
+        let [remote] = &elsewhere.remotes[..] else {
+            panic!("{:?}", elsewhere.remotes);
+        };
+        assert_eq!(remote.repository.site(), Site::GitLab);
 
         let only_here = |commit: &str| checkout.not_pushed("polar/cache", commit);
         assert_eq!(only_here(&first), 0);

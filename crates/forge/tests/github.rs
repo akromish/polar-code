@@ -2,9 +2,10 @@ use std::path::Path;
 
 use polar_core::Repository;
 use polar_core::pulls::{
-    Gate, Merging, Method, NewRequest, Next, Outcome, PullChange, Review, State, Step, Trouble,
+    Gate, Merging, Method, NewRequest, Next, Outcome, PullChange, Review, Site, State, Step,
+    Trouble,
 };
-use polar_forge::{Budget, Forge, Found, GitHub};
+use polar_forge::{Budget, Forge, Forges, Found, GitHub};
 
 fn github() -> GitHub {
     GitHub::at(Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/gh"))
@@ -33,6 +34,9 @@ fn a_request_is_read_with_all_pages_of_its_checks() {
         ("polar/cache", "main")
     );
     assert_eq!(request.commit, "2".repeat(40));
+    assert_eq!(request.author, "sam");
+    assert_eq!(request.from, Some(repository("app")));
+    assert!(request.can_push);
     assert_eq!(
         (request.gate, request.review),
         (Gate::Blocked, Review::ChangesRequested)
@@ -91,6 +95,9 @@ fn only_what_is_still_open_or_still_stands_is_kept_of_a_review() {
     let authors = request.threads[0].comments.iter();
     let authors: Vec<_> = authors.map(|comment| comment.author.as_str()).collect();
     assert_eq!(authors, ["kim", "ghost"]);
+    let allowed = request.threads.iter();
+    let allowed: Vec<_> = allowed.map(|it| (it.can_reply, it.can_resolve)).collect();
+    assert_eq!(allowed, [(true, true), (false, false)]);
 
     let remarks: Vec<_> = request
         .remarks
@@ -156,9 +163,9 @@ fn a_branch_is_looked_up_with_where_its_requests_come_from() {
 fn a_host_is_served_if_it_is_github_or_gh_is_signed_in_there() {
     let github = github();
     for host in ["github.com", "acme.ghe.com", "code.example.com"] {
-        assert!(github.serves(host), "{host}");
+        assert_eq!(github.serves(host), Some(Site::GitHub), "{host}");
     }
-    assert!(!github.serves("gitlab.com"));
+    assert_eq!(github.serves("gitlab.com"), None);
 }
 
 #[test]
@@ -206,7 +213,10 @@ fn a_merge_that_github_refuses_says_why() {
 fn what_went_wrong_is_told_apart() {
     let trouble = |name: &str| github().read(&repository(name), 42).unwrap_err();
     let host = "github.com".to_owned();
-    let signed_out = Trouble::SignedOut { host };
+    let signed_out = Trouble::SignedOut {
+        site: Site::GitHub,
+        host,
+    };
     assert_eq!(trouble("signed-out"), signed_out);
     assert_eq!(trouble("expired"), signed_out);
     assert_eq!(
@@ -217,18 +227,19 @@ fn what_went_wrong_is_told_apart() {
 }
 
 #[test]
-#[ignore = "asks GitHub with the gh that is signed in here, and only reads"]
+#[ignore = "asks with the gh or glab that is signed in here, and only reads"]
 fn live_a_request_is_read() {
     let wanted = std::env::var("POLAR_CODE_PULL_REQUEST").expect("the address of a pull request");
-    let (repository, number) = Repository::pull_in(&wanted).expect("an address on GitHub");
-    let github = GitHub::default();
-    let read = github.read(&repository, number).unwrap();
+    let (repository, number) =
+        Repository::pull_in(&wanted).expect("an address on GitHub or GitLab");
+    let forges = Forges::default();
+    let read = forges.read(&repository, number).unwrap();
     println!("{:?}\n{:#?}", read.budget, read.request.verdict(0));
-    let found = github.find(&repository, &read.request.branch).unwrap();
+    let found = forges.find(&repository, &read.request.branch).unwrap();
     println!("{found:#?}");
     let job = read.request.checks.iter().find_map(|check| check.job);
     if let Some(job) = job {
-        let log = github.log(&repository, job).unwrap();
+        let log = forges.log(&repository, job).unwrap();
         println!("{}", polar_core::pulls::end_of_log(&log));
     }
 }

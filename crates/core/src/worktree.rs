@@ -1,6 +1,8 @@
+mod on_request;
 pub mod parcel;
 mod put_away;
 mod removal;
+mod upstream;
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
@@ -15,8 +17,10 @@ use serde::{Deserialize, Serialize};
 use crate::carry::{self, Carried};
 use crate::git::{Cancel, Git};
 use crate::paths;
+use crate::pulls::{Checkout, PullStart, Repository};
 use crate::store::ThreadStore;
 
+pub use on_request::FromRequest;
 pub use put_away::{LeftAt, due, holder};
 pub use removal::{Fate, SetAside, finish_removals};
 
@@ -41,6 +45,8 @@ pub struct Worktree {
     pub left_at: Option<LeftAt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merged: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<Box<FromRequest>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,6 +57,8 @@ pub struct Source {
     commit: String,
     branch: Option<String>,
     has_changes: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    repositories: Vec<Repository>,
 }
 
 #[derive(Debug)]
@@ -80,6 +88,7 @@ pub(crate) enum Work {
         title: String,
         chats: ThreadStore,
         carried: Option<Carried>,
+        starts_on: Option<Box<PullStart>>,
     },
     BringBack {
         worktree: Worktree,
@@ -100,10 +109,14 @@ impl Order {
                 title,
                 chats,
                 carried,
+                starts_on,
             } => {
                 let named = chats.list()?.into_iter().filter_map(|chat| chat.worktree);
                 let named: Vec<PathBuf> = named.map(|worktree| worktree.path).collect();
-                let made = create(&folder, &title, &named, carried.as_ref(), &self.cancel)?;
+                let made = match &starts_on {
+                    Some(start) => on_request::create(&folder, start, &named, &self.cancel)?,
+                    None => create(&folder, &title, &named, carried.as_ref(), &self.cancel)?,
+                };
                 if self.cancel.is_cancelled() {
                     made.worktree.remove()?;
                 }
@@ -152,6 +165,7 @@ impl Source {
             .line(["symbolic-ref", "--quiet", "--short", "HEAD"])
             .ok();
         let changes = git.run(["status", "--porcelain", "-z", "--untracked-files=normal"])?;
+        let checkout = Checkout::of(&root);
         Ok(Self {
             repository: main_checkout(&git)?.unwrap_or_else(|| root.clone()),
             root,
@@ -159,7 +173,13 @@ impl Source {
             commit,
             branch,
             has_changes: !changes.is_empty(),
+            repositories: checkout.map_or(Vec::new(), |checkout| checkout.repositories),
         })
+    }
+
+    pub fn has(&self, repository: &Repository) -> bool {
+        let mut known = self.repositories.iter();
+        known.any(|known| known.is_same(repository))
     }
 
     pub fn has_changes(&self) -> bool {
@@ -200,10 +220,14 @@ pub fn create(
 ) -> Result<Created> {
     let mut source = Source::of(folder)?;
     let git = Git::until_cancelled(&source.root, cancel);
-    if let Some(carried) = carried {
-        source.commit = carried.arrived(&git)?;
-        source.branch = None;
-    }
+    let out_of_date = match carried {
+        Some(carried) => {
+            source.commit = carried.arrived(&git)?;
+            source.branch = None;
+            None
+        }
+        None => source.catch_up(cancel)?,
+    };
     let worktree = claim(&git, &source, title, named)?;
     let filled = fill(&git, &source, &worktree, cancel).and_then(|problems| {
         if let Some(changes) = carried.and_then(|carried| carried.changes.as_deref()) {
@@ -213,10 +237,11 @@ pub fn create(
         Ok(problems)
     });
     match filled {
-        Ok(problems) => {
+        Ok(mut problems) => {
             if let Some(carried) = carried {
                 carried.forget(&source.root);
             }
+            problems.splice(..0, out_of_date);
             Ok(Created {
                 working_dir: worktree.path.join(&source.inside),
                 worktree,
@@ -225,7 +250,7 @@ pub fn create(
             })
         }
         Err(error) => {
-            worktree.undo();
+            worktree.undo(&source.commit);
             Err(error)
         }
     }
@@ -267,6 +292,7 @@ fn claim(git: &Git, source: &Source, title: &str, named: &[PathBuf]) -> Result<W
                     from: source.branch.clone(),
                     left_at: None,
                     merged: None,
+                    request: None,
                 });
             }
             Err(error) => last_error = Some(error),
@@ -303,6 +329,15 @@ fn complete(original: &Path, worktree: &Worktree, cancel: &Cancel) -> Result<Vec
             "The worktree's submodules are not complete. {error:#}"
         ));
     }
+    if worktree.is_from_a_fork() {
+        if original.join(INCLUDE_FILE).is_file() {
+            problems.push(format!(
+                "The files in {INCLUDE_FILE} were not copied, because the request comes from a \
+                 fork."
+            ));
+        }
+        return Ok(problems);
+    }
     if let Err(error) = copy_included(original, &worktree.path, cancel) {
         cancel.check()?;
         problems.push(format!(
@@ -313,7 +348,7 @@ fn complete(original: &Path, worktree: &Worktree, cancel: &Cancel) -> Result<Vec
 }
 
 fn fetch_submodules(original: &Path, worktree: &Worktree, cancel: &Cancel) -> Result<()> {
-    let git = Git::until_cancelled(&worktree.path, cancel);
+    let git = worktree.careful(Git::until_cancelled(&worktree.path, cancel));
     let mut in_use = submodules(&git, "HEAD")?;
     in_use.retain(|submodule| {
         let checkout = original.join(&submodule.path);
@@ -559,9 +594,9 @@ pub(crate) fn short_name(title: &str) -> String {
 }
 
 impl Worktree {
-    fn undo(&self) {
+    fn undo(&self, commit: &str) {
         self.clear();
-        delete_branch(&Git::at(&self.source), &self.branch, &self.base).ok();
+        delete_branch(&Git::at(&self.source), &self.branch, commit).ok();
         self.remove_empty_folders();
     }
 

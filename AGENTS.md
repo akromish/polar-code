@@ -33,7 +33,8 @@
   playing a word's recording. No GPUI.
 - `crates/releases`: asks each harness's release feed for its newest version. The
   only part of updating that uses the network itself. No GPUI.
-- `crates/forge`: reads pull requests from GitHub with the user's own `gh`. It knows
+- `crates/forge`: reads pull requests from GitHub with the user's own `gh`, and merge
+  requests from GitLab with `glab`. It knows
   nothing about chats. No GPUI, and nothing that uses the network itself.
 - `crates/scores`: asks OpenRouter's public model list for how well each model does
   as a coding agent. No GPUI.
@@ -304,7 +305,9 @@ turns and validates what it emits.
     killed: the user is told, and the queue pauses.
   - The session left behind is kept in `parked` with the last item it saw.
     Going back resumes it and hands over only what came after that item. A
-    harness without `resume` gets the whole chat again.
+    harness without `resume` gets the whole chat again. A rewind takes a parked
+    session back to its cursor if it went on after that item, or forgets it if the
+    harness cannot `rewind`: it may have read what was cut.
   - `handoff` in `meta.json` stays until a turn shows that the history was read
     (`was_read`), so a first turn that fails on a missing sign-in does not lose
     it. A slash command does not count: some never reach the model.
@@ -374,8 +377,18 @@ turns and validates what it emits.
     harness fails to start, the chat keeps its worktree.
   - The branch is made first, in a step of its own, so undoing a failure never
     deletes a branch somebody else made. A failure or a stop undoes everything.
-  - It starts from what is checked out. Nothing is fetched and uncommitted
-    changes stay behind, which the home screen says.
+  - It starts from the branch that is checked out. Uncommitted changes stay behind,
+    which the home screen says.
+  - `worktree/upstream.rs` first fetches that branch's upstream, and only that one, for at
+    most 30 seconds. The worktree starts there if the branch here is only behind it. If
+    the branch has commits that are not there, it starts from the branch, so that they are
+    never left out without a word. Only the remote-tracking ref moves: never the user's
+    branch or checkout. A branch with no upstream on a remote asks nobody.
+  - A fetch that fails does not stop the chat. It starts from the newest commit known here,
+    and the chat says that it may be out of date. T3 Code and Orca fetch too, but T3 Code
+    leaves out commits that were not pushed.
+  - A repo that was carried from another machine starts at the commit that came along, and
+    a worktree that is brought back where it was. Neither fetches this way.
   - Ignored files are copied only when the repository's `.worktreeinclude`
     names them, and git itself reads that file. Submodules are filled in only
     if the original has them, from the original's own copy, so nothing is
@@ -1226,6 +1239,8 @@ the sidebar's rows. `core/tests/chats.rs` and `snapshot/chats.rs` test them.
   any more. A subagent that the user stops still reports that it was stopped.
   Deleting a chat leaves its subagents as chats of their own. Completing or
   snoozing one does nothing to the others.
+- Whatever takes a debt back has to look for reports afterwards, because the chat that
+  waited may now have all of them: `stop_subagents` and `chat_stop` do.
 - After a restart nothing is sent by itself. What is still owed goes out when the
   chat that is owed runs again, or when another of its subagents finishes, and
   says which were cut off.
@@ -1282,7 +1297,10 @@ host program, and `snapshot/machines.rs` drives the app against a host.
   folder of mode 700.
 - An `Ask` that changes something is done once, even if the connection was lost
   before its answer: the app sends it again with its number, and the host keeps
-  the answer until the app says it has it. A new kind of ask that changes something
+  the answer until the app says it has it. An app that stays away for a day is
+  forgotten with its answers. The host then greets it with another `run`, as after a
+  restart, so the app says that the change may not have been done instead of sending
+  it again. A new kind of ask that changes something
   goes into `Ask::changes_something`.
 - To change the wire format, raise `PROTOCOL` and write `tests/wire.jsonl` anew. The
   test reads that file, so it fails when an older side would no longer be
@@ -1445,7 +1463,7 @@ question and the copying. `carry/tests.rs` tests it on real git.
 
 ## Pull requests
 
-`docs/pull-requests.md` is the plan; its first four steps are built. `core`'s `pulls`
+`docs/pull-requests.md` is the plan; all of it is built. `core`'s `pulls`
 module holds the rules, `crates/forge` asks GitHub, `engine`'s `pulls.rs` decides when to
 look and carries a step out, and `pull_view.rs` draws the tab.
 `engine/tests/pulls.rs` and `snapshot/pulls.rs` test them.
@@ -1480,6 +1498,11 @@ look and carries a step out, and `pull_view.rs` draws the tab.
   change and reads again. A change names the commit it is about, and GitHub is told that commit
   too. If the answer is lost, the second reading decides whether it was done
   (`PullChange::is_done_in`); it is never sent twice.
+- "Reply" and "Resolve" are `PullChange`s too. They name a thread and no commit, and GitHub says for
+  each thread whether the user may (`ReviewThread::can_reply`, `can_resolve`). A reply counts as sent
+  if the thread ends with its words, and is refused if it already does, so it is never sent twice. The agent
+  has no tool for either: only the user writes on GitHub. `pull_view/replies.rs` keeps what is being
+  written until it was sent or its thread is gone, and says a refusal in the thread itself.
 - Looks are numbered (`Pulls::begin`), so one that began before a change cannot put the old
   state back.
 - A merge asks first (`Question::Merge`), with a `Proposal` that `core` words. With a merge
@@ -1504,6 +1527,33 @@ look and carries a step out, and `pull_view.rs` draws the tab.
   what people wrote; use those as soon as there are any.
 - `POLAR_CODE_PULL_REQUEST=<address> cargo test -p polar-forge -- --ignored live` reads one
   real request with the user's `gh`. It changes nothing.
+
+### GitLab
+
+`core`'s `pulls/repository.rs` holds `Site` and `Repository`, and `crates/forge`'s `gitlab.rs` asks
+through `glab`. `Forges` sends each question to the site of its repository, and `cli.rs` is what both
+share. `forge/tests/gitlab.rs` tests it.
+
+- What the user reads says "merge request" and "!42" there. Take the words from `Site`, through
+  `PullRequest::site` and `numbered`, and never write "GitHub", "#" or "pull request" into a text about a
+  request that is known.
+- A host that nobody is signed in to is asked about again after ten minutes (`Cli::knows`).
+- The host's name only suggests the site (`Site::guess`). `Forge::serves` decides it, and
+  `Checkout::keep_hosts` writes it into every repository of the checkout. It is saved only where it is not
+  what the name suggests, as `gitlab:git.acme.dev/web/shop`.
+- `Repository::owner` may be several groups, `acme/web`. Compare with `is_same` and take paths from `path`.
+- `glab` without a sign-in asks as nobody, and a private project then looks like one that is not there.
+  `or_unseen` asks `glab auth status` before it says which of the two it is.
+- A mutation's `errors` stand in a good answer, so `answer::changed` has to read them.
+- GitLab merges in the background after it has answered. `wait_for_the_merge` looks until that is over, or
+  the second reading would still find the request open.
+- GitLab looks at an `UNCHECKED` request only when REST is asked for it (`have_it_checked`).
+- `can_update_branch` is always false: a rebase on GitLab rewrites the commits this checkout has.
+- `is_by_an_app` is always false: anybody can make a bot there. `can_push` asks the project's members.
+- `without_commands` takes the effect from lines such as `/merge` in all that the app sends. Text from a model
+  must not get around the merge tool that way.
+- The fixtures are made up from GitLab's published schema. `POLAR_CODE_PULL_REQUEST` and the `live` test read a
+  merge request too.
 
 ### Following one up
 
@@ -1551,7 +1601,7 @@ wrong. `publish/tests.rs`, `engine/tests/pulls/opening.rs` and `snapshot/opening
   the user's index as it was, also after a failure. Hooks run, and nothing goes around one.
 - It pushes only the branch that is checked out, under its own name, and never by force. "Push"
   refuses if another branch than the request's is checked out.
-- The request goes to the remote that `gh repo set-default` names, else to `upstream`, else to
+- The request goes to the remote that `gh repo set-default` names or `glab` was told to use, else to `upstream`, else to
   where the branch is pushed. The form names it if it is another repository than the branch's.
 - Everything is looked at again before the first step, and refused if it is no longer what the form
   showed. `Forge::find` is asked before anything is committed, so a missing sign-in costs
@@ -1572,6 +1622,37 @@ wrong. `publish/tests.rs`, `engine/tests/pulls/opening.rs` and `snapshot/opening
 - `pull_request_create` pushes what is committed and opens a request, and commits nothing: the
   agent commits by itself. It may do so in a shared folder, but not from the default branch.
 - What the app sends the agent about this is marked with `Origin::NewPullRequest`.
+
+### Starting a chat on one
+
+`core`'s `pulls/start.rs` holds what is known of the request (`PullStart`), `worktree/on_request.rs`
+makes the worktree, `engine`'s `pulls/starting.rs` reads the request and `home_view/on_request.rs`
+draws the switch. `worktree/on_request/tests.rs`, `engine/tests/pulls/starting.rs` and
+`snapshot/on_request.rs` test them. The tests reach their repository through a stand-in for `ssh`
+(`core.sshCommand`), so that its address can be one of GitHub's.
+
+- There is no list of requests. `pulls::mentioned` finds a link in the message, and the switch is offered
+  only if the link's repository is a remote of the picked repo (`Source::has`). Nothing is asked of
+  GitHub before it is switched on, and taking the link out of the message switches it off.
+- `starts_on` in a new chat's `meta.json` says which request its worktree is still to be made from. git
+  alone fetches it, from `refs/pull/<number>/head`, or `refs/merge-requests/<number>/head` on GitLab, so what the chat starts from is the request as it is
+  then. `work_in` then links the request, so the chat has it from the first moment.
+- `Worktree::base` is where the request left its base, so that the Changes tab shows the whole request.
+- The branch has the name it has there, or another one if that is taken here or is the base's. The
+  setting `branch.<name>.polar-code-request-branch` keeps the name it has there, and
+  `Checkout::name_there` is what is compared with a request and pushed to. Never compare the local name.
+- Such a branch is pushed to where it came from: a remote, or the fork's address, written like the
+  remote's. If the user may not push there (`PullRequest::can_push`), no step that needs a push is
+  offered, and the request cannot be followed.
+- A request from a fork is a stranger's code. The person is told so where they choose it
+  (`PullStart::warning`). While the app makes its worktree or brings it back, git runs without hooks
+  (`Worktree::careful`), because a local hook often runs a script of the checkout, and nothing of
+  `.worktreeinclude` is copied, because it may be a secret. Do not loosen either.
+- A chat that moves to another machine takes `Worktree::request` along, so the same care is taken there.
+  `known_in` looks up what the remote is called on that machine, and a branch there that is not the request's
+  own is never moved.
+- `Worktree::request` keeps the commit the chat started at. It is on GitHub, so it does not count as lost
+  when the worktree goes. While that is only put away, its tip stays under `refs/polar-code/merged/`.
 
 ## The agent's tools for the panel
 
@@ -1651,6 +1732,18 @@ wrong. `publish/tests.rs`, `engine/tests/pulls/opening.rs` and `snapshot/opening
   and `cargo run` do not share the browser's sign-ins. Changing the identifier
   loses the bundled app's sign-ins and its permissions.
 - Opened from Finder, the app gets macOS's short `PATH`, not the shell's.
+- With a certificate in `POLAR_CODE_SIGN_AS` the bundle gets Apple's hardened
+  runtime, which notarizing requires. It takes the microphone away unless
+  `Entitlements.plist` asks for it; anything else it guards has to be added there.
+  The Mac hosts inside the bundle are signed the same way, without entitlements, or
+  Apple refuses the whole app.
+- `scripts/release-macos.sh` makes the zip for a release. It refuses changes that
+  are not committed, a version whose tag is another commit, and a program that
+  links a library outside macOS. Keep it from uploading or tagging by itself.
+- `scripts/notices.py` collects the licenses that go into the bundle, those of
+  the Linux hosts in it too, and fails if a crate has none. Those of the libraries inside libghostty-vt are copies in
+  `crates/ghostty-sys/licenses`, because Zig's download of them is not kept. Check
+  them, and the list in the script, when moving the Ghostty pin.
 
 ## Tests
 
@@ -1658,6 +1751,24 @@ wrong. `publish/tests.rs`, `engine/tests/pulls/opening.rs` and `snapshot/opening
   would miss: saved data, the event contract, state transitions. Skip tests
   for mechanical changes.
 - Tests run against the replay harness. Never call a real model from a test.
+- `core/tests/sequences.rs` runs `ThreadRuntime` through random orders of what the
+  user, the agent and the app can do, against a made-up agent that keeps to the
+  contract and remembers what it read. After each step every message must be in one
+  place, a paused queue must stay paused and the disk must match. An agent must know
+  the chat, and nothing that was taken back. A new way to act on a chat gets an `Op`.
+  - Mirrors watch the chat meanwhile, also ones that join late, and must show and offer
+    what it does after each patch. `remote/tests/gaps.rs` loses and repeats patches: a
+    gap must be an error and must change nothing.
+  - After a change to the queue, switching, rewinding or the mirror, run it for longer:
+    `PROPTEST_CASES=10000`, with `cargo test -p polar-core --test sequences`. The
+    usual 256 cases can miss a rare order.
+  - `engine/tests/reports.rs` does the same with a family of chats on a real `Engine`:
+    no report may be ready while nobody delivers it.
+  - A failure prints its shortest sequence. Turn that into a named test beside the
+    others, because the next run tries other sequences.
+  - It leaves out attachments, questions, worktrees that are made again, and an agent
+    that starts a turn at the moment the user sends. It does not compare the order of
+    items that overlapped: the log has them in the order they ended.
 
 ## Saved data
 
@@ -1716,6 +1827,9 @@ wrong. `publish/tests.rs`, `engine/tests/pulls/opening.rs` and `snapshot/opening
   files from before any folder could be picked, it is a subfolder of the base.
 - `chat_folders` in `settings.json` is where the chats' own folders are made on this
   Mac. Changing it moves nothing: a chat keeps the folder it has.
+- `starts_on` in `meta.json` is the pull request that the chat's worktree is still to be made from, and is left
+  out once it is there. A draft has it too. `request` in `worktree` is what was fetched: the branch it
+  has there, the commit, and whether it came from a fork.
 - `carried` in `meta.json` is the commit from another machine that the chat's worktree is
   still to be made from. It is left out once the worktree is there.
 - `queue` in `meta.json` holds the messages that wait to be sent, with their

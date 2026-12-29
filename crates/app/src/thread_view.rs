@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter,
-    FontWeight, MouseButton, Pixels, Point, Rgba, Role, SharedString, Stateful, Subscription, Task,
-    Window, canvas, div, list, point, prelude::*, px, relative,
+    FontWeight, HighlightStyle, MouseButton, Pixels, Point, Rgba, Role, SharedString, Stateful,
+    StyledText, Subscription, Task, Window, canvas, div, list, point, prelude::*, px, relative,
 };
 use polar_core::{
     Activity, Answer, Attachment, ChatState, Choice, DEFAULT_TITLE, Decision, FileChange, FileLink,
@@ -1057,15 +1057,9 @@ impl ThreadView {
             }
             _ => None,
         };
-        let thought = group.thought(items).map(|thought| {
-            div()
-                .pl(px(DETAIL_INDENT))
-                .pt_1()
-                .text_color(theme::muted())
-                .line_height(relative(1.5))
-                .line_clamp(MAX_THOUGHT_LINES)
-                .child(SharedString::from(thought.replace("**", "")))
-        });
+        let thought = group
+            .thought(items)
+            .map(|thought| latest_thought(thought, is_now));
         let (name, words) = step_words(
             headline.description.as_deref(),
             &headline.action,
@@ -1133,7 +1127,12 @@ impl ThreadView {
             } => {
                 let label = SharedString::from(match origin {
                     Origin::Reports { chats } => family::reported_back(chats),
-                    Origin::PullRequest { number, about, .. } => format!("#{number}: {about}"),
+                    Origin::PullRequest {
+                        site,
+                        number,
+                        about,
+                        ..
+                    } => format!("{}: {about}", site.numbered(*number)),
                     Origin::NewPullRequest { about } => about.clone(),
                     Origin::Chat { .. } => String::new(),
                 });
@@ -1234,7 +1233,7 @@ impl ThreadView {
                 let thinking = transcript.is_turn_active() && index + 1 == transcript.items().len();
                 let label = match thinking {
                     true => "Thinking",
-                    false => "Thought",
+                    false => THOUGHT,
                 };
                 div()
                     .child(
@@ -2388,6 +2387,7 @@ const MAX_IMAGE_SIZE: (f32, f32) = (480., 320.);
 const MAX_ATTACHED_IMAGE_SIZE: (f32, f32) = (320., 240.);
 
 const MAX_THOUGHT_LINES: usize = 3;
+const THOUGHT: &str = "Thought";
 
 fn ruled(body: AnyElement) -> AnyElement {
     div()
@@ -2419,6 +2419,32 @@ fn step_words(
                 }),
         ),
     }
+}
+
+fn latest_thought(thought: &str, is_now: bool) -> impl IntoElement {
+    let icon_width = match is_now {
+        true => theme::COMPACT_ICON_SIZE,
+        false => theme::SMALL_ICON_SIZE,
+    };
+    let text = format!("{THOUGHT} \u{b7} {}", thought.replace("**", ""));
+    let label = HighlightStyle {
+        font_weight: Some(FontWeight::MEDIUM),
+        ..HighlightStyle::default()
+    };
+    div()
+        .flex()
+        .gap_1p5()
+        .pt_1()
+        .text_color(theme::muted())
+        .line_height(relative(1.5))
+        .child(div().flex_none().w(px(icon_width)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .line_clamp(MAX_THOUGHT_LINES)
+                .child(StyledText::new(text).with_highlights([(0..THOUGHT.len(), label)])),
+        )
 }
 
 fn step_description(text: String) -> impl IntoElement {

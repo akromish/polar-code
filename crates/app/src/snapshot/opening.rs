@@ -107,6 +107,7 @@ pub(super) fn chat_in(store: &ThreadStore, folder: &Path, is_alone: bool) {
         left_at: None,
         from: Some("main".into()),
         merged: None,
+        request: None,
     });
     store.save_meta(&meta).unwrap();
 }
@@ -322,6 +323,18 @@ fn where_the_app_cannot_tell_what_belongs_to_the_chat_the_agent_is_asked() {
     assert!(message.text.contains("into main"), "{}", message.text);
     rig.app
         .save_snapshot("changes-asked-for-a-request.png", SIZE);
+}
+
+#[test]
+fn a_merge_request_is_opened_for_a_repository_on_gitlab() {
+    let work = tempfile::tempdir().unwrap();
+    let folder = checkout_to_open(work.path());
+    let remote = "git@gitlab.com:acme/web/shop.git";
+    git(&folder, &["remote", "set-url", "origin", remote]);
+    let mut rig = Rig::open(&folder, true);
+    save_both(&mut rig.app, "changes-open-a-merge-request");
+    rig.form();
+    rig.app.save_snapshot("merge-request-form.png", SIZE);
 }
 
 #[test]

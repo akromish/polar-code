@@ -645,7 +645,9 @@ fn stop_for_agent(office: &mut dyn Office, caller: &ThreadId, chat: &str) -> Res
     let chat = office.other_chat(caller, chat)?;
     office.within_reach(caller, &chat.id)?;
     office.change(&chat.id, Change::ForgetReportTo(caller.clone()));
-    Ok(match stop_chat(office, &chat.id) {
+    let was_working = stop_chat(office, &chat.id);
+    deliver_reports(office, vec![caller.clone()]);
+    Ok(match was_working {
         true => format!("Stopped {chat}. It does not report back to you."),
         false => format!("{chat} was not working. It does not report back to you."),
     })
@@ -734,6 +736,8 @@ pub fn stop_subagents(office: &mut dyn Office, id: &ThreadId) {
             stop_chat(office, &other);
         }
     }
+    let receivers = office.reports_owed_by(id);
+    deliver_reports(office, receivers);
 }
 
 pub fn forget_reports_to(office: &mut dyn Office, id: &ThreadId) {
