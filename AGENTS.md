@@ -284,7 +284,9 @@ turns and validates what it emits.
     killed: the user is told, and the queue pauses.
   - The session left behind is kept in `parked` with the last item it saw.
     Going back resumes it and hands over only what came after that item. A
-    harness without `resume` gets the whole chat again.
+    harness without `resume` gets the whole chat again. A rewind takes a parked
+    session back to its cursor if it went on after that item, or forgets it if the
+    harness cannot `rewind`: it may have read what was cut.
   - `handoff` in `meta.json` stays until a turn shows that the history was read
     (`was_read`), so a first turn that fails on a missing sign-in does not lose
     it. A slash command does not count: some never reach the model.
@@ -1216,6 +1218,8 @@ the sidebar's rows. `core/tests/chats.rs` and `snapshot/chats.rs` test them.
   any more. A subagent that the user stops still reports that it was stopped.
   Deleting a chat leaves its subagents as chats of their own. Completing or
   snoozing one does nothing to the others.
+- Whatever takes a debt back has to look for reports afterwards, because the chat that
+  waited may now have all of them: `stop_subagents` and `chat_stop` do.
 - After a restart nothing is sent by itself. What is still owed goes out when the
   chat that is owed runs again, or when another of its subagents finishes, and
   says which were cut off.
@@ -1272,7 +1276,10 @@ host program, and `snapshot/machines.rs` drives the app against a host.
   folder of mode 700.
 - An `Ask` that changes something is done once, even if the connection was lost
   before its answer: the app sends it again with its number, and the host keeps
-  the answer until the app says it has it. A new kind of ask that changes something
+  the answer until the app says it has it. An app that stays away for a day is
+  forgotten with its answers. The host then greets it with another `run`, as after a
+  restart, so the app says that the change may not have been done instead of sending
+  it again. A new kind of ask that changes something
   goes into `Ask::changes_something`.
 - To change the wire format, raise `PROTOCOL` and write `tests/wire.jsonl` anew. The
   test reads that file, so it fails when an older side would no longer be
@@ -1723,6 +1730,24 @@ draws the switch. `worktree/on_request/tests.rs`, `engine/tests/pulls/starting.r
   would miss: saved data, the event contract, state transitions. Skip tests
   for mechanical changes.
 - Tests run against the replay harness. Never call a real model from a test.
+- `core/tests/sequences.rs` runs `ThreadRuntime` through random orders of what the
+  user, the agent and the app can do, against a made-up agent that keeps to the
+  contract and remembers what it read. After each step every message must be in one
+  place, a paused queue must stay paused and the disk must match. An agent must know
+  the chat, and nothing that was taken back. A new way to act on a chat gets an `Op`.
+  - Mirrors watch the chat meanwhile, also ones that join late, and must show and offer
+    what it does after each patch. `remote/tests/gaps.rs` loses and repeats patches: a
+    gap must be an error and must change nothing.
+  - After a change to the queue, switching, rewinding or the mirror, run it for longer:
+    `PROPTEST_CASES=10000`, with `cargo test -p polar-core --test sequences`. The
+    usual 256 cases can miss a rare order.
+  - `engine/tests/reports.rs` does the same with a family of chats on a real `Engine`:
+    no report may be ready while nobody delivers it.
+  - A failure prints its shortest sequence. Turn that into a named test beside the
+    others, because the next run tries other sequences.
+  - It leaves out attachments, questions, worktrees that are made again, and an agent
+    that starts a turn at the moment the user sends. It does not compare the order of
+    items that overlapped: the log has them in the order they ended.
 
 ## Saved data
 

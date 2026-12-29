@@ -28,8 +28,9 @@ use polar_harness_replay::ReplayHarness;
 use polar_mcp::ToolOutput;
 use polar_remote::wire::{ActReply, KeptFile, LetGo, ToApp};
 use polar_remote::{
-    Ask, Bring, Connector, End, Greeting, Host, HostOptions, Journey, Link, LinkEvent, Moved,
-    Naming, PROTOCOL, RemoteChat, Standing, Welcome, Wire, remote_harnesses, take_along,
+    Ask, Bring, CLIENT_IS_FORGOTTEN_AFTER, Connector, End, Greeting, Host, HostOptions, Journey,
+    Link, LinkEvent, Moved, Naming, PROTOCOL, RemoteChat, Standing, Welcome, Wire,
+    remote_harnesses, take_along,
 };
 use serde_json::{Value, json};
 
@@ -68,11 +69,19 @@ struct Pc {
     forge: Arc<FakeForge>,
     script: String,
     delay: Duration,
+    forgets_after: Duration,
 }
 
-fn started(dir: &tempfile::TempDir, script: &str, delay: Duration, forge: Arc<FakeForge>) -> Host {
+fn started(
+    dir: &tempfile::TempDir,
+    script: &str,
+    delay: Duration,
+    forge: Arc<FakeForge>,
+    forgets_after: Duration,
+) -> Host {
     let script = script.to_owned();
     let options = HostOptions {
+        client_is_forgotten_after: forgets_after,
         store: ThreadStore::open(dir.path()).unwrap(),
         discover: Box::new(move || {
             let mut harnesses = HarnessRegistry::default();
@@ -93,20 +102,30 @@ fn started(dir: &tempfile::TempDir, script: &str, delay: Duration, forge: Arc<Fa
 
 impl Pc {
     fn new(script: &str, delay: Duration) -> Arc<Self> {
+        Self::that_forgets_after(CLIENT_IS_FORGOTTEN_AFTER, script, delay)
+    }
+
+    fn that_forgets_after(forgets_after: Duration, script: &str, delay: Duration) -> Arc<Self> {
         let dir = tempfile::tempdir().unwrap();
         let forge = Arc::new(FakeForge::default());
         Arc::new(Self {
-            host: Mutex::new(started(&dir, script, delay, forge.clone())),
+            host: Mutex::new(started(&dir, script, delay, forge.clone(), forgets_after)),
             forge,
             dir,
             script: script.to_owned(),
             delay,
+            forgets_after,
         })
     }
 
     fn restart(&self) {
-        *self.host.lock().unwrap() =
-            started(&self.dir, &self.script, self.delay, self.forge.clone());
+        *self.host.lock().unwrap() = started(
+            &self.dir,
+            &self.script,
+            self.delay,
+            self.forge.clone(),
+            self.forgets_after,
+        );
     }
 
     fn items(&self, chat: &ThreadId) -> Vec<Item> {
@@ -382,6 +401,36 @@ fn a_message_whose_answer_got_lost_is_sent_once() {
     let items = pc.items(&chat);
     assert_eq!(said(&items), ["One", "Two", "Three"]);
     assert_eq!(mac.state().transcript().items(), items);
+}
+
+#[test]
+fn a_machine_that_forgot_the_app_does_not_do_a_change_again() {
+    let pc = Pc::that_forgets_after(Duration::ZERO, &long_turn(), Duration::ZERO);
+    let mut mac = Mac::connect(&pc);
+    let chat = mac.start(pc.new_chat(), "One");
+    mac.until(is_done);
+
+    mac.cable.is_deaf.store(true, Ordering::SeqCst);
+    let sent = mac.submit(&chat, "Two");
+    let deadline = Instant::now() + PATIENCE;
+    while said(&pc.items(&chat)).len() < 2 {
+        assert!(Instant::now() < deadline, "the message never arrived");
+        thread::sleep(Duration::from_millis(1));
+    }
+    mac.cable.is_out.store(true, Ordering::SeqCst);
+    mac.cable.cut();
+    mac.until(|mac| matches!(mac.standing, Some(Standing::Offline { .. })));
+    thread::sleep(Duration::from_millis(50));
+    let other = Mac::connect(&pc);
+
+    mac.chat = None;
+    mac.cable.is_out.store(false, Ordering::SeqCst);
+    mac.link.retry_now();
+    let problem = sent.wait().unwrap_err().to_string();
+    assert!(problem.contains("may not have been done"), "{problem}");
+    mac.until(|mac| mac.chat.is_some() && is_done(mac));
+    assert_eq!(said(&pc.items(&chat)), ["One", "Two"]);
+    drop(other);
 }
 
 const OPENS_A_REQUEST: &str = r#"{"type":"turn_started"}

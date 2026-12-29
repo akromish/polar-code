@@ -12,8 +12,8 @@ use polar_core::{
 use polar_forge::FakeForge;
 use polar_remote::wire::{HostStatus, ToApp, ToHost, read_frame, write_frame};
 use polar_remote::{
-    Connector, Greeting, Host, HostOptions, Link, LinkEvent, Naming, PROTOCOL, Standing, Wire,
-    remote_harnesses,
+    CLIENT_IS_FORGOTTEN_AFTER, Connector, Greeting, Host, HostOptions, Link, LinkEvent, Naming,
+    PROTOCOL, Standing, Wire, remote_harnesses,
 };
 
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -91,6 +91,7 @@ impl Pc {
             ends: Mutex::new(ends),
         });
         let options = HostOptions {
+            client_is_forgotten_after: CLIENT_IS_FORGOTTEN_AFTER,
             store: ThreadStore::open(dir.path()).unwrap(),
             discover: Box::new(move || {
                 let mut harnesses = HarnessRegistry::default();
