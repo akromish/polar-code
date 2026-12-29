@@ -2,6 +2,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use async_channel::{Receiver, Sender};
@@ -11,6 +12,7 @@ use serde_json::Value;
 use crate::Incoming;
 
 const STDERR_TAIL_BYTES: usize = 2000;
+const LAST_WORDS_WITHIN: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Output {
@@ -109,13 +111,17 @@ impl<P: Protocol> Connection<P> {
         let opening = lock(&shared.protocol).open();
         shared.deliver(opening)?;
 
+        let (reading_stderr, stderr_ended) = mpsc::channel();
         thread::spawn({
             let shared = shared.clone();
-            move || shared.keep_stderr_tail(stderr)
+            move || {
+                shared.keep_stderr_tail(stderr);
+                drop(reading_stderr);
+            }
         });
         thread::spawn({
             let shared = shared.clone();
-            move || shared.read(stdout)
+            move || shared.read(stdout, &stderr_ended)
         });
         Ok((Self { shared }, receiver))
     }
@@ -137,7 +143,7 @@ impl<P: Protocol> Drop for Connection<P> {
 }
 
 impl<P: Protocol> Shared<P> {
-    fn read(&self, stdout: impl Read) {
+    fn read(&self, stdout: impl Read, stderr_ended: &mpsc::Receiver<()>) {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
             let Some(message) = Incoming::parse(&line) else {
                 continue;
@@ -147,6 +153,7 @@ impl<P: Protocol> Shared<P> {
             let _ = self.deliver(output);
         }
         let status = lock(&self.child).wait();
+        let _ = stderr_ended.recv_timeout(LAST_WORDS_WITHIN);
         let detail = exit_detail(&self.name, status.ok(), &lock(&self.stderr_tail));
         let mut protocol = lock(&self.protocol);
         let events = protocol.exited(&detail);
@@ -195,5 +202,51 @@ fn exit_detail(name: &str, status: Option<ExitStatus>, stderr_tail: &str) -> Str
     match stderr_tail.trim() {
         "" => format!("{how}."),
         tail => format!("{how}: {tail}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+
+    struct ReportsItsEnd(mpsc::Sender<String>);
+
+    impl Protocol for ReportsItsEnd {
+        fn open(&mut self) -> Output {
+            Output::default()
+        }
+
+        fn receive(&mut self, _message: Incoming) -> Output {
+            Output::default()
+        }
+
+        fn exited(&mut self, detail: &str) -> Vec<HarnessEvent> {
+            self.0.send(detail.to_owned()).unwrap();
+            Vec::new()
+        }
+    }
+
+    fn end_of(script: &str) -> String {
+        let (sender, ended) = mpsc::channel();
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", script]);
+        let _connection = Connection::start("Agent", command, ReportsItsEnd(sender)).unwrap();
+        ended.recv_timeout(Duration::from_secs(10)).unwrap()
+    }
+
+    #[test]
+    fn an_error_that_arrives_after_the_exit_is_still_reported() {
+        let detail = end_of("(sleep 0.2; echo why >&2) >/dev/null & exit 3");
+        assert_eq!(detail, "Agent exited with status 3: why");
+    }
+
+    #[test]
+    fn a_program_left_behind_does_not_hold_up_the_end() {
+        let started = Instant::now();
+        let detail = end_of("echo why >&2; sleep 8 >/dev/null & exit 3");
+        assert_eq!(detail, "Agent exited with status 3: why");
+        assert!(started.elapsed() < Duration::from_secs(6));
     }
 }

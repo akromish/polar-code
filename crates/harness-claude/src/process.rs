@@ -21,6 +21,7 @@ use crate::translate::{
 };
 
 const STDERR_TAIL_BYTES: usize = 2000;
+const LAST_WORDS_WITHIN: Duration = Duration::from_secs(1);
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
 const MODELS_ARGS: [&str; 8] = [
     "--print",
@@ -281,6 +282,7 @@ pub(crate) fn spawn(binary: &Path, options: SessionOptions) -> Result<SessionHan
     });
     shared.write(Translator::initialize())?;
 
+    let (reading_stderr, stderr_ended) = mpsc::channel::<()>();
     thread::spawn({
         let shared = shared.clone();
         move || {
@@ -296,6 +298,7 @@ pub(crate) fn spawn(binary: &Path, options: SessionOptions) -> Result<SessionHan
                     tail.drain(..cut);
                 }
             }
+            drop(reading_stderr);
         }
     });
 
@@ -315,6 +318,7 @@ pub(crate) fn spawn(binary: &Path, options: SessionOptions) -> Result<SessionHan
             }
 
             let status = lock(&shared.child).wait();
+            let _ = stderr_ended.recv_timeout(LAST_WORDS_WITHIN);
             let detail = exit_detail(status.ok(), &lock(&shared.stderr_tail));
             let events = lock(&shared.translator).process_exited(&detail);
             shared.emit(events);

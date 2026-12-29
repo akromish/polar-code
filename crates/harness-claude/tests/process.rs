@@ -404,6 +404,28 @@ fn a_cli_that_dies_mid_turn_fails_the_turn_and_closes_the_session() {
 }
 
 #[test]
+fn an_error_that_arrives_after_the_cli_is_gone_is_still_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let launcher = dir.path().join("claude");
+    write_program(
+        &launcher,
+        "#!/bin/sh\nread -r first\nread -r second\n(sleep 0.2; echo why >&2) >/dev/null &\nexit 3\n",
+    );
+    let dying = Fake {
+        harness: ClaudeHarness::new(Some(launcher)),
+        dir,
+    };
+    let mut handle = dying.start();
+    handle.session.send(&"hello".into()).unwrap();
+
+    let events = read_until(&handle, turn_ended);
+    let TurnOutcome::Failed { message } = outcome(&events) else {
+        panic!("expected a failed turn, got {events:#?}");
+    };
+    assert!(message.contains("status 3: why"), "{message}");
+}
+
+#[test]
 fn sending_a_large_image_does_not_wait_for_the_cli_to_read_it() {
     let dir = tempfile::tempdir().unwrap();
     let launcher = dir.path().join("claude");
