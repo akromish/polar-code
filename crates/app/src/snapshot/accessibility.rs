@@ -383,7 +383,7 @@ fn the_home_screen_with_a_link_to_a_request() {
         home.update(cx, |home, cx| home.pick_repo(Some("jobradar"), cx));
         let input = home.read(cx).input();
         let link = "https://github.com/acme/app/pull/42";
-        input.update(cx, |input, cx| input.set_text(link, window, cx));
+        input.update(cx, |input, cx| input.append_paragraph(link, window, cx));
     });
     app.wait_until("the request is offered", |cx| {
         home.read(cx).offers_request().is_some()

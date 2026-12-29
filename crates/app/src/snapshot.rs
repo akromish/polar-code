@@ -5475,7 +5475,7 @@ fn files_a_chat_names_or_changed_open_in_the_panel() {
         })
         .unwrap();
     app.save_snapshot("panel-changed-files.png", SIZE);
-    app.click(930., 576.);
+    app.click(930., 608.);
     assert_eq!(shown(&mut app), "report.md");
     app.cx
         .update(|cx| assert_eq!(panel.read(cx).tab_count(), 2, "its tab is used again"));

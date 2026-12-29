@@ -650,6 +650,7 @@ impl HomeView {
     fn empty(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |input, cx| input.clear(window, cx));
         self.keeping = None;
+        self.named = None;
         self.asking = None;
         self.problem = None;
         self.open_menu = None;

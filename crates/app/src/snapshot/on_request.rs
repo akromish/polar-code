@@ -50,7 +50,10 @@ fn write(app: &mut Harnessed, text: &str) {
     app.window
         .update(&mut app.cx, |_, window, cx| {
             let input = home.read(cx).input();
-            input.update(cx, |input, cx| input.set_text(text, window, cx));
+            input.update(cx, |input, cx| {
+                input.clear_text(window, cx);
+                input.append_paragraph(text, window, cx);
+            });
         })
         .unwrap();
     app.cx.run_until_parked();
@@ -137,5 +140,26 @@ fn a_request_is_let_go_with_its_link_and_one_that_is_merged_starts_nothing() {
         assert_eq!(home.problem().unwrap(), "#42 is merged already.");
         assert_eq!(home.input_text(cx), LINK);
         assert!(!home.is_starting());
+    });
+}
+
+#[test]
+fn an_emptied_page_offers_no_request() {
+    let forge = Arc::new(FakeForge::default());
+    let mut app = offered(&forge);
+    let home = app.home();
+    app.window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.new_chat(window, cx);
+            home.update(cx, |home, cx| home.pick_repo(Some("jobradar"), cx));
+        })
+        .unwrap();
+    app.wait_until("the repository is found", |cx| {
+        home.read(cx).offers_worktree()
+    });
+    app.cx.update(|cx| {
+        let home = home.read(cx);
+        assert_eq!(home.input_text(cx), "");
+        assert_eq!(home.offers_request(), None);
     });
 }
