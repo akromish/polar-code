@@ -13,6 +13,7 @@ use gpui::{
     Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
     MouseUpEvent, ScrollDelta, ScrollEvent, Window, point, px, size,
 };
+use polar_core::pulls::Site;
 use polar_core::{
     Attachment, BackgroundOutcome, BackgroundTask, Cancel, Capabilities, ChatRef, Choice,
     CompletedWorktrees, Decision, Drafts, Effort, Fate, FollowUp, Harness, HarnessEvent, HarnessId,
@@ -33,6 +34,7 @@ mod chats;
 mod drafts;
 mod machines;
 mod moving;
+mod on_request;
 mod opening;
 mod panel;
 mod pulls;
@@ -1004,6 +1006,7 @@ fn gallery_of_every_transcript_state() {
                 sent_from: None,
                 steered: false,
                 origin: Some(Origin::PullRequest {
+                    site: Site::GitHub,
                     number: 42,
                     about: "2 checks failed".into(),
                     is_news: true,

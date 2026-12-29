@@ -1,6 +1,6 @@
 use super::*;
 use crate::pulls::tests::{check, request, thread};
-use crate::pulls::{FailedCheck, State, news_message};
+use crate::pulls::{FailedCheck, Site, State, news_message};
 use crate::transcript::new_item_id;
 
 const NOW: u64 = 1_800_000_000_000;
@@ -243,6 +243,7 @@ fn written(origin: Option<Origin>) -> Item {
 
 fn from_the_request(is_news: bool) -> Item {
     written(Some(Origin::PullRequest {
+        site: Site::GitHub,
         number: 42,
         about: "1 check failed".into(),
         is_news,
@@ -333,6 +334,7 @@ fn the_message_holds_only_what_was_said_by_who_is_heard() {
     assert_eq!(
         message.origin,
         Some(Origin::PullRequest {
+            site: Site::GitHub,
             number: 42,
             about,
             is_news: true

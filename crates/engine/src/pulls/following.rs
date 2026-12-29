@@ -164,8 +164,19 @@ fn begin(
     if meta.is_completed() {
         return Err("This chat is completed. Reopen it to follow its pull request.".to_owned());
     }
-    let link = open_request(meta).ok_or(NO_OPEN_REQUEST)?;
-    let following = following(link, now_millis());
+    let link = open_request(meta).ok_or(NO_OPEN_REQUEST)?.clone();
+    let known = office.pulls().known.get(id);
+    let request = known.and_then(|known| known.report.request.as_ref());
+    if request
+        .is_some_and(|request| link.is(&request.repository, request.number) && !request.can_push)
+    {
+        return Err(format!(
+            "You cannot push to the branch of this {}, so nothing that the agent fixes would get \
+             there.",
+            link.repository.site().request()
+        ));
+    }
+    let following = following(&link, now_millis());
     office.change(id, Change::Following(Some(following)));
     look_at_once(office, id);
     Ok(())

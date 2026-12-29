@@ -10,7 +10,7 @@ use crate::follow_up::Queued;
 use crate::handoff::{Handoff, Parked};
 use crate::harness::HarnessId;
 use crate::model::Effort;
-use crate::pulls::{Following, Paused, PullLink};
+use crate::pulls::{Following, Paused, PullLink, PullStart};
 use crate::snooze::Snooze;
 use crate::worktree::{LeftAt, Worktree};
 
@@ -89,6 +89,8 @@ pub struct ThreadMeta {
     pub own_folder: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub carried: Option<Carried>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starts_on: Option<PullStart>,
     #[serde(default)]
     pub session: Option<SessionRef>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -159,6 +161,7 @@ impl ThreadMeta {
             wants_folder: false,
             own_folder: false,
             carried: None,
+            starts_on: None,
             session: None,
             rewound: false,
             handoff: None,
@@ -204,6 +207,8 @@ impl ThreadMeta {
         self.worktree = Some(worktree);
         self.wants_worktree = false;
         self.carried = None;
+        let link = self.starts_on.take().map(|start| start.link());
+        self.pull_requests.extend(link);
         self.working_dir = working_dir;
     }
 
@@ -301,7 +306,7 @@ impl ThreadMeta {
 
     pub fn set_merged(&mut self, branch: &str, commit: &str) -> bool {
         let worktree = self.worktree.as_mut();
-        let Some(worktree) = worktree.filter(|worktree| worktree.branch == branch) else {
+        let Some(worktree) = worktree.filter(|worktree| worktree.name_there() == branch) else {
             return false;
         };
         let commit = Some(commit.to_owned());

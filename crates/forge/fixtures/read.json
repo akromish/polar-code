@@ -24,7 +24,16 @@
     "viewerCanEnableAutoMerge": true,
     "viewerCanUpdateBranch": false,
     "viewerCanUpdate": true,
+    "author": {
+     "__typename": "User",
+     "login": "sam"
+    },
     "headRefName": "polar/cache",
+    "headRepository": {
+     "nameWithOwner": "acme/app",
+     "viewerPermission": "WRITE"
+    },
+    "maintainerCanModify": false,
     "baseRefName": "main",
     "headRefOid": "2222222222222222222222222222222222222222",
     "mergeable": "MERGEABLE",
@@ -172,6 +181,8 @@
        "isOutdated": false,
        "path": "src/cache.rs",
        "line": 12,
+       "viewerCanReply": true,
+       "viewerCanResolve": true,
        "comments": {
         "nodes": [
          {
@@ -196,6 +207,8 @@
        "isOutdated": true,
        "path": "src/main.rs",
        "line": null,
+       "viewerCanReply": true,
+       "viewerCanResolve": true,
        "comments": {
         "nodes": [
          {
@@ -215,6 +228,8 @@
        "isOutdated": true,
        "path": "src/main.rs",
        "line": null,
+       "viewerCanReply": false,
+       "viewerCanResolve": false,
        "comments": {
         "nodes": [
          {

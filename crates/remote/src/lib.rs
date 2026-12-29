@@ -13,7 +13,7 @@ pub mod wire;
 
 pub use chat::RemoteChat;
 pub use harnesses::{HarnessInfo, installed_harnesses, remote_harnesses};
-pub use host::{Host, HostOptions, ReadLoad};
+pub use host::{CLIENT_IS_FORGOTTEN_AFTER, Host, HostOptions, ReadLoad};
 pub use journey::{End, Journey, Moved};
 pub use link::{Connector, Link, LinkEvent, Reply, Standing, Trouble, Wire};
 pub use parcel::deliver;

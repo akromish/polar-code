@@ -55,6 +55,11 @@ impl Git {
         }
     }
 
+    pub fn within_patience(mut self) -> Self {
+        self.patience = Some(PATIENCE);
+        self
+    }
+
     pub fn with(mut self, variable: &'static str, value: impl Into<OsString>) -> Self {
         self.variables.push((variable, value.into()));
         self

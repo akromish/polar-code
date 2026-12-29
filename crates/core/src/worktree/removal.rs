@@ -213,7 +213,7 @@ impl Worktree {
         if in_use || self.unmerged(git, &tip)? > 0 {
             return Ok(());
         }
-        if !is_for_good && self.merged.is_some() {
+        if !is_for_good && (self.merged.is_some() || self.request.is_some()) {
             self.keep_merged(git, &tip)?;
         }
         delete_branch(git, &self.branch, &tip)
@@ -331,18 +331,21 @@ impl Worktree {
         args.push("--branches".into());
         args.extend(own.map(|own| format!("--exclude=*/{own}")));
         args.extend(["--remotes".into(), "--tags".into()]);
-        args.extend(self.merged_and_here(git)?);
+        args.extend(self.kept_elsewhere(git)?);
         git.line(args)?.parse().context("git counted nothing")
     }
 
-    fn merged_and_here(&self, git: &Git) -> Result<Option<String>> {
-        let Some(commit) = &self.merged else {
-            return Ok(None);
-        };
-        let is_an_id = commit.bytes().all(|letter| letter.is_ascii_hexdigit());
-        let object = format!("{commit}^{{commit}}");
-        let is_here = is_an_id && git.succeeds(["rev-parse", "--verify", "--quiet", &object])?;
-        Ok(is_here.then(|| commit.clone()))
+    fn kept_elsewhere(&self, git: &Git) -> Result<Vec<String>> {
+        let request = self.request.as_ref().map(|request| &request.commit);
+        let mut here = Vec::new();
+        for commit in self.merged.iter().chain(request) {
+            let is_an_id = commit.bytes().all(|letter| letter.is_ascii_hexdigit());
+            let object = format!("{commit}^{{commit}}");
+            if is_an_id && git.succeeds(["rev-parse", "--verify", "--quiet", &object])? {
+                here.push(commit.clone());
+            }
+        }
+        Ok(here)
     }
 }
 

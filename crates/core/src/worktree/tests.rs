@@ -8,6 +8,12 @@ use super::*;
 use crate::harness::HarnessId;
 use crate::thread::{ThreadId, ThreadMeta};
 
+#[path = "on_request/tests.rs"]
+mod on_request_tests;
+
+#[path = "upstream/tests.rs"]
+mod upstream_tests;
+
 struct Desk {
     _folder: TempDir,
     root: PathBuf,
@@ -884,7 +890,7 @@ impl Desk {
         let carried = serde_json::from_str(&sent).unwrap();
         let refs = git(&self.app(), &["for-each-ref", "refs/polar-code"]);
         assert_eq!(refs, "");
-        parcel::unpack(&carried, &there.app(), "Moved chat", &[]).unwrap()
+        parcel::unpack(&carried, &there.app(), "Moved chat", &[], None).unwrap()
     }
 }
 
@@ -1137,8 +1143,8 @@ fn a_move_that_fails_or_is_undone_leaves_the_other_repository_as_it_was() {
     let known = parcel::commits_in(&there.app()).unwrap().unwrap();
     let mut carried = parcel::pack(&mine.path, Some(&mine), &known).unwrap();
     carried.bundle = None;
-    assert!(parcel::unpack(&carried, &there.app(), "Moved chat", &[]).is_err());
+    assert!(parcel::unpack(&carried, &there.app(), "Moved chat", &[], None).is_err());
     carried.tip = "--help".into();
-    assert!(parcel::unpack(&carried, &there.app(), "Moved chat", &[]).is_err());
+    assert!(parcel::unpack(&carried, &there.app(), "Moved chat", &[], None).is_err());
     there.assert_untouched();
 }

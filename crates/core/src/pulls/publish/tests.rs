@@ -75,6 +75,7 @@ impl Place {
         checkout.repositories = vec![repository.clone()];
         checkout.remotes = vec![Remote {
             name: "origin".into(),
+            url: ADDRESS.into(),
             repository,
         }];
         checkout
@@ -185,6 +186,7 @@ fn a_fork_is_pushed_to_and_the_request_opened_where_it_came_from() {
     checkout.repositories.push(upstream.clone());
     checkout.remotes.push(Remote {
         name: "up".into(),
+        url: "https://github.com/up/app".into(),
         repository: upstream.clone(),
     });
     let opening = checkout.opening(true, None, None).unwrap().unwrap();
@@ -194,6 +196,23 @@ fn a_fork_is_pushed_to_and_the_request_opened_where_it_came_from() {
     assert_eq!(opening.repository, upstream);
     assert_eq!(opening.base, "trunk");
     assert!(opening.is_across_repositories());
+    git(&folder, &["config", "--unset", "remote.up.gh-resolved"]);
+    git(&folder, &["config", "remote.up.glab-resolved", "base"]);
+    let opening = checkout.opening(true, None, None).unwrap().unwrap();
+    assert_eq!(opening.repository, upstream);
+}
+
+#[test]
+fn a_template_of_gitlab_is_found_where_gitlab_keeps_it() {
+    let place = Place::new();
+    let templates = place.folder().join(".gitlab/merge_request_templates");
+    std::fs::create_dir_all(&templates).unwrap();
+    place.write("default.md", "not a template\n");
+    assert_eq!(place.checkout().template(), None);
+    std::fs::write(templates.join("Release.md"), "## Release\n").unwrap();
+    std::fs::write(templates.join("Default.md"), "## What\n").unwrap();
+    let template = place.checkout().template();
+    assert_eq!(template.as_deref(), Some("## What\n"));
 }
 
 #[test]

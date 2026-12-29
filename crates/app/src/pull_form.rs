@@ -17,14 +17,12 @@ use crate::ui::{
     check_slot, control, field_border, menu, popup,
 };
 
-pub const NEW_PULL_REQUEST: &str = "New pull request";
 const BACK: &str = "Back to changes";
 const LINE_FIELD_HEIGHT: f32 = 34.;
 const DESCRIPTION_ROWS: usize = 8;
 const FILE_HEIGHT: f32 = 32.;
 const FILES_HEIGHT: f32 = 10. * FILE_HEIGHT;
 const FILES_WITHOUT_A_SHORTCUT: usize = 3;
-const NOTHING_LEAVES: &str = "Nothing goes to GitHub until you press the button.";
 
 pub enum FormEvent {
     Ask(PullAsk),
@@ -281,13 +279,17 @@ impl PullForm {
         self.toggle_file(path, cx);
     }
 
+    fn heading(&self) -> String {
+        format!("New {}", self.opening.repository.site().request())
+    }
+
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         ui::toolbar()
             .gap_2()
             .pl_3()
             .text_size(px(theme::LABEL_SIZE))
             .child(
-                ui::title_text(NEW_PULL_REQUEST)
+                ui::title_text(self.heading())
                     .flex_1()
                     .font_weight(FontWeight::MEDIUM),
             )
@@ -460,8 +462,8 @@ impl PullForm {
     }
 
     fn waits_for(&self, has_commit: bool, cx: &App) -> Option<String> {
-        if let Some(blocked) = &self.opening.blocked {
-            return Some(blocked.why());
+        if let Some(why) = self.opening.why_blocked() {
+            return Some(why);
         }
         let is_working = self.thread.read(cx).state().is_busy();
         (is_working && has_commit).then(|| {
@@ -489,12 +491,14 @@ impl PullForm {
                 cx.notify();
             }))
         });
+        let site = self.opening.repository.site().name();
+        let nothing_leaves = format!("Nothing goes to {site} until you press the button.");
         let footer = match (&self.written_by, self.is_writing) {
-            (_, true) => format!("Writing the title and the description\u{2026} {NOTHING_LEAVES}"),
+            (_, true) => format!("Writing the title and the description\u{2026} {nothing_leaves}"),
             (Some(by), false) => {
-                format!("Written by {by} from the diff and this chat. {NOTHING_LEAVES}")
+                format!("Written by {by} from the diff and this chat. {nothing_leaves}")
             }
-            (None, false) => NOTHING_LEAVES.to_owned(),
+            (None, false) => nothing_leaves,
         };
         div()
             .flex()
@@ -567,7 +571,7 @@ impl Render for PullForm {
                 div()
                     .id("new-pull-request")
                     .role(Role::Form)
-                    .aria_label(NEW_PULL_REQUEST)
+                    .aria_label(self.heading())
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()

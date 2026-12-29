@@ -573,6 +573,12 @@ changes" if there are any. Sending opens the chat at once and leaves the home
 screen free for another one. If starting fails, the reason stands under the
 pickers in 13 px `danger`, as wide as the composer.
 
+If the message has the link of a pull request of that repo, the switch "Start on #42" stands before
+"New worktree" and is off too. On, it takes the place of "New worktree", and the line says "Reading
+#42…" and then "New worktree from #42 Add a cache by sam". For a request from a fork a line in
+`danger` under the pickers says that its code can run commands here. It stays until the switch is off
+or the message is sent.
+
 **Slider** (`ui::slider`). A 150 by 20 `button` track, filled with `text`
 up to a 16 px knob, with a 4 px dot at each stop. The model's default level
 is an 8 px `aurora` dot. When the knob rests on it, the knob itself is
@@ -864,7 +870,10 @@ below."
 **Sidebar.** The button that hides and shows it (`Icon::Sidebar`, also
 Cmd+S) sits just right of the window buttons and never moves, whether the
 sidebar is shown, hidden or sliding out; titles to its right start after
-it. The sidebar's right edge can be dragged; a 2 px `muted` line shows
+it. The mark and "Polar Code" stand in the middle of the room between that
+icon and the sidebar's right edge, at every width: what is seen of the gap is
+the same on both sides, without the blank edges inside the two icons. The
+sidebar's right edge can be dragged; a 2 px `muted` line shows
 under the pointer and while dragging, and a double click puts the width
 back to 260. Wherever it holds nothing to press, it is a title bar: a drag
 there moves the window, and a double click does what one on a title bar does.
@@ -1123,7 +1132,7 @@ Where the branch could become a pull request, a line over a hairline at the bott
 pull request" at its right. Where the app cannot do it, it says why, "main is checked out here,
 and a pull request needs its own branch.", and the button is "Ask for a pull request", which
 gives way to "The agent was asked" until the chat is at rest. There is no line while the branch
-has an open request, or without a repository on GitHub.
+has an open request, or without a repository on GitHub or GitLab.
 
 **New pull request** (`pull_form.rs`). The form that "Create pull request" opens in place of the
 list. Its 40 px toolbar has "New pull request" in Medium and "Back to changes" in `muted`, which
@@ -1147,6 +1156,11 @@ in `muted` over it:
 
 The form opens at once. A model's words fill the fields that are still empty when they come.
 Afterwards the Pull request tab opens in its place.
+
+**Words of GitLab.** Once the repository is known to be on GitLab, the app says "merge request",
+"!42", "merge train" and "GitLab" wherever this guide has "pull request", "#42", "merge queue" and
+"GitHub". The words come from `core`'s `Site`, never from the view. Where no repository is known,
+as in the empty panel, on the tab without a request and in Settings, it stays "pull request".
 
 What went wrong stands over the button: in `danger` how far it came, "The commit failed. Nothing
 was pushed.", then what was printed in a mono card at most 240 high, then "Fix with the agent",
@@ -1238,8 +1252,12 @@ Under it, 16 in from the edges and all in 13 px but for the first line:
   `surface` card with the end of its log, 12 px `muted` mono, at most 240 high. All
   others are one line, "14 passed, 2 skipped", which opens to the list.
 - **Comments.** Each open thread is a `surface` card: its file and line in 12 px mono
-  `accent`, which opens the file, "outdated" if the code has changed since, and "Add to chat";
-  then under a hairline what was said, each with its author in Medium and its age. Other
+  `accent`, which opens the file, or "On the whole request" if it is about no line, "outdated" if the code has changed since, and "Add to chat";
+  then under a hairline what was said, each with its author in Medium and its age. At its lower
+  right stand "Reply" and "Resolve", each only where GitHub allows it. "Reply" opens a field
+  there with "Cancel" and, once something is written, "Send reply" (Cmd+Return). While one of them
+  goes out, "Sending…" or "Resolving…" stands there in `muted`, and what GitHub refused is said in
+  `danger` over the field, which keeps its words. Other
   comments are a line with the author and how they begin, closed, and open from the start if
   the reviewer asks for changes.
 - The commits and the description, closed.

@@ -1,0 +1,11 @@
+{
+  "data": {
+    "project": {
+      "mergeRequest": {
+        "state": "opened",
+        "mergeOngoing": false,
+        "mergeError": "The commit message does not match the push rule."
+      }
+    }
+  }
+}

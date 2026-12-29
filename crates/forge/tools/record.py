@@ -23,7 +23,8 @@ WORDS = {"state", "status", "conclusion", "mergeable", "mergeStateStatus", "revi
 
 
 class Cleaner:
-    def __init__(self):
+    def __init__(self, own):
+        self.own = own
         self.known = {}
 
     def stand_in(self, kind, text):
@@ -38,6 +39,10 @@ class Cleaner:
             return f"https://github.com/acme/app/actions/runs/1/job/{job[1]}" if job else f"https://example.com/{number}"
         return f"{kind} {number}"
 
+    def repository(self, name):
+        known = self.known.setdefault("nameWithOwner", {self.own: "acme/app"})
+        return known.setdefault(name, f"fork_{len(known)}/app")
+
     def clean(self, value, key=""):
         if isinstance(value, dict):
             return {name: self.clean(inner, name) for name, inner in value.items()}
@@ -48,7 +53,7 @@ class Cleaner:
         if key == "__typename" or TIME.fullmatch(value) or (key in WORDS and OWN_WORD.fullmatch(value)):
             return value
         if key == "nameWithOwner":
-            return "acme/app"
+            return self.repository(value)
         if key == "endCursor":
             return "next"
         if key.lower().endswith("url"):
@@ -86,7 +91,7 @@ def main():
     page = ((request["statusCheckRollup"] or {}).get("contexts") or {}).get("pageInfo") or {}
     if page.get("hasNextPage"):
         found["checks"] = ask(host, "checks", {**place, "number": number, "after": page["endCursor"]})
-    cleaner = Cleaner()
+    cleaner = Cleaner(args[0])
     os.makedirs(out, exist_ok=True)
     for kind, answer in found.items():
         with open(os.path.join(out, f"{kind}.json"), "w") as file:

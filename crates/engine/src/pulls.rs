@@ -18,9 +18,11 @@ use crate::office::{Change, Office};
 
 mod following;
 mod opening;
+mod starting;
 
 pub use following::{Which, follow};
 pub use opening::{draft, open_request, prepare, push, stage, stop, tell};
+pub use starting::find_start;
 
 const LOOK_AGAIN_AFTER: u64 = 10 * 60 * 1_000;
 const AFTER_A_PUSH: u64 = 10 * 1_000;
@@ -82,6 +84,10 @@ impl Pulls {
             has_begun: false,
             environment: Arc::new(Environment::default),
         }
+    }
+
+    pub fn forge(&self) -> Arc<dyn Forge> {
+        self.forge.clone()
     }
 
     pub fn work_in(&mut self, environment: Surroundings) {
@@ -160,7 +166,11 @@ impl Errand {
     }
 
     fn found(&self, checkout: &Checkout) -> Result<Vec<(Repository, u64)>, Trouble> {
-        let Some(branch) = &checkout.branch else {
+        let Some(branch) = checkout
+            .branch
+            .as_ref()
+            .filter(|_| !checkout.is_on_a_request())
+        else {
             return Ok(Vec::new());
         };
         let has_one = |link: &PullLink| link.is_open() && link.branch == *branch;
@@ -633,7 +643,8 @@ fn message_for(step: Step, report: &PullReport, forge: &dyn Forge) -> Result<Mes
     let verdict = request.verdict(report.not_pushed);
     if verdict.next != Some(Next::Ask(step)) {
         return Err(format!(
-            "Nothing was sent, because the pull request has changed. It now says \"{}\".",
+            "Nothing was sent, because the {} has changed. It now says \"{}\".",
+            request.site().request(),
             verdict.says
         ));
     }
@@ -767,8 +778,7 @@ pub fn answer_pull_tool(office: &mut dyn Office, call: Call, id: &ThreadId, tool
                 if !only_here.is_empty() {
                     return Err(format!(
                         "Nothing was merged, because this checkout has work that is not in the \
-                         pull request: {}. Commit and push it if it belongs there, or ask the \
-                         user.",
+                         request: {}. Commit and push it if it belongs there, or ask the user.",
                         only_here.join(" and ")
                     ));
                 }
@@ -794,15 +804,15 @@ fn what_became_of_it(report: &PullReport) -> String {
     let Some(request) = &report.request else {
         return "Done.".to_owned();
     };
-    let (number, base) = (request.number, &request.base);
+    let (site, number, base) = (request.site().name(), request.numbered(), &request.base);
     let says = report.says().unwrap_or_default();
     let mut told = match request.waits_to_merge() {
         true => format!(
-            "Not merged yet. GitHub merges #{number} into {base} by itself once nothing is in \
+            "Not merged yet. {site} merges {number} into {base} by itself once nothing is in \
              the way. It now says \"{says}\". Do not wait for it."
         ),
-        false if request.state == State::Merged => format!("Merged #{number} into {base}."),
-        false => format!("GitHub took it. #{number} now says \"{says}\"."),
+        false if request.state == State::Merged => format!("Merged {number} into {base}."),
+        false => format!("{site} took it. {number} now says \"{says}\"."),
     };
     for warning in report.warnings() {
         told.push(' ');

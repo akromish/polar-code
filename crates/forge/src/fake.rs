@@ -1,7 +1,9 @@
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use polar_core::pulls::{Gate, Merging, Method, NewRequest, PullChange, Review, State, Trouble};
+use polar_core::pulls::{
+    Comment, Gate, Merging, Method, NewRequest, PullChange, Review, Site, State, Trouble,
+};
 use polar_core::{PullRequest, Repository};
 
 use crate::{Budget, Forge, Found, Read};
@@ -28,6 +30,8 @@ struct Inner {
 
 impl FakeForge {
     pub const HOST: &str = "github.com";
+    pub const GITLAB: &str = "gitlab.com";
+    pub const YOU: &str = "you";
 
     pub fn request() -> PullRequest {
         PullRequest {
@@ -35,11 +39,14 @@ impl FakeForge {
             repository: Repository::new(Self::HOST, "acme", "app").expect("a plain name"),
             number: 42,
             title: "Add a cache".into(),
+            author: "sam".into(),
             text: String::new(),
             state: State::Open,
             is_draft: false,
             is_queued: false,
             branch: "polar/cache".into(),
+            from: Repository::new(Self::HOST, "acme", "app"),
+            can_push: true,
             base: "main".into(),
             commit: "a".repeat(40),
             gate: Gate::Clear,
@@ -57,6 +64,21 @@ impl FakeForge {
             threads: Vec::new(),
             remarks: Vec::new(),
             commits: Vec::new(),
+        }
+    }
+
+    pub fn merge_request() -> PullRequest {
+        let shop = Repository::new(Self::GITLAB, "acme/web", "shop");
+        let request = Self::request();
+        PullRequest {
+            id: "gid://gitlab/MergeRequest/42".into(),
+            repository: shop.clone().expect("a plain name"),
+            from: shop,
+            merging: Merging {
+                can_update_branch: false,
+                ..request.merging.clone()
+            },
+            ..request
         }
     }
 
@@ -116,8 +138,12 @@ impl FakeForge {
 }
 
 impl Forge for FakeForge {
-    fn serves(&self, host: &str) -> bool {
-        host == Self::HOST
+    fn serves(&self, host: &str) -> Option<Site> {
+        match host {
+            Self::HOST => Some(Site::GitHub),
+            Self::GITLAB => Some(Site::GitLab),
+            _ => None,
+        }
     }
 
     fn find(&self, repository: &Repository, branch: &str) -> Result<Vec<Found>, Trouble> {
@@ -137,7 +163,7 @@ impl Forge for FakeForge {
             .filter(on_branch)
             .map(|request| Found {
                 number: request.number,
-                head: Some(request.repository.clone()),
+                head: request.from.clone(),
             });
         Ok(found.collect())
     }
@@ -196,6 +222,7 @@ impl Forge for FakeForge {
             text: new.text.clone(),
             is_draft: new.is_draft,
             branch: new.branch.clone(),
+            from: Some(new.repository.clone()),
             base: new.base.clone(),
             ..Self::request()
         });
@@ -236,6 +263,18 @@ impl Forge for FakeForge {
                 known.commit = "b".repeat(40);
                 known.gate = Gate::Unknown;
             }
+            PullChange::Reply { thread, text } => {
+                let mut threads = known.threads.iter_mut();
+                if let Some(thread) = threads.find(|known| known.id == *thread) {
+                    thread.comments.push(Comment {
+                        author: Self::YOU.into(),
+                        text: text.clone(),
+                        at: Some(polar_core::now_millis()),
+                        is_by_an_app: false,
+                    });
+                }
+            }
+            PullChange::Resolve { thread } => known.threads.retain(|known| known.id != *thread),
         }
         match loses_answers {
             true => Err(Trouble::Failed("the connection was reset".into())),

@@ -8,7 +8,8 @@ use polar_core::pulls::{Next, Step};
 use polar_core::{Choices, FileLink, GitRoute, Image as Picture, Load, Machine, ModelPick};
 use polar_forge::FakeForge;
 use polar_remote::{
-    BUILD, Connector, Found, Host, HostKey, HostOptions, KnownHost, Link, Look, SetUp, Ssh, Wire,
+    BUILD, CLIENT_IS_FORGOTTEN_AFTER, Connector, Found, Host, HostKey, HostOptions, KnownHost,
+    Link, Look, SetUp, Ssh, Wire,
 };
 use serde_json::json;
 
@@ -179,6 +180,7 @@ impl Pc {
         let is_slow = Arc::new(AtomicBool::new(false));
         let (measured, waits) = (load.clone(), is_slow.clone());
         let options = HostOptions {
+            client_is_forgotten_after: CLIENT_IS_FORGOTTEN_AFTER,
             load: Arc::new(move || {
                 while waits.load(Ordering::SeqCst) {
                     std::thread::sleep(Duration::from_millis(2));
@@ -872,6 +874,7 @@ fn draft_for(machine: &str, folder: &Path) -> Choices {
         folder: Some(folder.to_owned()),
         repo: None,
         new_worktree: false,
+        starts_on: None,
         machine: Some(machine.into()),
         brings: None,
         any_machine: false,

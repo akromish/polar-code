@@ -54,17 +54,17 @@ struct RateLimit {
 }
 
 #[derive(Deserialize)]
-struct Nodes<T> {
+pub struct Nodes<T> {
     nodes: Option<Vec<Option<T>>>,
 }
 
 impl<T> Nodes<T> {
-    fn all(self) -> impl Iterator<Item = T> {
+    pub fn all(self) -> impl Iterator<Item = T> {
         self.nodes.into_iter().flatten().flatten()
     }
 }
 
-fn all<T>(nodes: Option<Nodes<T>>) -> impl Iterator<Item = T> {
+pub fn all<T>(nodes: Option<Nodes<T>>) -> impl Iterator<Item = T> {
     nodes.into_iter().flat_map(Nodes::all)
 }
 
@@ -85,6 +85,18 @@ struct OnBranch {
 #[serde(rename_all = "camelCase")]
 struct Head {
     name_with_owner: String,
+    viewer_permission: Option<String>,
+}
+
+impl Head {
+    fn on(&self, host: &str) -> Option<Repository> {
+        let (owner, name) = self.name_with_owner.split_once('/')?;
+        Repository::new(host, owner, name)
+    }
+}
+
+fn may_write(permission: Option<&str>) -> bool {
+    matches!(permission, Some("ADMIN" | "MAINTAIN" | "WRITE"))
 }
 
 #[derive(Deserialize)]
@@ -120,7 +132,10 @@ struct Pull {
     viewer_can_enable_auto_merge: bool,
     viewer_can_update_branch: bool,
     viewer_can_update: bool,
+    author: Option<Author>,
     head_ref_name: String,
+    head_repository: Option<Head>,
+    maintainer_can_modify: bool,
     base_ref_name: String,
     head_ref_oid: String,
     mergeable: String,
@@ -179,9 +194,15 @@ struct Contexts {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct PageInfo {
+pub struct PageInfo {
     has_next_page: bool,
     end_cursor: Option<String>,
+}
+
+impl PageInfo {
+    pub fn next(self) -> Option<String> {
+        self.end_cursor.filter(|_| self.has_next_page)
+    }
 }
 
 #[derive(Deserialize)]
@@ -231,6 +252,8 @@ struct Thread {
     is_outdated: bool,
     path: String,
     line: Option<u32>,
+    viewer_can_reply: bool,
+    viewer_can_resolve: bool,
     comments: Nodes<Said>,
 }
 
@@ -263,15 +286,19 @@ struct Submitted {
     is_minimized: bool,
 }
 
-fn millis(time: &str) -> Option<u64> {
+pub fn millis(time: &str) -> Option<u64> {
     let time: jiff::Timestamp = time.parse().ok()?;
     time.as_millisecond().try_into().ok()
+}
+
+fn named(author: Option<Author>) -> String {
+    author.map_or_else(|| "ghost".to_owned(), |author| author.login)
 }
 
 fn comment_by(author: Option<Author>, text: String, at: Option<&str>) -> Comment {
     let is_by_an_app = author.as_ref().is_some_and(|author| author.kind == "Bot");
     Comment {
-        author: author.map_or_else(|| "ghost".to_owned(), |author| author.login),
+        author: named(author),
         text,
         at: at.and_then(millis),
         is_by_an_app,
@@ -368,7 +395,7 @@ pub struct Checks {
 impl From<Rollup> for Checks {
     fn from(rollup: Rollup) -> Self {
         let Contexts { page_info, nodes } = rollup.contexts;
-        let next = page_info.end_cursor.filter(|_| page_info.has_next_page);
+        let next = page_info.next();
         let nodes = nodes.into_iter().flatten().flatten();
         Self {
             checks: nodes.map(Check::from).collect(),
@@ -414,6 +441,7 @@ fn allowed_methods(found: &ToMerge) -> Vec<Method> {
         Method::Merge => found.merge_commit_allowed,
         Method::Squash => found.squash_merge_allowed,
         Method::Rebase => found.rebase_merge_allowed,
+        Method::FastForward => false,
     };
     let usual = found.viewer_default_merge_method.as_deref();
     let mut methods: Vec<Method> = Method::ALL.into_iter().filter(is_allowed).collect();
@@ -423,7 +451,7 @@ fn allowed_methods(found: &ToMerge) -> Vec<Method> {
 
 fn on_github(method: Method) -> &'static str {
     match method {
-        Method::Merge => "MERGE",
+        Method::Merge | Method::FastForward => "MERGE",
         Method::Squash => "SQUASH",
         Method::Rebase => "REBASE",
     }
@@ -469,6 +497,8 @@ fn understood(
             path: thread.path,
             line: thread.line,
             is_outdated: thread.is_outdated,
+            can_reply: thread.viewer_can_reply,
+            can_resolve: thread.viewer_can_resolve,
             comments: thread.comments.all().map(Comment::from).collect(),
         });
     let merging = Merging {
@@ -480,16 +510,23 @@ fn understood(
         can_update_branch: pull.viewer_can_update_branch,
         can_mark_ready: pull.viewer_can_update,
     };
+    let head = pull.head_repository.as_ref();
+    let from = head.and_then(|head| head.on(repository.host()));
+    let is_theirs = head.is_some_and(|head| may_write(head.viewer_permission.as_deref()));
+    let is_let_in = from.is_some() && is_allowed && pull.maintainer_can_modify;
     let request = PullRequest {
         id: pull.id,
         repository: repository.clone(),
         number: pull.number,
         title: pull.title,
+        author: named(pull.author),
         text: pull.body,
         state,
         is_draft: pull.is_draft,
         is_queued: pull.is_in_merge_queue.unwrap_or(false),
         branch: pull.head_ref_name,
+        from,
+        can_push: is_theirs || is_let_in,
         base: pull.base_ref_name,
         commit: pull.head_ref_oid,
         gate,
@@ -536,10 +573,9 @@ pub fn found(repository: &Repository, text: &[u8]) -> Result<Vec<Found>, Trouble
     let (found, _) = data::<ByBranch>(text)?;
     let found = found.pull_requests.all().map(|pull| Found {
         number: pull.number,
-        head: pull.head_repository.and_then(|head| {
-            let (owner, name) = head.name_with_owner.split_once('/')?;
-            Repository::new(repository.host(), owner, name)
-        }),
+        head: pull
+            .head_repository
+            .and_then(|head| head.on(repository.host())),
     });
     Ok(found.collect())
 }
@@ -548,7 +584,7 @@ pub fn read(repository: &Repository, text: &[u8]) -> Result<(Read, Option<String
     let (mut found, budget) = data::<ToMerge>(text)?;
     let pull = found.pull_request.take().ok_or_else(missing)?;
     let permission = found.viewer_permission.as_deref();
-    let is_allowed = matches!(permission, Some("ADMIN" | "MAINTAIN" | "WRITE"));
+    let is_allowed = may_write(permission);
     let methods = allowed_methods(&found);
     let (request, next) = understood(repository, is_allowed, methods, pull);
     Ok((Read { request, budget }, next))
@@ -590,6 +626,14 @@ pub fn asking(request: &PullRequest, change: &PullChange) -> (&'static str, Valu
         PullChange::UpdateBranch { commit } => (
             include_str!("update_branch.graphql"),
             json!({ "pullRequestId": request.id, "expectedHeadOid": commit }),
+        ),
+        PullChange::Reply { thread, text } => (
+            include_str!("reply.graphql"),
+            json!({ "pullRequestReviewThreadId": thread, "body": text.trim() }),
+        ),
+        PullChange::Resolve { thread } => (
+            include_str!("resolve.graphql"),
+            json!({ "threadId": thread }),
         ),
     }
 }
@@ -746,5 +790,16 @@ mod tests {
         };
         let input = json!({ "pullRequestId": "PR_42", "expectedHeadOid": commit });
         assert_eq!(asked(&request, update), ("UpdateBranch".to_owned(), input));
+        let reply = PullChange::Reply {
+            thread: "T1".into(),
+            text: "It is faster.\n".into(),
+        };
+        let input = json!({ "pullRequestReviewThreadId": "T1", "body": "It is faster." });
+        assert_eq!(asked(&request, reply), ("Reply".to_owned(), input));
+        let resolve = PullChange::Resolve {
+            thread: "T1".into(),
+        };
+        let input = json!({ "threadId": "T1" });
+        assert_eq!(asked(&request, resolve), ("Resolve".to_owned(), input));
     }
 }

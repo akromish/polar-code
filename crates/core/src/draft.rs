@@ -8,6 +8,7 @@ use crate::event::PermissionMode;
 use crate::harness::{Harness, HarnessId, HarnessRegistry};
 use crate::model::{Effort, Model, ModelPick, Toggle};
 use crate::paths;
+use crate::pulls::PullStart;
 use crate::thread::{DEFAULT_TITLE, ThreadId, ThreadMeta};
 use crate::worktree::Source;
 
@@ -31,6 +32,8 @@ pub struct Choices {
     pub brings: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub any_machine: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starts_on: Option<PullStart>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +73,7 @@ pub struct Draft {
     known: Vec<PathBuf>,
     source: Option<Source>,
     new_worktree: bool,
+    starts_on: Option<PullStart>,
 }
 
 fn started_in(chat: &ThreadMeta, chats: &[ThreadMeta], base: Option<&Path>) -> Option<PathBuf> {
@@ -136,6 +140,7 @@ impl Draft {
             known,
             source: None,
             new_worktree: false,
+            starts_on: None,
         }
     }
 
@@ -150,6 +155,7 @@ impl Draft {
             machine: None,
             brings: None,
             any_machine: false,
+            starts_on: self.starts_on.clone(),
         }
     }
 
@@ -164,11 +170,13 @@ impl Draft {
         let named = choices.repo.and_then(|name| Some(base?.join(name)));
         self.select_folder(choices.folder.or(named));
         self.new_worktree = choices.new_worktree;
+        self.starts_on = choices.starts_on;
     }
 
     pub fn start_over(&mut self, permission_mode: PermissionMode) {
         self.wanted_mode = permission_mode;
         self.new_worktree = false;
+        self.starts_on = None;
         self.pick.switch_all_off();
     }
 
@@ -293,6 +301,7 @@ impl Draft {
 
     pub fn select_folder(&mut self, folder: Option<PathBuf>) {
         if self.folder != folder {
+            self.starts_on = None;
             self.source = None;
         }
         if let Some(folder) = &folder
@@ -326,11 +335,25 @@ impl Draft {
     }
 
     pub fn wants_worktree(&self) -> bool {
-        self.new_worktree && self.source.is_some()
+        (self.new_worktree && self.source.is_some()) || self.starts_on().is_some()
+    }
+
+    pub fn starts_on(&self) -> Option<&PullStart> {
+        let source = self.source.as_ref()?;
+        let start = self.starts_on.as_ref();
+        start.filter(|start| source.has(&start.repository))
+    }
+
+    pub fn drop_request_unless(&mut self, is_wanted: impl Fn(&PullStart) -> bool) {
+        self.starts_on.take_if(|start| !is_wanted(start));
+    }
+
+    pub fn start_on(&mut self, request: Option<PullStart>) {
+        self.starts_on = request;
     }
 
     pub fn may_want_worktree(&self) -> bool {
-        self.new_worktree
+        self.new_worktree || self.starts_on.is_some()
     }
 
     pub fn set_new_worktree(&mut self, wanted: bool) {
@@ -357,6 +380,7 @@ impl Draft {
         meta.repo = self.folder.as_deref().map(paths::file_name);
         meta.wants_folder = self.folder.is_none();
         meta.wants_worktree = self.wants_worktree();
+        meta.starts_on = self.starts_on().cloned();
         meta.permission_mode = self.permission_mode();
         let settings = self.pick.settle(self.current_models());
         meta.model = settings.model;
@@ -633,6 +657,7 @@ mod tests {
             left_at: None,
             from: None,
             merged: None,
+            request: None,
         });
         let subagent = in_folder(200, &inside, Some("api"));
         let draft = Draft::new(registry(), &[parent, subagent], None, None, Ask);

@@ -1127,7 +1127,12 @@ impl ThreadView {
             } => {
                 let label = SharedString::from(match origin {
                     Origin::Reports { chats } => family::reported_back(chats),
-                    Origin::PullRequest { number, about, .. } => format!("#{number}: {about}"),
+                    Origin::PullRequest {
+                        site,
+                        number,
+                        about,
+                        ..
+                    } => format!("{}: {about}", site.numbered(*number)),
                     Origin::NewPullRequest { about } => about.clone(),
                     Origin::Chat { .. } => String::new(),
                 });

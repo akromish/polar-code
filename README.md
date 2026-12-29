@@ -55,7 +55,7 @@ crates/
                     the user's other chats
   engine/           runs many chats at once with no window; the app and the host
                     for other machines both sit on it
-  forge/            reads pull requests from GitHub through `gh`
+  forge/            pull requests through GitHub's `gh` and GitLab's `glab`
   remote/           chats on another machine: the host that runs there, the
                     protocol, and the connection over ssh
   terminal/         the terminal beside a chat: the shell and its screen
@@ -92,6 +92,8 @@ cargo run -p polar-code
 To build the Mac app, run `scripts/bundle-macos.sh`. It writes
 `target/bundle/Polar Code.app`, signed for this Mac only. Set
 `POLAR_CODE_SIGN_AS` to a signing identity to use that instead.
+The licenses of everything in the app are in its `Contents/Resources`. To make
+one for other people, see [Releasing](#releasing).
 
 Threads and settings are stored in `~/Library/Application Support/Polar Code`.
 Set `POLAR_CODE_DATA_DIR` to use a different folder.
@@ -327,8 +329,12 @@ Two chats in the same repo edit the same files. To keep them apart, turn on
 for a repo that uses git and has a commit, and it is off for every new chat.
 
 The chat then gets a checkout of its own, on a new branch named after your
-message, such as `polar/fix-the-login-bug`. It starts from what the repo has
-checked out; changes you have not committed stay where they are. The checkout
+message, such as `polar/fix-the-login-bug`. It starts from the branch the repo has
+checked out; changes you have not committed stay where they are. If that branch
+follows one on a remote, such as `origin/main`, the app fetches it first and starts
+from the latest commit there, so you need not pull. Your own branch and files do not
+change. If you have commits that are not pushed, it starts from yours instead. If the
+fetch fails, the chat starts anyway and says that it may be out of date. The checkout
 is in `.polar-code/worktrees`, beside the repo. The app does not merge the
 branch: ask the agent to, or do it yourself.
 
@@ -574,6 +580,13 @@ it printed. This needs a chat with a worktree of its own: in a shared folder wit
 files, or on the default branch, the button asks the agent to open one instead. Commits you
 make later are sent with "Push" in the Pull request tab.
 
+To start a chat on a request that is there already, such as a colleague's, pick its repo and put
+the request's link in the first message. "Start on #42" then stands beside the repo: the chat gets
+a new worktree with that request's commits, and "Push" sends yours to its branch if you may push
+there. A request from a fork is code from outside the repository, which can run commands on your
+computer, and so can the settings your agent reads from it. The app says so before you send. It
+also runs no git hooks while it makes that worktree, and copies no ignored files into it.
+
 If something is in the way, one button hands it to the agent: "Fix checks", "Resolve
 conflicts" or "Address comments". It sends the agent the logs or the comments, and asks
 it to commit and push. The chat's permission mode applies as always.
@@ -588,10 +601,20 @@ and when the app was restarted. Write to the chat or press "Go on" to let it con
 another machine follows its request there, also while your Mac sleeps. In a repository where you
 cannot push yourself, GitHub does not tell who can, so only checks, conflicts and Apps count.
 
+Merge requests on GitLab work the same way, on gitlab.com and on a GitLab server of your own, and
+the app then says "merge request" and "!42". A few things differ. A merge train takes the place of
+the merge queue. A branch that has to be rebased is only named: the app does not rebase it, so ask
+the agent. "Follow up" hears no bots, because anybody can make one there, but it knows who can push
+also where you cannot.
+
+Under each open review comment are "Reply" and "Resolve". Your reply goes to GitHub or GitLab as
+you wrote it, under your name, when you press "Send reply" (Cmd+Return).
+
 This uses the [GitHub CLI](https://cli.github.com), with the account you are signed in
-to: `brew install gh`, then `gh auth login`. A chat on another machine uses the `gh`
-there. The app finds the request of a chat's own worktree by its branch, and in a shared
-folder only one that the agent opened with `gh pr create`.
+to: `brew install gh`, then `gh auth login`. For GitLab it is the
+[GitLab CLI](https://gitlab.com/gitlab-org/cli): `brew install glab`, then `glab auth login`, with
+`--hostname` for a server of your own. A chat on another machine uses the program there. The app finds the request of a chat's own worktree by its branch, and in a shared
+folder only one that the agent opened with `gh pr create` or `glab mr create`.
 
 When nothing is in the way, "Merge" asks once more, offers the methods the repository
 allows and names what would be left behind: files that are not committed, commits that
@@ -605,7 +628,8 @@ branch, also after a squash merge.
 
 The agent can open a request for what it has committed, read it, and follow or merge it when you
 ask for that. Such a merge goes through the chat's permission mode, and is refused where the
-button would be, or if the chat has work that is not in the request. The app never comments on GitHub.
+button would be, or if the chat has work that is not in the request. Neither the app
+nor its tools for the agent comment on GitHub or GitLab.
 
 ## Permissions
 
@@ -844,6 +868,44 @@ cargo test -p polar-harness-claude -- --ignored live
 Guidance for coding agents working in this repo is in [AGENTS.md](AGENTS.md).
 How the app should look, move and speak, and how its mark is built, is in
 [DESIGN.md](DESIGN.md).
+
+## Releasing
+
+On a Mac, raise `version` in `Cargo.toml`, run `cargo check` so that `Cargo.lock`
+follows, commit, and run:
+
+```sh
+scripts/release-macos.sh
+```
+
+It builds the app, has Apple notarize it, and writes
+`target/bundle/Polar-Code-<version>-<chip>.zip` with its checksum. It works only
+on Macs with the same kind of chip as yours. The script uploads nothing to
+GitHub: it ends by printing the commands that tag the version, and you attach the
+two files to a release on GitHub.
+
+It needs a membership in the Apple Developer Program, set up once:
+
+1. Create a "Developer ID Application" certificate in Xcode, under Settings,
+   Accounts, Manage Certificates. In a company's team only the Account Holder can.
+   The name on it is the one macOS shows as the developer.
+2. Make an app-specific password at [account.apple.com](https://account.apple.com),
+   and store it in the Keychain. The command asks for the password:
+
+   ```sh
+   xcrun notarytool store-credentials polar-code --apple-id <you> --team-id <team>
+   ```
+
+3. Tell the script which to use. `security find-identity -v -p codesigning` lists
+   the certificates by name:
+
+   ```sh
+   export POLAR_CODE_SIGN_AS="Developer ID Application: <name> (<team>)"
+   export POLAR_CODE_NOTARY_PROFILE=polar-code
+   ```
+
+`scripts/release-macos.sh --unsigned` needs none of this. macOS then stops the
+app on other Macs until its user allows it in System Settings, Privacy & Security.
 
 ## Privacy and terms
 
