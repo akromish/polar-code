@@ -1,0 +1,30 @@
+{"dir": "in", "line": {"type": "get_state", "id": 1}}
+{"dir": "out", "line": {"id": 1, "type": "response", "command": "get_state", "success": true, "data": {"model": {"id": "small", "name": "Small", "provider": "local", "input": ["text", "image"], "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}, "api": "openai-completions", "reasoning": true, "contextWindow": 128000, "maxTokens": 16384}, "thinkingLevel": "medium", "isStreaming": false, "isCompacting": false, "steeringMode": "one-at-a-time", "followUpMode": "one-at-a-time", "sessionId": "01a2ce61-0e32-7087-827d-09b8ae9a9108", "autoCompactionEnabled": true, "messageCount": 0, "pendingMessageCount": 0}}}
+{"dir": "in", "line": {"type": "prompt", "message": "hello", "id": 2}}
+{"dir": "out", "line": {"id": 2, "type": "response", "command": "prompt", "success": true, "data": {"disposition": "started"}}}
+{"dir": "out", "line": {"type": "agent_start"}}
+{"dir": "out", "line": {"type": "message_start", "message": {"role": "user", "content": [{"type": "text", "text": "hello"}], "timestamp": 1798758796885}}}
+{"dir": "out", "line": {"type": "message_end", "message": {"role": "user", "content": [{"type": "text", "text": "hello"}], "timestamp": 1798758796885}}}
+{"dir": "out", "line": {"type": "message_start", "message": {"role": "assistant", "content": [], "api": "openai-completions", "provider": "local", "model": "small", "stopReason": "pending", "timestamp": 1798758796895}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "thinking_start", "contentIndex": 0}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "thinking_delta", "contentIndex": 0, "delta": "Think"}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "thinking_delta", "contentIndex": 0, "delta": "ing."}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "text_start", "contentIndex": 1}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 1, "delta": "Hel"}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 1, "delta": "lo."}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "thinking_end", "contentIndex": 0, "content": "Thinking."}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "text_end", "contentIndex": 1, "content": "Hello."}}}
+{"dir": "out", "line": {"type": "message_end", "message": {"role": "assistant", "content": [{"type": "thinking", "thinking": "Thinking.", "thinkingSignature": "reasoning_content"}, {"type": "text", "text": "Hello."}], "api": "openai-completions", "provider": "local", "model": "small", "stopReason": "stop", "timestamp": 1798758796895, "responseId": "x", "rawStopReason": "stop", "durationMs": 183, "thinkingLevel": "medium"}}}
+{"dir": "out", "line": {"type": "agent_settled", "aborted": false}}
+{"dir": "in", "line": {"type": "prompt", "message": "once more", "id": 3}}
+{"dir": "out", "line": {"id": 3, "type": "response", "command": "prompt", "success": true, "data": {"disposition": "started"}}}
+{"dir": "out", "line": {"type": "agent_start"}}
+{"dir": "out", "line": {"type": "message_start", "message": {"role": "user", "content": [{"type": "text", "text": "once more"}], "timestamp": 1798758797081}}}
+{"dir": "out", "line": {"type": "message_end", "message": {"role": "user", "content": [{"type": "text", "text": "once more"}], "timestamp": 1798758797081}}}
+{"dir": "out", "line": {"type": "message_start", "message": {"role": "assistant", "content": [], "api": "openai-completions", "provider": "local", "model": "small", "stopReason": "pending", "timestamp": 1798758797083}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "text_start", "contentIndex": 0}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": "Hello "}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": "again."}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "text_end", "contentIndex": 0, "content": "Hello again."}}}
+{"dir": "out", "line": {"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "Hello again."}], "api": "openai-completions", "provider": "local", "model": "small", "stopReason": "stop", "timestamp": 1798758797083, "responseId": "x", "rawStopReason": "stop", "durationMs": 58, "thinkingLevel": "medium"}}}
+{"dir": "out", "line": {"type": "agent_settled", "aborted": false}}

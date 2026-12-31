@@ -424,7 +424,7 @@ fn settings_usage_and_a_full_image() {
     app.act(|workspace, window, cx| {
         let image = crate::ui::ShowImage {
             name: "The chart".into(),
-            path: picture,
+            picture: picture.into(),
         };
         workspace.show_image(image, window, cx);
     });

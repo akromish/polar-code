@@ -230,10 +230,11 @@ mod tests {
     #[ignore = "asks the real feeds"]
     fn live_the_feeds_name_a_version() {
         let releases = Releases::default();
-        let harnesses: [&dyn Harness; 3] = [
+        let harnesses: [&dyn Harness; 4] = [
             &polar_harness_claude::ClaudeHarness::new(None),
             &polar_harness_codex::CodexHarness::new(None),
             &polar_harness_acp::AcpHarness::opencode(Some("opencode".into())).unwrap(),
+            &polar_harness_pi::PiHarness::new("pi".into()),
         ];
         for harness in harnesses {
             for by in [InstalledBy::Itself, InstalledBy::Npm, InstalledBy::Homebrew] {

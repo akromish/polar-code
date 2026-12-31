@@ -225,6 +225,16 @@ pub fn hover() -> Rgba {
     rgb(palette().hover)
 }
 
+pub fn nested_row_hover() -> Rgba {
+    let (from, to) = (hover(), selected());
+    Rgba {
+        r: (from.r + to.r) / 2.,
+        g: (from.g + to.g) / 2.,
+        b: (from.b + to.b) / 2.,
+        a: 1.,
+    }
+}
+
 pub fn selected() -> Rgba {
     rgb(palette().selected)
 }

@@ -15,6 +15,7 @@ polar-forge = { path = "crates/forge" }
 polar-harness-acp = { path = "crates/harness-acp" }
 polar-harness-claude = { path = "crates/harness-claude" }
 polar-harness-codex = { path = "crates/harness-codex" }
+polar-harness-pi = { path = "crates/harness-pi" }
 polar-harness-replay = { path = "crates/harness-replay" }
 polar-harness-testkit = { path = "crates/harness-testkit" }
 polar-json-rpc = { path = "crates/json-rpc" }
@@ -36,6 +37,7 @@ jiff = "1"
 proptest = "1"
 rustix = { version = "1", features = ["process"] }
 serde = { version = "1", features = ["derive"] }
+mermaid-rs-renderer = { version = "0.3.1", default-features = false }
 serde_json = "1"
 similar = "3"
 tempfile = "3"

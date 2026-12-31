@@ -8,7 +8,8 @@
   output into `polar_core::HarnessEvent`s and nothing else.
 - `crates/json-rpc`: what the adapters for JSON-RPC agents share: running the
   process, moving lines, one-off calls, and the fake agent their tests run.
-  It knows no method names; an adapter gives it a `Protocol`.
+  It knows no method names; an adapter gives it a `Protocol`, and a `Wire` if its
+  lines are not JSON-RPC, as Pi's are not.
 - `crates/harness-testkit`: the contract every adapter must pass.
 - `crates/terminal`: the terminal behind a chat's panel. It runs the shell
   on a pseudo-terminal and keeps its screen with Ghostty's libghostty-vt.
@@ -496,6 +497,19 @@ turns and validates what it emits.
   MCP tool arrives as `mcpServer/elicitation/request`. Its questions are
   still behind a feature flag of its own: the adapter answers them if they
   come, and does not switch the flag on.
+- Pi is driven over `pi --mode rpc`: JSON lines with a `type`, no JSON-RPC.
+  `translate::parse` turns them into `Incoming`.
+  - It never asks before it does something, so the only mode declared is full access.
+    An extension of the user's may ask, which becomes a question.
+  - A model's id is `provider/id`, and an OpenRouter id has slashes of its own, so only
+    the first slash divides. The model and level are set before the next prompt, each
+    after the answer to the one before, and only for that session.
+  - A turn ends at `agent_settled`, not at `agent_end`, after which Pi may retry. An
+    `abort` sent before `agent_start` is lost, so it is sent again then. A steer sent
+    while nothing runs would wait for the next turn, so it is held until `agent_start`.
+    `clear_queue` takes back what was not read.
+  - `tools/record.py` runs the real Pi against a local server that plays the model, in
+    an empty home. It has a fake agent of its own, because `json-rpc`'s goes by `method`.
 - `harness-acp` is one adapter for any agent that speaks the Agent Client
   Protocol. OpenCode is built in; others come from `acp_agents` in the
   settings. Prefer a harness's own protocol where it has one, because ACP
@@ -663,7 +677,17 @@ turns and validates what it emits.
   in the app. It stacks `mark-tip.svg` and `mark-lines.svg`, which together
   must match `mark.svg`.
   `dock_icon.rs` shows the app icon in the Dock while the app runs, through
-  AppKit; it is the one place the app calls the platform directly.
+  AppKit. Besides it only `about.rs` and `ui/thin_text.rs` call the platform directly.
+- `menu_bar.rs` holds the menus, and their actions that no other part has. The Edit menu is
+  `ui::edit_menu`, with the library's own actions, so a view that copies or pastes by itself
+  has to handle `ui::CopyText` and `ui::PasteText`. macOS sends them to a web page by
+  itself. A shortcut in there also goes into `menu_bar::reserve`.
+- `ui/diagram.rs` draws Mermaid with the crate `mermaid-rs-renderer`, off the main thread. A
+  block is drawn only once its fence is closed, or it would change with every word. A
+  picture that names another file or address is refused, and what cannot be read stays a code
+  block. Bold marks around a node's name, which models write, are taken out first.
+- `cargo test -p polar-code -- --ignored readme_pictures` writes the pictures at the top of
+  the README from the off-screen window, and draws the window's corners and buttons on them.
 - A color that carries text must pass the contrast test in `theme.rs` on
   every ground it is drawn on. When a color is used for text somewhere
   new, add that pairing to the test.

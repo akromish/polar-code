@@ -235,7 +235,8 @@ measured over plain white, black, yellow and blue desktops.
   control showing a choice already made stays `muted`, full access
   included. It is not for emphasis.
 - **Theirs keeps its color.** A harness's logo is drawn in its own colors
-  through `ui::harness_logo`. Claude's orange
+  through `ui::harness_logo`. One that has a single color, as Pi's and OpenCode's, is
+  drawn in `text`. Claude's orange
   is near accent, so a logo never stands where accent would mean something.
 - **The terminal's 16 colors are theirs.** Programs choose them, so in
   a terminal a color carries none of the meanings above. Each palette has
@@ -355,6 +356,7 @@ Fixed measures:
 | Attachment | 48 high, 240 wide at most |
 | An attached image in the transcript | 320 by 240 at most, never enlarged |
 | An image a tool returned | 480 by 320 at most, never enlarged |
+| A diagram in a reply | As wide as the column at most, never enlarged, in a card like a code block |
 | An image in a reply | As wide as the column at most, never enlarged |
 | A full image | As large as the window allows with 48 on every side, enlarged if it is smaller |
 | Round button | 32 |
@@ -791,8 +793,7 @@ turn and does not start again with a step or a reply.
 
 **Plan** (`plan_card.rs`). While a turn runs, the steps the harness means to take
 stand as a card right above the line that says what is happening now, so that line
-always comes last. Above a running step it also stands above the thought that led to
-it, and above the steps if they are open. The card is `surface`, a border, radius 10,
+always comes last, and nothing stands between the two but the steps, if they are open. The card is `surface`, a border, radius 10,
 14 px text on 20 px lines. A step that is done has a 16 px check, the one it is on the working mark at 16, and one
 still to come an empty 8 px dot, so the state is told by shape and not by color alone.
 While a request is open the harness waits, and a filled dot takes the mark's place.
@@ -844,9 +845,12 @@ pc", from the moment it arrives.
   description if there is one). At the end of the transcript that is the line
   that says what is happening now: the working mark stands where the chevron
   was, and the time and the chevron follow the words. Otherwise its status is
-  at the right. The latest thought stands above it in `muted`,
-  at most three lines: "Thought" in Medium, a middle dot, then its words. It begins
-  where the words of the step's line begin, so past the working mark or the chevron. Open, the steps hang from a 1 px rule.
+  at the right. What the model thought is not shown beside it, only among the opened
+  steps. Open, the steps hang from a 1 px rule.
+- *A diagram* (`ui/diagram.rs`). A code block in Mermaid is drawn once all of it is
+  written: nodes in `button` with a `muted` border, lines in `muted`, words in `text` at 13 px,
+  on `surface`. The button that copies its source stays in the corner, and a click opens it
+  as a full image. What cannot be drawn stays a code block.
 - *An image* a tool returned, like one that was attached or is in a reply, opens
   as a full image when it is clicked. It is shown under its step, or under the line its
   step is behind, without opening either.
@@ -959,8 +963,10 @@ request stands, "#42 2 checks failed", in the colors of [the tab](#components).
 
 **Subagent's row** (`workspace/families.rs`). A chat that another one started
 stands under it, 28 high, on one line: its logo, its title in 13 px and, at the
-right, the working mark, one word about it, or its age. The line starts 24 in, and 12 more for each
-generation after the first. The words are the shortest that will do, because the title
+right, the working mark, one word about it, or its age. It is a box of its own at rest
+too, in `hover`, halfway to `selected` under the pointer, and `selected` when it is open. The box itself
+starts 24 in, and 12 more for each generation after the first, so that it is seen to belong to
+the chat above it. The words are the shortest that will do, because the title
 needs the room: "Asks", "Starting…", "Failed", or how its pull request stands without the
 number. Under the pointer they give way to
 "Complete"; the menu is the one of any row. A subagent is there while it works, asks or has something you
@@ -1063,7 +1069,8 @@ on the page color behind a hairline. Each chat has its own. The button that
 shows and hides it (`Icon::Panel`, also Cmd+J) sits at the window's top
 right and never moves, so the panel's header and, while it is closed, the
 chat's header leave room for it. Its left edge drags like the sidebar's,
-and a double click puts the width back to 480. Empty, it lists what it can open
+and a double click puts the width back to 480. It closes with its last tab. Opened
+empty, it lists what it can open
 under "Open beside this
 chat": a row with the thing's icon, its name, a 12 px detail in `muted`
 (in mono for the folder a terminal starts in) and its key at the right. The `+` at
@@ -1456,7 +1463,8 @@ message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
 
 - Sentence case everywhere: "New chat", "Accept edits", "Needs your answer".
   The one exception is the macOS menu bar, which follows the system's
-  title case: "New Chat".
+  title case: "New Chat". The menus (`menu_bar.rs`) are the usual ones in the usual
+  order: Polar Code, File, Edit, View, Window, Help.
 - A label has no full stop. A description is one or two full sentences
   with them.
 - Short, plain and literal. Say what a thing does, in the present tense:

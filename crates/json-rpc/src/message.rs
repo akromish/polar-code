@@ -19,6 +19,19 @@ pub enum Incoming {
     },
 }
 
+#[derive(Clone, Copy)]
+pub struct Wire {
+    pub parse: fn(&str) -> Option<Incoming>,
+    pub request: fn(Value, &str, Value) -> Value,
+}
+
+impl Wire {
+    pub const JSON_RPC: Self = Self {
+        parse: Incoming::parse,
+        request: |id, method, params| request(id, method, params),
+    };
+}
+
 impl Incoming {
     pub fn parse(line: &str) -> Option<Self> {
         let mut message: Value = serde_json::from_str(line).ok()?;

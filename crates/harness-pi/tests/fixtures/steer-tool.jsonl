@@ -1,0 +1,24 @@
+{"dir": "in", "line": {"type": "get_state", "id": 1}}
+{"dir": "out", "line": {"id": 1, "type": "response", "command": "get_state", "success": true, "data": {"model": {"id": "small", "name": "Small", "provider": "local", "input": ["text", "image"], "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}, "api": "openai-completions", "reasoning": true, "contextWindow": 128000, "maxTokens": 16384}, "thinkingLevel": "medium", "isStreaming": false, "isCompacting": false, "steeringMode": "one-at-a-time", "followUpMode": "one-at-a-time", "sessionId": "01a2ce61-195c-70a9-b61e-5c7b6b85295f", "autoCompactionEnabled": true, "messageCount": 0, "pendingMessageCount": 0}}}
+{"dir": "in", "line": {"type": "prompt", "message": "Wait.", "id": 2}}
+{"dir": "out", "line": {"id": 2, "type": "response", "command": "prompt", "success": true, "data": {"disposition": "started"}}}
+{"dir": "out", "line": {"type": "agent_start"}}
+{"dir": "out", "line": {"type": "message_start", "message": {"role": "user", "content": [{"type": "text", "text": "Wait."}], "timestamp": 1798758799741}}}
+{"dir": "out", "line": {"type": "message_end", "message": {"role": "user", "content": [{"type": "text", "text": "Wait."}], "timestamp": 1798758799741}}}
+{"dir": "out", "line": {"type": "message_start", "message": {"role": "assistant", "content": [], "api": "openai-completions", "provider": "local", "model": "small", "stopReason": "pending", "timestamp": 1798758799748}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "toolcall_start", "contentIndex": 0, "id": "call_4391907648", "toolName": "bash"}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "toolcall_delta", "contentIndex": 0, "delta": "{\"command\": \"sleep 1\"}"}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "toolcall_end", "contentIndex": 0, "toolCall": {"type": "toolCall", "id": "call_4391907648", "name": "bash", "arguments": {"command": "sleep 1"}}}}}
+{"dir": "out", "line": {"type": "message_end", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "call_4391907648", "name": "bash", "arguments": {"command": "sleep 1"}}], "api": "openai-completions", "provider": "local", "model": "small", "stopReason": "toolUse", "timestamp": 1798758799748, "responseId": "x", "rawStopReason": "tool_calls", "durationMs": 16, "thinkingLevel": "medium"}}}
+{"dir": "out", "line": {"type": "tool_execution_start", "toolCallId": "call_4391907648", "toolName": "bash", "args": {"command": "sleep 1"}}}
+{"dir": "in", "line": {"type": "steer", "message": "Also say done.", "id": 3}}
+{"dir": "out", "line": {"id": 3, "type": "response", "command": "steer", "success": true, "data": {"disposition": "queued"}}}
+{"dir": "out", "line": {"type": "tool_execution_end", "toolCallId": "call_4391907648", "toolName": "bash", "result": {"content": [{"type": "text", "text": "(no output)"}], "structuredContent": {"output": "", "truncated": false, "exit_code": 0, "wall_time_seconds": 1}}, "isError": false, "durationMs": 1015}}
+{"dir": "out", "line": {"type": "message_start", "message": {"role": "user", "content": [{"type": "text", "text": "Also say done."}], "timestamp": 1798758799766}}}
+{"dir": "out", "line": {"type": "message_end", "message": {"role": "user", "content": [{"type": "text", "text": "Also say done."}], "timestamp": 1798758799766}}}
+{"dir": "out", "line": {"type": "message_start", "message": {"role": "assistant", "content": [], "api": "openai-completions", "provider": "local", "model": "small", "stopReason": "pending", "timestamp": 1798758800786}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "text_start", "contentIndex": 0}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": "Waited. Done."}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "text_end", "contentIndex": 0, "content": "Waited. Done."}}}
+{"dir": "out", "line": {"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "Waited. Done."}], "api": "openai-completions", "provider": "local", "model": "small", "stopReason": "stop", "timestamp": 1798758800786, "responseId": "x", "rawStopReason": "stop", "durationMs": 8, "thinkingLevel": "medium"}}}
+{"dir": "out", "line": {"type": "agent_settled", "aborted": false}}

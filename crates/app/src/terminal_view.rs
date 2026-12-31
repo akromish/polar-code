@@ -7,16 +7,15 @@ use gpui::{
     App, BorderStyle, Bounds, ClipboardItem, Context, DispatchPhase, EventEmitter, FocusHandle,
     FontStyle, FontWeight, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, Rgba, Role, ScrollEvent, SharedString, StrikethroughStyle, Task,
-    TextAlign, TextRun, UnderlineStyle, WeakEntity, Window, actions, canvas, div, fill, font,
-    outline, point, prelude::*, px, size,
+    TextAlign, TextRun, UnderlineStyle, WeakEntity, Window, canvas, div, fill, font, outline,
+    point, prelude::*, px, size,
 };
 use polar_terminal::{
     CursorShape, Gesture, Key, Palette, Pointer, Rgb, Screen, Size, Style, Terminal, TerminalEvent,
 };
 
 use crate::theme;
-
-actions!(terminal, [Copy, Paste]);
+use crate::ui::{CopyText, PasteText};
 
 pub const CONTEXT: &str = "Terminal";
 const FONT_SIZE: f32 = 12.;
@@ -232,13 +231,13 @@ impl TerminalView {
         }
     }
 
-    fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+    fn copy(&mut self, _: &CopyText, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = self.terminal.selection_text() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
 
-    fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
+    fn paste(&mut self, _: &PasteText, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             self.terminal.paste(&text);
         }

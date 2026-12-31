@@ -5,4 +5,4 @@ mod message;
 
 pub use caller::Caller;
 pub use connection::{Connection, Output, Protocol};
-pub use message::{Incoming, error_text, failure, notification, request, response};
+pub use message::{Incoming, Wire, error_text, failure, notification, request, response};

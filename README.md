@@ -2,22 +2,26 @@
 
 # Polar Code
 
-A native desktop chat app that sits on top of coding-agent harnesses such as
-Claude Code and Codex. It talks to the real CLIs, not to model APIs directly,
-and each conversation picks its own harness, and can move to another.
+A fast, native desktop app for coding agents such as Claude Code, Codex, OpenCode
+and Pi. It talks to the real CLIs, not to model APIs directly, and each
+conversation picks its own harness, and can move to another.
 
-Built with Rust and [GPUI](https://gpui.rs). macOS first.
+It is fast because it is native: written in Rust, compiled to machine code, and
+drawn on the GPU with [GPUI](https://gpui.rs). There is no Electron and no web page
+behind the window, so there is no browser to start and none to keep in memory. Long
+chats scroll smoothly, and many agents can work at once without slowing down what you
+type. macOS first.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/home-dark.png">
-  <img src="docs/screenshots/home-light.png" alt="The home screen: running and completed chats in the sidebar, and a message box with menus for the machine, repo, model and permission mode">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/chat-dark.png">
+  <img src="docs/screenshots/chat-light.png" alt="A chat whose reply holds a flowchart, with two subagents at work, beside a sidebar with chats on Claude Code, Codex, Pi and OpenCode">
 </picture>
 
 ## Status
 
 Early, but usable with Claude Code: you can chat with it, approve or deny its
 tool calls, answer its questions, choose how much it may do without asking,
-stop a turn, and pick a conversation back up later. Codex, OpenCode and other
+stop a turn, and pick a conversation back up later. Codex, OpenCode, Pi and other
 agents that speak the [Agent Client Protocol](https://agentclientprotocol.com)
 work too, but are newer and less tried.
 
@@ -33,8 +37,10 @@ Beyond that, you can:
   [background work](#background-work) beside the chat
 - [steer or queue messages](#sending-while-the-agent-works) while the agent works,
   and keep unsent ones as [drafts](#drafts)
+- read flowcharts and other [Mermaid](https://mermaid.js.org) diagrams as pictures in a
+  reply
 - [dictate](#dictation), with speech turned into text on your Mac
-- [update the harnesses](#updating-claude-code-codex-and-opencode) and see
+- [update the harnesses](#updating-the-harnesses) and see
   [how much of your plan is left](#usage)
 - [read the Quran](#quran) while you wait
 
@@ -48,7 +54,8 @@ crates/
   harness-codex/    Codex, driven over `codex app-server`
   harness-acp/      OpenCode and any other agent that speaks the Agent Client
                     Protocol
-  json-rpc/         what the Codex and ACP adapters share
+  harness-pi/       Pi, driven over `pi --mode rpc`
+  json-rpc/         what the Codex, ACP and Pi adapters share
   harness-replay/   a fake harness that plays back a recorded session
   harness-testkit/  the contract every harness adapter must pass
   mcp/              the tools an agent gets from the app: the browser, files, and
@@ -82,7 +89,12 @@ macOS, the Xcode Command Line Tools. CMake builds the speech engine. Zig
 builds the terminal's engine, Ghostty's libghostty-vt, which is a git
 submodule. To chat with Claude Code, install its CLI and sign in with it once;
 the app uses that login and stores no credentials for it. The same goes
-for Codex and OpenCode, which are offered when their CLI is found.
+for Codex, OpenCode and Pi, which are offered when their CLI is found.
+
+[Pi](https://pi.dev) can use OpenRouter and many other providers. Install it with
+`npm install -g @earendil-works/pi-coding-agent`, run `pi` once and sign in to your
+provider with `/login`. A key that is only set in your shell is not seen by the app when
+you open it from Finder.
 
 ```sh
 git submodule update --init --depth 1
@@ -154,7 +166,7 @@ gets only what it missed.
 - A harness with work running in the background cannot be left until you stop
   that work.
 - The permission mode stays if the new harness has it. If not, Claude Code and
-  Codex ask for approval, and OpenCode and other such agents follow their own
+  Codex ask for approval, Pi asks for nothing and always has full access, and OpenCode and other such agents follow their own
   configuration (see [Permissions](#permissions)).
 - Files are left as they are.
 
@@ -220,7 +232,7 @@ that have not been read yet are listed above the composer, where a queued one
 can be steered, edited or removed. Stopping the agent, an error or a restart
 pauses the queue; sending any message starts it again.
 
-Claude Code, Codex and OpenCode can be steered. With any other agent every
+Claude Code, Codex, OpenCode and Pi can be steered. With any other agent every
 message is queued.
 
 ## Several agents at once
@@ -731,7 +743,7 @@ going. It is read from the harness each time you open it and costs no quota.
 Only Claude Code reports it so far, and only when signed in with a
 subscription.
 
-## Updating Claude Code, Codex and OpenCode
+## Updating the harnesses
 
 When a newer version of an installed harness is out, a button named "Updates"
 appears at the bottom of the sidebar. It lists what you have and what is new. The app
@@ -740,7 +752,7 @@ looks when it starts and once an hour.
 - **Claude Code and Codex from their own installers**: press "Update". A chat that
   is working finishes on the version it started with. The others use the new one
   from their next message.
-- **Anything from npm or Homebrew, and OpenCode**: the app shows the command to run
+- **Anything from npm or Homebrew, OpenCode and Pi**: the app shows the command to run
   in a terminal, because these replace the files a working chat is using.
 
 Other machines you added are listed too, and "Update" updates the harness there. It
@@ -765,17 +777,17 @@ and coding scores), "Chats", "Machines" and "Dictation".
   `"queue"`; see "Sending while the agent works".
 - **Title model** (`title_model`): the model that names each new chat from
   its first message, from any harness that can name one, whatever the chat runs on:
-  `{"harness": "codex", "model": "…"}`. Claude Code, Codex and OpenCode can name
-  chats, so with OpenCode any model you have there can, an OpenRouter one included.
+  `{"harness": "codex", "model": "…"}`. Claude Code, Codex, OpenCode and Pi can name
+  chats, so with OpenCode or Pi any model you have there can, an OpenRouter one included.
   Unset means the default harness's own choice (Haiku at medium for Claude Code, and
-  for OpenCode its default model); `"off"` keeps the first line of the first message. Naming sends that message to the chosen
+  for OpenCode and Pi their default model); `"off"` keeps the first line of the first message. Naming sends that message to the chosen
   harness's provider and uses a little quota.
 - **Worktrees of completed chats** (`completed_worktrees`): `"put_away"` (the
   default) or `"keep"`; see "A worktree for one chat".
 - **When a pull request is merged** (`merged_chats`): `"complete"` (the default)
   completes its chat, `"keep"` leaves it open.
 - **Look for harness updates** (`update_checks`): `"on"` (the default) or `"off"`;
-  see "Updating Claude Code, Codex and OpenCode".
+  see "Updating the harnesses".
 - **Coding scores** (`model_scores`): `"on"` (the default) or `"off"`. Shows in the
   model menu how well each model does as a coding agent, from 0 to 100. The scores are
   by [Artificial Analysis](https://artificialanalysis.ai), through OpenRouter's public
@@ -793,8 +805,8 @@ out over the chat. Drag its right edge to resize it; double-click the edge
 to reset.
 
 Set by hand only: `harness_paths` (e.g. `{"claude": "/path/to/claude"}`),
-for a CLI that is not found automatically. The keys are `claude`, `codex` and
-`opencode`.
+for a CLI that is not found automatically. The keys are `claude`, `codex`,
+`opencode` and `pi`.
 
 `acp_agents`, also set by hand, adds any other agent that speaks the Agent
 Client Protocol. Each needs the command that starts it in that mode; `name` is
@@ -812,20 +824,22 @@ what the app calls it:
 }
 ```
 
-The Claude mark shown beside the Claude Code harness is a trademark of
-Anthropic, used only to label that harness; see
-`crates/app/assets/icons/NOTICE.md`. Polar Code is not affiliated with
-Anthropic.
+The marks shown beside the harnesses are trademarks of their makers, used only to
+label them; see `crates/app/assets/icons/NOTICE.md`. Polar Code is not affiliated
+with any of them.
 
 ## Keyboard shortcuts
 
 | Keys | What they do |
 | --- | --- |
 | Cmd+N | New chat |
+| Cmd+, | Settings |
 | Cmd+K | Search chats |
 | Cmd+[, Cmd+] | Back and forward through chats and drafts |
 | Cmd+S | Show or hide the sidebar |
 | Cmd+J | Show or hide the panel |
+| Cmd+W | Close the tab in front in the panel. The panel closes with its last tab |
+| Cmd+Shift+W | Close the window, which quits the app |
 | Cmd+Shift+D | Start or finish dictating |
 | Cmd+Shift+R | Open or close the Quran |
 | Cmd+Return | Steer instead of queue, or the other way round |

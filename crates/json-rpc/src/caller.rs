@@ -7,10 +7,11 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
-use crate::message::{Incoming, error_text, failure, notification, request};
+use crate::message::{Incoming, Wire, error_text, failure, notification};
 
 pub struct Caller {
     name: String,
+    wire: Wire,
     child: Child,
     stdin: ChildStdin,
     messages: mpsc::Receiver<Incoming>,
@@ -18,7 +19,11 @@ pub struct Caller {
 }
 
 impl Caller {
-    pub fn start(name: &str, mut command: Command) -> Result<Self> {
+    pub fn start(name: &str, command: Command) -> Result<Self> {
+        Self::start_on(Wire::JSON_RPC, name, command)
+    }
+
+    pub fn start_on(wire: Wire, name: &str, mut command: Command) -> Result<Self> {
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -30,7 +35,7 @@ impl Caller {
         let (sender, messages) = mpsc::channel();
         thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Some(message) = Incoming::parse(&line)
+                if let Some(message) = (wire.parse)(&line)
                     && sender.send(message).is_err()
                 {
                     return;
@@ -39,6 +44,7 @@ impl Caller {
         });
         Ok(Self {
             name: name.to_owned(),
+            wire,
             child,
             stdin,
             messages,
@@ -49,7 +55,7 @@ impl Caller {
     pub fn call(&mut self, method: &str, params: Value, timeout: Duration) -> Result<Value> {
         self.calls += 1;
         let call = Value::from(self.calls);
-        self.write(request(call.clone(), method, params))?;
+        self.write((self.wire.request)(call.clone(), method, params))?;
         let deadline = Instant::now() + timeout;
         loop {
             if let Incoming::Answer { id, result } = self.next(deadline)?

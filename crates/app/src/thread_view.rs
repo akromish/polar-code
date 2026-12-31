@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter,
-    FontWeight, HighlightStyle, MouseButton, Pixels, Point, Rgba, Role, SharedString, Stateful,
-    StyledText, Subscription, Task, Window, canvas, div, list, point, prelude::*, px, relative,
+    FontWeight, MouseButton, Pixels, Point, Rgba, Role, SharedString, Stateful, Subscription, Task,
+    Window, canvas, div, list, point, prelude::*, px, relative,
 };
 use polar_core::{
     Activity, Answer, Attachment, ChatState, Choice, DEFAULT_TITLE, Decision, FileChange, FileLink,
@@ -480,7 +480,7 @@ impl ThreadView {
 
     pub(crate) fn still_asked(&self, cx: &App) -> Option<String> {
         let runtime = self.thread.read(cx).state();
-        let is_full = runtime.capabilities().permission_modes.len() > 1
+        let is_full = !runtime.capabilities().permission_modes.is_empty()
             && runtime.permission_mode() == PermissionMode::FullAccess;
         let still_asks = runtime.full_access_still_asks().filter(|_| is_full)?;
         Some(format!(
@@ -1057,25 +1057,22 @@ impl ThreadView {
             }
             _ => None,
         };
-        let thought = group
-            .thought(items)
-            .map(|thought| latest_thought(thought, is_now));
         let (name, words) = step_words(
             headline.description.as_deref(),
             &headline.action,
             &headline.subject,
             status,
         );
-        let line = match is_now {
+        match is_now {
             true => {
                 let outcome = status.filter(|status| !status.working);
-                live_line(name, words.children(outcome.map(ToolState::mark)))
+                live_line(name, words.children(outcome.map(ToolState::mark))).into_any_element()
             }
             false => line(name)
                 .child(words.flex_1())
-                .children(status.map(ToolState::mark)),
-        };
-        div().children(thought).child(line).into_any_element()
+                .children(status.map(ToolState::mark))
+                .into_any_element(),
+        }
     }
 
     fn render_body(&self, index: usize, cx: &Context<Self>) -> Option<AnyElement> {
@@ -1233,7 +1230,7 @@ impl ThreadView {
                 let thinking = transcript.is_turn_active() && index + 1 == transcript.items().len();
                 let label = match thinking {
                     true => "Thinking",
-                    false => THOUGHT,
+                    false => "Thought",
                 };
                 div()
                     .child(
@@ -2092,8 +2089,8 @@ impl Render for ThreadView {
         let is_empty = runtime.transcript().items().is_empty();
         let requests = runtime.transcript().requests().to_vec();
         let awaiting_typed_answer = runtime.transcript().text_question().is_some();
-        let permission_mode =
-            (runtime.capabilities().permission_modes.len() > 1).then(|| runtime.permission_mode());
+        let permission_mode = (!runtime.capabilities().permission_modes.is_empty())
+            .then(|| runtime.permission_mode());
         let problem = thread.problem();
         let header = match self.beside {
             true => self.render_header_beside(cx).into_any_element(),
@@ -2386,9 +2383,6 @@ const MAX_IMAGE_SIZE: (f32, f32) = (480., 320.);
 
 const MAX_ATTACHED_IMAGE_SIZE: (f32, f32) = (320., 240.);
 
-const MAX_THOUGHT_LINES: usize = 3;
-const THOUGHT: &str = "Thought";
-
 fn ruled(body: AnyElement) -> AnyElement {
     div()
         .ml(px(5.))
@@ -2419,32 +2413,6 @@ fn step_words(
                 }),
         ),
     }
-}
-
-fn latest_thought(thought: &str, is_now: bool) -> impl IntoElement {
-    let icon_width = match is_now {
-        true => theme::COMPACT_ICON_SIZE,
-        false => theme::SMALL_ICON_SIZE,
-    };
-    let text = format!("{THOUGHT} \u{b7} {}", thought.replace("**", ""));
-    let label = HighlightStyle {
-        font_weight: Some(FontWeight::MEDIUM),
-        ..HighlightStyle::default()
-    };
-    div()
-        .flex()
-        .gap_1p5()
-        .pt_1()
-        .text_color(theme::muted())
-        .line_height(relative(1.5))
-        .child(div().flex_none().w(px(icon_width)))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .line_clamp(MAX_THOUGHT_LINES)
-                .child(StyledText::new(text).with_highlights([(0..THOUGHT.len(), label)])),
-        )
 }
 
 fn step_description(text: String) -> impl IntoElement {

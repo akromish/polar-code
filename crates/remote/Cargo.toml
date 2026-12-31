@@ -16,6 +16,7 @@ polar-forge.workspace = true
 polar-harness-acp.workspace = true
 polar-harness-claude.workspace = true
 polar-harness-codex.workspace = true
+polar-harness-pi.workspace = true
 polar-harness-replay.workspace = true
 polar-mcp.workspace = true
 anyhow.workspace = true

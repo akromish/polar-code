@@ -25,6 +25,7 @@ gpui-base.workspace = true
 gpui-component.workspace = true
 image.workspace = true
 jiff.workspace = true
+mermaid-rs-renderer.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]

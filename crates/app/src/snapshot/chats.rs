@@ -197,7 +197,7 @@ pub(super) fn toolbox_of(
     Toolbox::of(server.unwrap(), sockets, chat)
 }
 
-fn rename(app: &mut Harnessed, chat: &ThreadId, title: &str) {
+pub(super) fn rename(app: &mut Harnessed, chat: &ThreadId, title: &str) {
     let window = app.window;
     let thread = app.cx.update(|cx| window.read(cx).thread(chat)).unwrap();
     app.cx.update(|cx| {
@@ -208,7 +208,7 @@ fn rename(app: &mut Harnessed, chat: &ThreadId, title: &str) {
     app.cx.run_until_parked();
 }
 
-fn told(app: &mut Harnessed, toolbox: &Toolbox, tool: &str, arguments: Value) -> String {
+pub(super) fn told(app: &mut Harnessed, toolbox: &Toolbox, tool: &str, arguments: Value) -> String {
     let output = toolbox.call(app, tool, arguments);
     let text = text_of(&output);
     assert!(!output.is_error, "{tool}: {text}");

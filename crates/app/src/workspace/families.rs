@@ -5,7 +5,7 @@ use polar_core::{
     Activity, ChatRef, Section, Sections, ThreadId, ThreadMeta, age_label, delegation, now_millis,
 };
 
-use super::{ASKS, RowStatus, Workspace, row_button};
+use super::{ASKS, RowGround, RowStatus, Workspace, row_button};
 use crate::family::{Family, Subagent};
 use crate::theme;
 use crate::thread_view::running_on;
@@ -235,11 +235,11 @@ impl Workspace {
                 )
         };
         let indent = SUBAGENT_INDENT + DEEPER_INDENT * depth.min(DEEPEST_INDENT) as f32;
-        self.row_frame(&meta.id, false, cx)
+        self.row_frame(&meta.id, RowGround::Nested, cx)
             .flex_none()
             .h(px(SUBAGENT_ROW_HEIGHT))
-            .pl(px(indent))
-            .pr_3()
+            .ml(px(indent))
+            .px_2()
             .flex()
             .items_center()
             .gap_2()

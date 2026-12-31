@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui::{
     Action, AnyElement, App, ClickEvent, ClipboardItem, Context, ElementId, Entity, ImageSource,
     ListOffset, MouseButton, Role, SharedString, SharedUri, StyleRefinement, Task, Window, div,
-    prelude::*, px, rems,
+    img, prelude::*, px, rems,
 };
 use gpui_base::text::editor_host::{BlockNode, Paragraph, parse_markdown};
 use gpui_component::text::{
@@ -18,7 +18,9 @@ use gpui_component::text::{
 };
 use polar_core::{CHAT_LINK, FileLink, ThreadId, linked_chat, paths, runnable};
 
-use super::{Control, Icon, compact_icon_button, control, open_image};
+use super::diagram::{Diagram, DrawDiagram, source_of};
+use super::fitted_image::open_picture;
+use super::{Control, Icon, Picture, compact_icon_button, control, open_image};
 use crate::theme;
 
 pub const COPIED_FOR: Duration = Duration::from_secs(2);
@@ -27,6 +29,7 @@ const CODE_SIZE: f32 = 12.;
 const CODE_LINE_HEIGHT: f32 = 16.;
 const BUTTONS_ROOM: f32 = 68.;
 const MENTION: &str = "file-mention";
+const DIAGRAM: &str = "diagram";
 const LOCAL_IMAGE: &str = "local-image";
 const MENTION_SCALE: f32 = 0.875;
 const PARAGRAPH_GAP: f32 = 0.8;
@@ -96,7 +99,8 @@ fn extensions(place: Place, folders: &Folders) -> MarkdownExtensions {
             let extensions = MarkdownExtensions::default()
                 .raw_html(false)
                 .frontmatter()
-                .plugin(FrontmatterPlugin::new());
+                .plugin(FrontmatterPlugin::new())
+                .plugin(Diagrams);
             let Folders::Here(folders) = folders else {
                 return extensions;
             };
@@ -309,6 +313,93 @@ impl MarkdownPlugin for LocalImages {
             room,
         )))
     }
+}
+
+struct Diagrams;
+
+impl MarkdownPlugin for Diagrams {
+    fn is_block(&self) -> bool {
+        true
+    }
+
+    fn name(&self) -> &str {
+        DIAGRAM
+    }
+
+    fn parse(&self, node: &Node, cx: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
+        let Node::Code(code) = node else {
+            return None;
+        };
+        let written = cx.node_source(node)?;
+        if !is_closed(written) {
+            return None;
+        }
+        let source = source_of(code.lang.as_deref(), &code.value)?;
+        Some(
+            MarkdownNode::new(DIAGRAM, SharedString::from(source))
+                .text(code.value.clone())
+                .markdown(written.to_owned()),
+        )
+    }
+
+    fn render(&self, node: &MarkdownNode, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let code = SharedString::from(node.as_text().to_owned());
+        let start = node.source_range().map_or(0, |range| range.start);
+        let source = node.data::<SharedString>().cloned().unwrap_or_default();
+        let diagram = Diagram::new(source);
+        let drawn = window.use_asset::<DrawDiagram>(&diagram, cx).flatten();
+        let shown = match drawn {
+            Some(drawn) => {
+                let (width, height) = drawn.size;
+                div()
+                    .relative()
+                    .w_full()
+                    .max_w(px(width))
+                    .aspect_ratio(width / height)
+                    .child(img(drawn.image).size_full())
+                    .child(open_picture(
+                        (DIAGRAM, start),
+                        "diagram",
+                        Picture::Diagram(diagram),
+                    ))
+            }
+            None => div()
+                .w_full()
+                .font_family(theme::MONO_FONT)
+                .text_size(px(CODE_SIZE))
+                .line_height(px(CODE_LINE_HEIGHT))
+                .child(code.clone()),
+        };
+        div()
+            .id((DIAGRAM, start))
+            .relative()
+            .w_full()
+            .p_3()
+            .rounded(px(theme::CARD_RADIUS))
+            .border_1()
+            .border_color(theme::border())
+            .bg(theme::surface())
+            .flex()
+            .justify_center()
+            .child(shown)
+            .child(
+                div()
+                    .absolute()
+                    .top_2()
+                    .right_2()
+                    .child(CopyButton { text: code }),
+            )
+    }
+}
+
+fn is_closed(block: &str) -> bool {
+    let block = block.trim_end();
+    let mut lines = block.lines();
+    let fence = lines.next().unwrap_or_default().trim_start();
+    let last = lines.next_back().unwrap_or_default().trim();
+    ["```", "~~~"]
+        .iter()
+        .any(|mark| fence.starts_with(mark) && last.starts_with(mark))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -529,6 +620,15 @@ mod tests {
             .map(|heading| (heading.title.as_ref(), heading.level, heading.line))
             .collect();
         assert_eq!(found, [("One code", 1, 5), ("Two", 2, 15)]);
+    }
+
+    #[test]
+    fn a_diagram_is_drawn_once_all_of_it_is_written() {
+        assert!(is_closed("```mermaid\ngraph TD\nA-->B\n```"));
+        assert!(is_closed("~~~mermaid\ngraph TD\n~~~\n"));
+        assert!(!is_closed("```mermaid\ngraph TD\nA-->B"));
+        assert!(!is_closed("```"));
+        assert!(!is_closed("    graph TD\n    A-->B"));
     }
 
     #[test]

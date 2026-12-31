@@ -1,0 +1,24 @@
+{"dir": "in", "line": {"type": "get_state", "id": 1}}
+{"dir": "out", "line": {"id": 1, "type": "response", "command": "get_state", "success": true, "data": {"model": {"id": "small", "name": "Small", "provider": "local", "input": ["text", "image"], "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}, "api": "openai-completions", "reasoning": true, "contextWindow": 128000, "maxTokens": 16384}, "thinkingLevel": "medium", "isStreaming": false, "isCompacting": false, "steeringMode": "one-at-a-time", "followUpMode": "one-at-a-time", "sessionId": "01a2ce61-28a5-7560-b5e5-b6ccc47544bd", "autoCompactionEnabled": true, "messageCount": 0, "pendingMessageCount": 0}}}
+{"dir": "in", "line": {"type": "prompt", "message": "Run it.", "id": 2}}
+{"dir": "out", "line": {"id": 2, "type": "response", "command": "prompt", "success": true, "data": {"disposition": "started"}}}
+{"dir": "out", "line": {"type": "agent_start"}}
+{"dir": "out", "line": {"type": "message_start", "message": {"role": "user", "content": [{"type": "text", "text": "Run it."}], "timestamp": 1798758803719}}}
+{"dir": "out", "line": {"type": "message_end", "message": {"role": "user", "content": [{"type": "text", "text": "Run it."}], "timestamp": 1798758803719}}}
+{"dir": "out", "line": {"type": "message_start", "message": {"role": "assistant", "content": [], "api": "openai-completions", "provider": "local", "model": "small", "stopReason": "pending", "timestamp": 1798758803726}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "toolcall_start", "contentIndex": 0, "id": "call_4391968512", "toolName": "bash"}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "toolcall_delta", "contentIndex": 0, "delta": "{\"command\": \"echo hi\"}"}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "toolcall_end", "contentIndex": 0, "toolCall": {"type": "toolCall", "id": "call_4391968512", "name": "bash", "arguments": {"command": "echo hi"}}}}}
+{"dir": "out", "line": {"type": "message_end", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "call_4391968512", "name": "bash", "arguments": {"command": "echo hi"}}], "api": "openai-completions", "provider": "local", "model": "small", "stopReason": "toolUse", "timestamp": 1798758803726, "responseId": "x", "rawStopReason": "tool_calls", "durationMs": 14, "thinkingLevel": "medium"}}}
+{"dir": "out", "line": {"type": "tool_execution_start", "toolCallId": "call_4391968512", "toolName": "bash", "args": {"command": "echo hi"}}}
+{"dir": "out", "line": {"type": "extension_ui_request", "id": "c742987a-055a-4e88-917f-326c177802e5", "method": "select", "title": "Allow this command?", "options": ["Allow", "Block"]}}
+{"dir": "in", "line": {"value": "Allow", "id": "c742987a-055a-4e88-917f-326c177802e5", "type": "extension_ui_response"}}
+{"dir": "out", "line": {"type": "extension_ui_request", "id": "6e5facc3-a136-4f67-85b9-6489283d9439", "method": "confirm", "title": "Sure?", "message": "It runs a command."}}
+{"dir": "in", "line": {"confirmed": true, "id": "6e5facc3-a136-4f67-85b9-6489283d9439", "type": "extension_ui_response"}}
+{"dir": "out", "line": {"type": "tool_execution_end", "toolCallId": "call_4391968512", "toolName": "bash", "result": {"content": [{"type": "text", "text": "hi\n"}], "structuredContent": {"output": "hi\n", "truncated": false, "exit_code": 0, "wall_time_seconds": 0}}, "isError": false, "durationMs": 4}}
+{"dir": "out", "line": {"type": "message_start", "message": {"role": "assistant", "content": [], "api": "openai-completions", "provider": "local", "model": "small", "stopReason": "pending", "timestamp": 1798758803747}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "text_start", "contentIndex": 0}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": "Ran."}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "text_end", "contentIndex": 0, "content": "Ran."}}}
+{"dir": "out", "line": {"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "Ran."}], "api": "openai-completions", "provider": "local", "model": "small", "stopReason": "stop", "timestamp": 1798758803747, "responseId": "x", "rawStopReason": "stop", "durationMs": 2, "thinkingLevel": "medium"}}}
+{"dir": "out", "line": {"type": "agent_settled", "aborted": false}}

@@ -31,6 +31,7 @@ use polar_quran::{
 mod accessibility;
 mod changes;
 mod chats;
+mod diagrams;
 mod drafts;
 mod machines;
 mod moving;
@@ -38,6 +39,7 @@ mod on_request;
 mod opening;
 mod panel;
 mod pulls;
+mod readme;
 mod scores;
 mod updates;
 mod visits;
@@ -1274,7 +1276,10 @@ fn every_image_in_a_chat_lights_up_and_opens_over_the_window() {
     with_app_keys(&mut app);
     let window = app.window;
     let shown = |app: &mut Harnessed| match app.cx.update(|cx| window.read(cx).dialog()) {
-        Some(Dialog::Image(image)) => Some(polar_core::paths::file_name(&image.path)),
+        Some(Dialog::Image(image)) => match &image.picture {
+            crate::ui::Picture::File(path) => Some(polar_core::paths::file_name(path)),
+            crate::ui::Picture::Diagram(_) => Some(image.name.to_string()),
+        },
         _ => None,
     };
     for (color, file, height) in [
@@ -4728,14 +4733,10 @@ fn the_panel_opens_a_terminal_beside_the_chat_and_takes_the_keyboard() {
     app.press("ctrl-d");
     let window = app.window;
     app.wait_until(
-        "the shell exits and the panel offers a terminal again",
-        |cx| {
-            let (panel, _) = window.read(cx).active_panel().unwrap();
-            panel.read(cx).terminal().is_none()
-        },
+        "the shell exits and the panel closes with its last tab",
+        |cx| !window.read(cx).active_panel().unwrap().1,
     );
 
-    app.press("cmd-j");
     app.press("o k");
     app.cx.update(|cx| {
         assert_eq!(
@@ -5032,6 +5033,17 @@ fn the_panel_holds_a_terminal_and_a_browser_in_tabs() {
             "closing the browser leaves the terminal"
         );
     });
+    app.press("cmd-w");
+    let (panel, is_open) = panel_of(&mut app);
+    assert!(!is_open, "the panel goes with its last tab");
+    app.press("h i");
+    app.cx.update(|cx| {
+        assert_eq!(panel.read(cx).tab_count(), 0);
+        assert_eq!(view.read(cx).input_text(cx), "hi");
+    });
+    app.press("cmd-w");
+    app.press("cmd-j");
+    assert!(panel_of(&mut app).1, "it opens again, empty");
 }
 
 struct Toolbox {

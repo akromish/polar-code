@@ -1,5 +1,7 @@
 mod assets;
 mod control;
+mod diagram;
+mod edit_menu;
 mod fitted_image;
 mod line_input;
 mod markdown;
@@ -33,7 +35,8 @@ use gpui_component::theme::{Theme, ThemeMode};
 
 pub use assets::Assets;
 pub use control::{Control, control, icon_control, pane};
-pub use fitted_image::{ShowImage, full_image, open_image};
+pub use edit_menu::{CopyText, PasteText, edit_menu};
+pub use fitted_image::{Picture, ShowImage, full_image, open_image};
 pub use line_input::{LINE_INPUT_PADDING, LineInput, LineInputEvent, field_border};
 pub use markdown::{
     COPIED_FOR, Document, Folders, FollowLink, Heading, OpenChat, OpenFile, RunCommand, markdown,
@@ -249,12 +252,24 @@ pub fn working(size: Pixels, color: Rgba) -> Div {
         )
 }
 
-pub fn harness_logo(harness_id: &str) -> Option<Img> {
+const ONE_COLOR_LOGOS: [&str; 2] = ["opencode", "pi"];
+
+pub fn harness_logo(harness_id: &str) -> Option<Div> {
     let path = format!("icons/harness-{harness_id}.svg");
     Assets::has(&path).then(|| {
-        img(SharedString::from(path))
+        let path = SharedString::from(path);
+        let logo = match ONE_COLOR_LOGOS.contains(&harness_id) {
+            true => svg()
+                .path(path)
+                .size_full()
+                .text_color(theme::text())
+                .into_any_element(),
+            false => img(path).size_full().into_any_element(),
+        };
+        div()
             .size(px(theme::COMPACT_ICON_SIZE))
             .flex_none()
+            .child(logo)
     })
 }
 

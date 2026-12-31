@@ -1,0 +1,10 @@
+{"dir": "in", "line": {"type": "get_state", "id": 1}}
+{"dir": "out", "line": {"id": 1, "type": "response", "command": "get_state", "success": true, "data": {"model": {"id": "small", "name": "Small", "provider": "local", "input": ["text", "image"], "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}, "api": "openai-completions", "reasoning": true, "contextWindow": 128000, "maxTokens": 16384}, "thinkingLevel": "medium", "isStreaming": false, "isCompacting": false, "steeringMode": "one-at-a-time", "followUpMode": "one-at-a-time", "sessionId": "01a2ce61-2303-74bd-b138-22741aae09ee", "autoCompactionEnabled": true, "messageCount": 0, "pendingMessageCount": 0}}}
+{"dir": "in", "line": {"type": "prompt", "message": "hello", "id": 2}}
+{"dir": "out", "line": {"id": 2, "type": "response", "command": "prompt", "success": true, "data": {"disposition": "started"}}}
+{"dir": "out", "line": {"type": "agent_start"}}
+{"dir": "out", "line": {"type": "message_start", "message": {"role": "user", "content": [{"type": "text", "text": "hello"}], "timestamp": 1798758802212}}}
+{"dir": "out", "line": {"type": "message_end", "message": {"role": "user", "content": [{"type": "text", "text": "hello"}], "timestamp": 1798758802212}}}
+{"dir": "out", "line": {"type": "message_start", "message": {"role": "assistant", "content": [], "api": "openai-completions", "provider": "local", "model": "small", "stopReason": "error", "timestamp": 1798758802219, "errorMessage": "400: {\"message\":\"The model is on holiday.\"}", "durationMs": 14, "thinkingLevel": "medium"}}}
+{"dir": "out", "line": {"type": "message_end", "message": {"role": "assistant", "content": [], "api": "openai-completions", "provider": "local", "model": "small", "stopReason": "error", "timestamp": 1798758802219, "errorMessage": "400: {\"message\":\"The model is on holiday.\"}", "durationMs": 14, "thinkingLevel": "medium"}}}
+{"dir": "out", "line": {"type": "agent_settled", "aborted": false}}

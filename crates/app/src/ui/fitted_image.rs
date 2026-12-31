@@ -8,8 +8,9 @@ use gpui::{
     SharedString, Window, canvas, div, img, prelude::*, px,
 };
 
+use super::diagram::{Diagram, DrawDiagram};
 use super::{
-    ICON_BUTTON_SIZE, Icon, TITLE_BAR_HEIGHT, control, icon, icon_control, keep_focus,
+    Control, ICON_BUTTON_SIZE, Icon, TITLE_BAR_HEIGHT, control, icon, icon_control, keep_focus,
     title_bar_over_dialog,
 };
 use crate::theme;
@@ -21,12 +22,24 @@ const FULL_IMAGE_MARGIN: f32 = TITLE_BAR_HEIGHT;
 #[action(namespace = images, no_json)]
 pub struct ShowImage {
     pub name: SharedString,
-    pub path: PathBuf,
+    pub picture: Picture,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Picture {
+    File(PathBuf),
+    Diagram(Diagram),
+}
+
+impl From<PathBuf> for Picture {
+    fn from(path: PathBuf) -> Self {
+        Self::File(path)
+    }
 }
 
 #[derive(IntoElement)]
 pub struct FittedImage {
-    path: PathBuf,
+    picture: Picture,
     name: SharedString,
     max: (f32, f32),
     enlarged: bool,
@@ -35,7 +48,25 @@ pub struct FittedImage {
 
 impl RenderOnce for FittedImage {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let source = Resource::Path(self.path.clone().into());
+        let path = match &self.picture {
+            Picture::File(path) => path.clone(),
+            Picture::Diagram(diagram) => {
+                let Some(drawn) = window.use_asset::<DrawDiagram>(diagram, cx).flatten() else {
+                    return div().into_any_element();
+                };
+                let (width, height) = match self.enlarged {
+                    true => fill(drawn.size, self.max),
+                    false => fit(drawn.size, self.max),
+                };
+                return img(drawn.image)
+                    .w(px(width))
+                    .h(px(height))
+                    .object_fit(ObjectFit::Fill)
+                    .rounded(px(theme::CARD_RADIUS))
+                    .into_any_element();
+            }
+        };
+        let source = Resource::Path(path.clone().into());
         let decoded = match window.use_asset::<ImgResourceLoader>(&source, cx) {
             Some(Ok(decoded)) => decoded,
             Some(Err(_)) => {
@@ -55,7 +86,7 @@ impl RenderOnce for FittedImage {
         if width > size.0 {
             return enlarged(decoded, size, (width, height)).into_any_element();
         }
-        img(self.path)
+        img(path)
             .w(px(width))
             .h(px(height))
             .object_fit(ObjectFit::Fill)
@@ -91,11 +122,31 @@ pub fn open_image(
     max: (f32, f32),
 ) -> Div {
     let name = name.into();
+    let picture = Picture::File(path);
+    div()
+        .relative()
+        .flex_none()
+        .child(FittedImage {
+            picture: picture.clone(),
+            name: name.clone(),
+            max,
+            enlarged: false,
+            ink: theme::muted(),
+        })
+        .child(open_picture(id, name, picture))
+}
+
+pub fn open_picture(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    picture: Picture,
+) -> Control {
+    let name = name.into();
     let shown = ShowImage {
         name: name.clone(),
-        path: path.clone(),
+        picture,
     };
-    let open = control(id, Role::Button, format!("Open {name}"))
+    control(id, Role::Button, format!("Open {name}"))
         .covering()
         .rounded(px(theme::CARD_RADIUS))
         .border_1()
@@ -107,18 +158,7 @@ pub fn open_image(
         })
         .on_click(move |_, window, cx| {
             window.dispatch_action(Box::new(shown.clone()), cx);
-        });
-    div()
-        .relative()
-        .flex_none()
-        .child(FittedImage {
-            path,
-            name,
-            max,
-            enlarged: false,
-            ink: theme::muted(),
         })
-        .child(open)
 }
 
 pub fn full_image(
@@ -127,7 +167,11 @@ pub fn full_image(
     window: &Window,
     on_close: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let ShowImage { name, path } = image;
+    let ShowImage { name, picture } = image;
+    let picture = match picture {
+        Picture::Diagram(diagram) => Picture::Diagram(diagram.sharper()),
+        file => file,
+    };
     let on_close = Rc::new(on_close);
     let room = window.viewport_size();
     let max = (
@@ -176,7 +220,7 @@ pub fn full_image(
                 .flex_none()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(FittedImage {
-                    path,
+                    picture,
                     name: name.clone(),
                     max,
                     enlarged: true,

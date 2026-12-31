@@ -9,7 +9,7 @@ use async_channel::{Receiver, Sender};
 use polar_core::HarnessEvent;
 use serde_json::Value;
 
-use crate::Incoming;
+use crate::{Incoming, Wire};
 
 const STDERR_TAIL_BYTES: usize = 2000;
 const LAST_WORDS_WITHIN: Duration = Duration::from_secs(1);
@@ -42,6 +42,8 @@ impl Output {
 }
 
 pub trait Protocol: Send + 'static {
+    const WIRE: Wire = Wire::JSON_RPC;
+
     fn open(&mut self) -> Output;
 
     fn receive(&mut self, message: Incoming) -> Output;
@@ -145,7 +147,7 @@ impl<P: Protocol> Drop for Connection<P> {
 impl<P: Protocol> Shared<P> {
     fn read(&self, stdout: impl Read, stderr_ended: &mpsc::Receiver<()>) {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            let Some(message) = Incoming::parse(&line) else {
+            let Some(message) = (P::WIRE.parse)(&line) else {
                 continue;
             };
             let mut protocol = lock(&self.protocol);

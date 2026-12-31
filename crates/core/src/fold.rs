@@ -244,17 +244,6 @@ impl Group {
             .or_else(|| steps.iter().rfind(|item| is_running(item)))
             .or(steps.last())
     }
-
-    pub fn thought<'a>(&self, items: &'a [Item]) -> Option<&'a str> {
-        items
-            .get(self.steps.clone())?
-            .iter()
-            .rev()
-            .find_map(|item| match &item.kind {
-                ItemKind::Reasoning { text } => text.lines().find(|line| !line.trim().is_empty()),
-                _ => None,
-            })
-    }
 }
 
 impl Headline {
@@ -849,7 +838,6 @@ mod tests {
         };
         assert_eq!(headline(None, &items), "Reading a.rs");
         assert_eq!(headline(Some("i2"), &items), "Bash rm -rf target");
-        assert_eq!(group.thought(&items), Some("Look first."));
 
         let mut finished = items.clone();
         for step in &mut finished {

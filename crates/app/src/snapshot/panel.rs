@@ -379,3 +379,17 @@ fn a_chat_reads_no_terminal_of_another_chat() {
     let other = toolbox_of(&mut app, tempfile::tempdir().unwrap(), other);
     assert!(other.call(&mut app, "terminal_read", json!({})).is_error);
 }
+
+#[test]
+fn the_menu_bars_shortcuts_work_and_wait_for_a_dialog() {
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), (1100., 720.), |_| {});
+    with_app_keys(&mut app);
+    let window = app.window;
+    let dialog = |app: &mut Harnessed| app.cx.update(|cx| window.read(cx).dialog());
+    app.press("cmd-,");
+    assert!(matches!(dialog(&mut app), Some(Dialog::Settings)));
+    app.cx
+        .update(|cx| cx.dispatch_action(&crate::menu_bar::OpenUsage));
+    app.cx.run_until_parked();
+    assert!(matches!(dialog(&mut app), Some(Dialog::Settings)));
+}

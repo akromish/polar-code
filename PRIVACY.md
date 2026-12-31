@@ -1,6 +1,6 @@
 # Privacy policy for Polar Code
 
-Effective and last updated: 2026-12-29
+Effective and last updated: 2026-12-31
 
 Polar Code is a free, open-source Mac app by
 [akromish](https://github.com/akromish). It has no account and no server of its
@@ -45,7 +45,7 @@ The app connects to others only for the features below, using HTTPS for the ones
 it contacts itself, and SSH for your own machines. Each of them sees your IP address and handles what it
 receives under its own policy.
 
-- **The coding agent you choose**, such as Claude Code, Codex or OpenCode. It
+- **The coding agent you choose**, such as Claude Code, Codex, OpenCode or Pi. It
   gets your messages, attachments and what its tools read, including pages it
   opens in the app's browser. It passes these to the model provider you use it
   with. When you press the play button beside a command in a reply, the agent of that

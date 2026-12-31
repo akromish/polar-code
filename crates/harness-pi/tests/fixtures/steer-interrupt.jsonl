@@ -1,0 +1,31 @@
+{"dir": "in", "line": {"type": "get_state", "id": 1}}
+{"dir": "out", "line": {"id": 1, "type": "response", "command": "get_state", "success": true, "data": {"model": {"id": "small", "name": "Small", "provider": "local", "input": ["text", "image"], "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}, "api": "openai-completions", "reasoning": true, "contextWindow": 128000, "maxTokens": 16384}, "thinkingLevel": "medium", "isStreaming": false, "isCompacting": false, "steeringMode": "one-at-a-time", "followUpMode": "one-at-a-time", "sessionId": "01a2ce61-202e-7243-92c6-3b1a722ba602", "autoCompactionEnabled": true, "messageCount": 0, "pendingMessageCount": 0}}}
+{"dir": "in", "line": {"type": "prompt", "message": "Count.", "id": 2}}
+{"dir": "out", "line": {"id": 2, "type": "response", "command": "prompt", "success": true, "data": {"disposition": "started"}}}
+{"dir": "out", "line": {"type": "agent_start"}}
+{"dir": "out", "line": {"type": "message_start", "message": {"role": "user", "content": [{"type": "text", "text": "Count."}], "timestamp": 1798758801488}}}
+{"dir": "out", "line": {"type": "message_end", "message": {"role": "user", "content": [{"type": "text", "text": "Count."}], "timestamp": 1798758801488}}}
+{"dir": "out", "line": {"type": "message_start", "message": {"role": "assistant", "content": [], "api": "openai-completions", "provider": "local", "model": "small", "stopReason": "pending", "timestamp": 1798758801495}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "text_start", "contentIndex": 0}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": "0 "}}}
+{"dir": "in", "line": {"type": "steer", "message": "Never read.", "id": 3}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": "1 "}}}
+{"dir": "out", "line": {"id": 3, "type": "response", "command": "steer", "success": true, "data": {"disposition": "queued"}}}
+{"dir": "in", "line": {"type": "clear_queue", "id": 4}}
+{"dir": "in", "line": {"type": "abort", "id": 5}}
+{"dir": "out", "line": {"id": 4, "type": "response", "command": "clear_queue", "success": true, "data": {"steering": ["Never read."], "followUp": []}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "text_end", "contentIndex": 0, "content": "0 1 "}}}
+{"dir": "out", "line": {"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "0 1 "}], "api": "openai-completions", "provider": "local", "model": "small", "stopReason": "aborted", "timestamp": 1798758801495, "responseId": "x", "errorMessage": "Request was aborted", "durationMs": 16, "thinkingLevel": "medium"}}}
+{"dir": "out", "line": {"type": "agent_settled", "aborted": true}}
+{"dir": "out", "line": {"id": 5, "type": "response", "command": "abort", "success": true}}
+{"dir": "in", "line": {"type": "prompt", "message": "Go on.", "id": 6}}
+{"dir": "out", "line": {"id": 6, "type": "response", "command": "prompt", "success": true, "data": {"disposition": "started"}}}
+{"dir": "out", "line": {"type": "agent_start"}}
+{"dir": "out", "line": {"type": "message_start", "message": {"role": "user", "content": [{"type": "text", "text": "Go on."}], "timestamp": 1798758801512}}}
+{"dir": "out", "line": {"type": "message_end", "message": {"role": "user", "content": [{"type": "text", "text": "Go on."}], "timestamp": 1798758801512}}}
+{"dir": "out", "line": {"type": "message_start", "message": {"role": "assistant", "content": [], "api": "openai-completions", "provider": "local", "model": "small", "stopReason": "pending", "timestamp": 1798758801513}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "text_start", "contentIndex": 0}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": "Carried on."}}}
+{"dir": "out", "line": {"type": "message_update", "assistantMessageEvent": {"type": "text_end", "contentIndex": 0, "content": "Carried on."}}}
+{"dir": "out", "line": {"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "Carried on."}], "api": "openai-completions", "provider": "local", "model": "small", "stopReason": "stop", "timestamp": 1798758801513, "responseId": "x", "rawStopReason": "stop", "durationMs": 2, "thinkingLevel": "medium"}}}
+{"dir": "out", "line": {"type": "agent_settled", "aborted": false}}

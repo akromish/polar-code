@@ -70,6 +70,9 @@ pub enum PanelEvent {
     SideChatRequested,
     FillWindow,
     ShowSession,
+    Emptied {
+        had_keyboard: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -956,6 +959,8 @@ impl Panel {
             return;
         }
         let was_active = self.active == Some(index);
+        let had_keyboard = self.focus_handle.contains_focused(window, cx)
+            || self.tabs[index].surface.has_keyboard(window, cx);
         self.tabs.remove(index);
         self.active = match self.active {
             Some(active) if active > index => Some(active - 1),
@@ -965,10 +970,18 @@ impl Panel {
             Some(active) if active == index => None,
             other => other,
         };
-        if was_active {
-            self.focus(window, cx);
+        match self.tabs.is_empty() {
+            true => cx.emit(PanelEvent::Emptied { had_keyboard }),
+            false if was_active => self.focus(window, cx),
+            false => {}
         }
         cx.notify();
+    }
+
+    pub fn close_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(active) = self.active {
+            self.close(active, window, cx);
+        }
     }
 
     pub fn add_to_chat(&mut self, cx: &mut Context<Self>) {

@@ -266,7 +266,7 @@ impl Draft {
     }
 
     pub fn offers_permission_modes(&self) -> bool {
-        self.supported_modes().len() > 1
+        !self.supported_modes().is_empty()
     }
 
     pub fn permission_mode(&self) -> PermissionMode {

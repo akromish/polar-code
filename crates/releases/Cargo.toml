@@ -14,3 +14,4 @@ ureq = "3"
 polar-harness-acp.workspace = true
 polar-harness-claude.workspace = true
 polar-harness-codex.workspace = true
+polar-harness-pi.workspace = true

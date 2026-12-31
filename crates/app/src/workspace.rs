@@ -293,6 +293,22 @@ pub(crate) enum Dialog {
     Image(ui::ShowImage),
 }
 
+#[derive(Debug, Clone, Copy)]
+enum RowGround {
+    Bare,
+    UnderCursor,
+    Nested,
+}
+
+impl RowGround {
+    fn of(under_cursor: bool) -> Self {
+        match under_cursor {
+            true => Self::UnderCursor,
+            false => Self::Bare,
+        }
+    }
+}
+
 pub struct Workspace {
     store: ThreadStore,
     harnesses: HarnessRegistry,
@@ -1166,6 +1182,42 @@ impl Workspace {
         cx.notify();
     }
 
+    pub fn is_covered(&self) -> bool {
+        self.dialog.is_some() || self.asking.is_some()
+    }
+
+    pub fn close_panel_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_covered() || self.quran_open {
+            return;
+        }
+        let open = self.active.as_ref().and_then(|id| self.open.get(id));
+        if let Some(open) = open.filter(|open| open.panel_open) {
+            let panel = open.panel.clone();
+            panel.update(cx, |panel, cx| panel.close_active(window, cx));
+        }
+    }
+
+    fn close_empty_panel(
+        &mut self,
+        id: &ThreadId,
+        had_keyboard: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = self.open.get_mut(id) else {
+            return;
+        };
+        open.panel_open = false;
+        open.panel_full = false;
+        let view = open.view.clone();
+        let beside = self.quran_open;
+        view.update(cx, |view, cx| view.set_panel_open(beside, cx));
+        if had_keyboard && self.active.as_ref() == Some(id) && !self.is_covered() {
+            view.update(cx, |view, cx| view.focus_input(window, cx));
+        }
+        cx.notify();
+    }
+
     fn answer_tool_call(&mut self, call: Call, window: &mut Window, cx: &mut Context<Self>) {
         let request = &call.request;
         let Some(id) = self
@@ -1872,6 +1924,12 @@ impl Workspace {
                 PanelEvent::SideChatRequested => this.open_side_chat(window, cx),
                 PanelEvent::FillWindow => this.fill_window(window, cx),
                 PanelEvent::ShowSession => this.show_session(window, cx),
+                PanelEvent::Emptied { had_keyboard } => {
+                    let id = thread.read_with(cx, |thread, _| thread.state().meta().id.clone());
+                    if let Ok(id) = id {
+                        this.close_empty_panel(&id, *had_keyboard, window, cx);
+                    }
+                }
             }
         });
         Ok(OpenThread {
@@ -3030,12 +3088,12 @@ impl Workspace {
         has_keyboard || self.hovered_row.as_ref() == Some(id)
     }
 
-    fn row_frame(
-        &self,
-        id: &ThreadId,
-        under_cursor: bool,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    fn row_frame(&self, id: &ThreadId, ground: RowGround, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (resting, pointed) = match ground {
+            RowGround::Bare => (None, theme::hover()),
+            RowGround::UnderCursor => (Some(theme::hover()), theme::hover()),
+            RowGround::Nested => (Some(theme::hover()), theme::nested_row_hover()),
+        };
         let is_active = self.active.as_ref() == Some(id) || self.is_open_draft(id, cx);
         div()
             .id(ElementId::Name(format!("thread-{id}").into()))
@@ -3044,8 +3102,8 @@ impl Workspace {
             .rounded(px(theme::CONTROL_RADIUS))
             .when(is_active, |row| row.bg(theme::selected()))
             .when(!is_active, |row| {
-                row.when(under_cursor, |row| row.bg(theme::hover()))
-                    .hover(|style| style.bg(theme::hover()))
+                row.when_some(resting, |row, color| row.bg(color))
+                    .hover(|style| style.bg(pointed))
             })
             .on_hover({
                 let id = id.clone();
@@ -3152,7 +3210,7 @@ impl Workspace {
                     this.open_at(id.clone(), found_item.clone(), window, cx)
                 }))
         };
-        self.row_frame(&id, under_cursor, cx)
+        self.row_frame(&id, RowGround::of(under_cursor), cx)
             .px_3()
             .py_2()
             .child(open)

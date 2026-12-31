@@ -1,3 +1,4 @@
+mod about;
 mod add_machine_view;
 mod background_view;
 mod browser_view;
@@ -14,6 +15,7 @@ mod glass;
 mod greeting;
 mod home_view;
 mod known_scores;
+mod menu_bar;
 mod message_input;
 mod model_menu;
 mod panel;
@@ -43,9 +45,9 @@ use std::sync::{Arc, OnceLock};
 
 use anyhow::Result;
 use gpui::{
-    Action, AnyWindowHandle, App, Bounds, Context, KeyBinding, Menu, MenuItem, NoAction,
-    SharedString, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions, actions,
-    prelude::*, px, size,
+    Action, AnyWindowHandle, App, Bounds, Context, KeyBinding, NoAction, SharedString,
+    TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions, actions, prelude::*, px,
+    size,
 };
 use gpui_platform::application;
 use polar_core::login::ENVIRONMENT;
@@ -251,30 +253,9 @@ fn start(cx: &mut App) -> Result<()> {
     })
     .detach();
 
-    cx.on_action(|_: &Quit, cx| cx.quit());
     bind_keys(cx);
-    cx.set_menus([
-        Menu::new("Polar Code").items([MenuItem::action("Quit Polar Code", Quit)]),
-        Menu::new("File").items([
-            MenuItem::action("New Chat", NewChat),
-            MenuItem::action("Search Chats", SearchChats),
-            MenuItem::action("Dictate", ToggleDictation),
-        ]),
-        Menu::new("View").items([
-            MenuItem::action("Toggle Sidebar", ToggleSidebar),
-            MenuItem::action("Toggle Panel", TogglePanel),
-            MenuItem::action("Toggle Quran", ToggleQuran),
-            MenuItem::separator(),
-            MenuItem::action("Go Back", GoBack),
-            MenuItem::action("Go Forward", GoForward),
-            MenuItem::separator(),
-            MenuItem::action("Changes", panel::ShowChanges),
-            MenuItem::action("Browser", panel::ShowBrowser),
-            MenuItem::action("Files", panel::ShowFiles),
-            MenuItem::action("Terminal", panel::ShowTerminal),
-            MenuItem::action("Side Chat", panel::ShowSideChat),
-        ]),
-    ]);
+    menu_bar::handle(cx);
+    cx.set_menus(menu_bar::menus());
 
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
@@ -288,6 +269,7 @@ fn start(cx: &mut App) -> Result<()> {
 }
 
 fn bind_keys(cx: &mut App) {
+    menu_bar::bind_keys(cx);
     cx.bind_keys([
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-n", NewChat, None),
@@ -298,8 +280,8 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-shift-r", ToggleQuran, None),
         KeyBinding::new("cmd-[", GoBack, None),
         KeyBinding::new("cmd-]", GoForward, None),
-        KeyBinding::new("cmd-c", terminal_view::Copy, Some(terminal_view::CONTEXT)),
-        KeyBinding::new("cmd-v", terminal_view::Paste, Some(terminal_view::CONTEXT)),
+        KeyBinding::new("cmd-c", ui::CopyText, Some(terminal_view::CONTEXT)),
+        KeyBinding::new("cmd-v", ui::PasteText, Some(terminal_view::CONTEXT)),
         KeyBinding::new("tab", NoAction, Some(terminal_view::CONTEXT)),
         KeyBinding::new("shift-tab", NoAction, Some(terminal_view::CONTEXT)),
         KeyBinding::new("cmd-l", panel::AddToChat, Some(terminal_view::CONTEXT)),
@@ -347,6 +329,31 @@ fn handle_workspace_actions(
     };
     handler.on(cx, |workspace, _: &ToggleSidebar, _, cx| {
         workspace.toggle_sidebar(cx);
+    });
+    handler.on(cx, |workspace, _: &menu_bar::OpenSettings, window, cx| {
+        if !workspace.is_covered() {
+            workspace.open_settings(window, cx);
+        }
+    });
+    handler.on(cx, |workspace, _: &menu_bar::OpenUsage, window, cx| {
+        if !workspace.is_covered() {
+            workspace.open_usage(window, cx);
+        }
+    });
+    handler.on(cx, |workspace, _: &menu_bar::CloseTab, window, cx| {
+        workspace.close_panel_tab(window, cx);
+    });
+    handler.on(cx, |_, _: &menu_bar::CloseWindow, window, _| {
+        window.remove_window();
+    });
+    handler.on(cx, |_, _: &menu_bar::FullScreen, window, _| {
+        window.toggle_fullscreen();
+    });
+    handler.on(cx, |_, _: &menu_bar::Minimize, window, _| {
+        window.minimize_window();
+    });
+    handler.on(cx, |_, _: &menu_bar::Zoom, window, _| {
+        window.zoom_window();
     });
     handler.on(cx, |workspace, _: &NewChat, window, cx| {
         workspace.new_chat(window, cx);

@@ -64,6 +64,7 @@ impl BrowserView {
         let (engine, unavailable) = match WebView::new(sender) {
             Ok(web) => match unsafe { NativeView::new(web.ns_view(), window, cx) } {
                 Ok(native) => {
+                    crate::menu_bar::reserve(&native);
                     native.reserve_action::<crate::TogglePanel>();
                     native.reserve_action::<crate::ToggleSidebar>();
                     native.reserve_action::<crate::NewChat>();

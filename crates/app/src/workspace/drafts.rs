@@ -1,7 +1,7 @@
 use gpui::{ClickEvent, Context, Div, Role, Stateful, Window, div, prelude::*, px, relative};
 use polar_core::{ThreadId, Unsent, Visit, age_label};
 
-use super::{Question, Workspace, row_button, section_heading};
+use super::{Question, RowGround, Workspace, row_button, section_heading};
 use crate::home_view::Turn;
 use crate::theme;
 use crate::ui::{self, Icon, control, icon};
@@ -138,7 +138,7 @@ impl Workspace {
                 .rounded(px(theme::CONTROL_RADIUS))
                 .on_click(cx.listener(move |this, _, window, cx| this.open_draft(&id, window, cx)))
         };
-        self.row_frame(&unsent.id, false, cx)
+        self.row_frame(&unsent.id, RowGround::Bare, cx)
             .flex_none()
             .h(px(DRAFT_ROW_HEIGHT))
             .px_3()

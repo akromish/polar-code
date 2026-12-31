@@ -9,6 +9,7 @@ use polar_core::{
 use polar_harness_acp::AcpHarness;
 use polar_harness_claude::ClaudeHarness;
 use polar_harness_codex::CodexHarness;
+use polar_harness_pi::PiHarness;
 use polar_harness_replay::ReplayHarness;
 use serde::{Deserialize, Serialize};
 
@@ -29,6 +30,9 @@ pub fn installed_harnesses(settings: &Settings) -> HarnessRegistry {
     }
     if let Some(opencode) = AcpHarness::opencode(path_of(AcpHarness::OPENCODE)) {
         harnesses.register(Arc::new(opencode));
+    }
+    if let Some(pi) = PiHarness::discover(path_of(PiHarness::ID)) {
+        harnesses.register(Arc::new(pi));
     }
     for (id, agent) in &settings.acp_agents {
         if harnesses.get(id).is_none() {
