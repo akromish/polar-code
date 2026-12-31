@@ -71,6 +71,22 @@ pub fn may_leave(meta: &ThreadMeta, state: Option<&ChatState>) -> Result<()> {
     Ok(())
 }
 
+pub fn consequence(meta: &ThreadMeta, from: &str) -> String {
+    match &meta.repo {
+        None => format!(
+            "This chat has no repo attached, so no files will move. Only its conversation goes \
+             along. What is in its folder, and any repository it made elsewhere, stays on {from}. \
+             The chat is then removed from {from}."
+        ),
+        Some(repo) => format!(
+            "It goes on there with its conversation. If {repo} is a git repository, its commits \
+             and uncommitted changes go along, into a new worktree. Otherwise its files stay. \
+             The chat is then removed from {from}. Files that git ignores, files outside {repo} \
+             and files you attached stay behind."
+        ),
+    }
+}
+
 pub fn folder_for(base: &Path, repo: Option<&str>) -> Result<PathBuf> {
     let Some(repo) = repo else {
         return Ok(base.to_owned());

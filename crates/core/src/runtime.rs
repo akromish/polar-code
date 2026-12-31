@@ -293,7 +293,10 @@ impl ThreadRuntime {
         History {
             items: self.state.transcript.items(),
             seen: handoff.seen.as_deref(),
-            told: Told::MovedFrom(&self.name_of(&handoff.from)),
+            told: Told::MovedFrom {
+                harness: &self.name_of(&handoff.from),
+                brought_code: self.state.meta.worktree.is_some(),
+            },
             image_path: &|file| self.image_path(file),
             log: self.store.log_path(&self.state.meta.id),
             folder: &self.state.meta.working_dir,

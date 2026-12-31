@@ -3426,12 +3426,7 @@ impl Workspace {
                 let to = machine_in_words(to.as_deref());
                 (
                     format!("Move \u{201c}{}\u{201d} to {to}?", meta.title),
-                    format!(
-                        "It goes on there with its conversation. In a git repository its commits \
-                         and uncommitted changes go along, into a new worktree. It is then \
-                         removed from {from}. Files that git ignores, and files you attached, \
-                         stay behind."
-                    ),
+                    polar_core::moving::consequence(meta, &from),
                     "Move",
                 )
             }

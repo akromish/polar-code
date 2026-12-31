@@ -223,6 +223,28 @@ fn a_chat_whose_files_stay_gets_a_folder_of_its_own() {
 }
 
 #[test]
+fn a_chat_without_a_repo_says_before_and_after_that_no_files_move() {
+    let (mac, pc) = (Machine::new(), Machine::new());
+    let mut meta = chat_on(&mac);
+    let asked = moving::consequence(&meta, "this Mac");
+    assert!(asked.contains("If radio is a git repository"), "{asked}");
+    meta.repo = None;
+    let asked = moving::consequence(&meta, "this Mac");
+    assert!(asked.contains("no files will move"), "{asked}");
+    assert!(asked.contains("stays on this Mac"), "{asked}");
+
+    let luggage = moving::pack(&mac.store, meta, None).unwrap();
+    assert!(luggage.code.is_none());
+    let arrival = Arrival {
+        repo: None,
+        ..pc.arrival()
+    };
+    let landed = moving::land(&pc.store, luggage, arrival).unwrap();
+    assert!(landed.problems[0].contains("Only the conversation"));
+    assert_eq!(landed.meta.worktree, None, "the handoff goes by this");
+}
+
+#[test]
 fn a_chat_goes_on_with_another_harness_where_its_own_is_missing() {
     let (mac, pc) = (Machine::new(), Machine::new());
     let mut meta = chat_on(&mac);

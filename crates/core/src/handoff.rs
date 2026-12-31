@@ -22,6 +22,10 @@ const CUT: &str = "\n[... cut ...]\n";
 
 const TAG: &str = "earlier_conversation";
 
+const CODE_CAME_ALONG: &str = "The repository came along, but not what git ignores, such as dependencies, build output and secrets, and nothing from outside the repository.";
+
+const NO_FILES_CAME_ALONG: &str = "Only the conversation came along and no files: what was made or changed there, including any git repository, stayed on that machine. Check whether something is here before you rely on it. If what you need is missing, tell the user and ask how to get it, and do not rebuild it from this conversation unless they ask for that.";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Handoff {
     pub from: HarnessId,
@@ -50,7 +54,10 @@ pub struct History<'a> {
 }
 
 pub enum Told<'a> {
-    MovedFrom(&'a str),
+    MovedFrom {
+        harness: &'a str,
+        brought_code: bool,
+    },
     Beside(&'a ChatRef),
 }
 
@@ -106,14 +113,24 @@ impl History<'_> {
             .iter()
             .any(|item| matches!(item.kind, ItemKind::MachineChanged { .. }));
         let intro = match (&self.told, start) {
-            (Told::MovedFrom(harness), _) if was_moved => format!(
-                "The user moved this chat here from another machine, where it ran on {harness}. This is the conversation so far. You now work in {}, so paths in it may be those of the other machine. What git ignores, such as dependencies, build output and secrets, did not come along, and nothing that ran there runs here.",
-                self.folder.display()
+            (
+                Told::MovedFrom {
+                    harness,
+                    brought_code,
+                },
+                _,
+            ) if was_moved => format!(
+                "The user moved this chat here from another machine, where it ran on {harness}. This is the conversation so far. You now work in {}, so paths in it may be those of the other machine. {} Nothing that ran there runs here.",
+                self.folder.display(),
+                match brought_code {
+                    true => CODE_CAME_ALONG,
+                    false => NO_FILES_CAME_ALONG,
+                }
             ),
-            (Told::MovedFrom(harness), 0) => format!(
+            (Told::MovedFrom { harness, .. }, 0) => format!(
                 "The user moved this chat to you from {harness}. This is the conversation so far."
             ),
-            (Told::MovedFrom(harness), _) => format!(
+            (Told::MovedFrom { harness, .. }, _) => format!(
                 "The user moved this chat back to you from {harness}. This is what happened since your last turn."
             ),
             (Told::Beside(chat), _) => format!(
@@ -302,10 +319,17 @@ mod tests {
     }
 
     fn written(items: &[Item], seen: Option<&str>) -> Option<String> {
+        written_with(items, seen, true)
+    }
+
+    fn written_with(items: &[Item], seen: Option<&str>, brought_code: bool) -> Option<String> {
         History {
             items,
             seen,
-            told: Told::MovedFrom("Claude Code"),
+            told: Told::MovedFrom {
+                harness: "Claude Code",
+                brought_code,
+            },
             image_path: &|file| Some(PathBuf::from("/images").join(file)),
             log: "/chats/1/log.jsonl".into(),
             folder: Path::new("/work"),
@@ -370,7 +394,8 @@ mod tests {
                 to: Some("pc".into()),
             },
         );
-        let text = written(&[user("u1", "First"), moved], None).unwrap();
+        let items = [user("u1", "First"), moved];
+        let text = written(&items, None).unwrap();
         for said in [
             "from another machine",
             "ran on Claude Code",
@@ -378,7 +403,11 @@ mod tests {
         ] {
             assert!(text.contains(said), "{said}");
         }
+        assert!(text.contains(CODE_CAME_ALONG) && !text.contains(NO_FILES_CAME_ALONG));
         assert!(text.ends_with("[user]\nFirst\n</earlier_conversation>"));
+
+        let text = written_with(&items, None, false).unwrap();
+        assert!(text.contains(NO_FILES_CAME_ALONG) && !text.contains(CODE_CAME_ALONG));
     }
 
     #[test]
