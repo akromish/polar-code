@@ -1341,6 +1341,10 @@ host program, and `snapshot/machines.rs` drives the app against a host.
   - This is apart from `carry`, which sends a repo along when a chat starts. That one makes
     the repo there if it is missing; a move does not, and says that it has to be cloned.
   - A chat whose files stay, because it has no repo or no git, lands with `wants_folder`.
+  - Only the repo the chat is attached to can go along. One that the agent made elsewhere is
+    not looked for. `moving::consequence` says so before the move, for a chat with no repo too.
+    The handoff tells the agent whether code came along, which it reads from `worktree`:
+    `land` sets it exactly when it did.
   - `may_leave` says what may move: nothing running, waiting or asking, and no
     subagent at work. Never wait for a turn and move by itself later.
   - The git part is a bundle of what the other side lacks, with the uncommitted files
